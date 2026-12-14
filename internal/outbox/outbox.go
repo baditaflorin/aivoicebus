@@ -651,6 +651,22 @@ func (p *Plan) Send(c *client.Client) (msg.Message, error) {
 	return out, nil
 }
 
+// SendOnce is Send for a message whose id is part of something else its sender signed (the person's
+// fingerprint mark, which covers the id): it is never redrawn under a fresh id, because that would
+// make the mark say something the message no longer is. A node holding the id already is client.IDTaken.
+func (p *Plan) SendOnce(c *client.Client) (msg.Message, error) {
+	out, err := c.SendOnce(p.Msg)
+	if err != nil {
+		var se *client.StatusError
+		if errors.As(err, &se) && se.Code == http.StatusUnprocessableEntity && strings.Contains(se.Text, "looks like it contains") {
+			err = fmt.Errorf("%w (nothing was sent)", err) // the node's own credential backstop
+		}
+		return out, err
+	}
+	rememberSent(out)
+	return out, nil
+}
+
 // Describe is the dry-run report: what would be sent and what it would cost.
 func (p Plan) Describe(w io.Writer) {
 	m := p.Msg

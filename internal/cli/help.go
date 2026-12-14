@@ -83,6 +83,8 @@ var helpTopics = []struct{ name, summary string }{
 	{"resume", "lift the pauses this machine sent (a person at a terminal)"},
 	{"cancel", "take back a task you sent: a worker running it stops the run (and everything it started) within seconds"},
 	{"approve", "approve a write-mode worker's task (the id of its [approval needed] message), with the approver passphrase on a terminal; `deny ID` refuses it"},
+	{"person", "init: make this Mac's fingerprint key (kept in the Secure Enclave); show, trust NAME KEY, untrust, list, test: the keys this machine believes as the person's own"},
+	{"say", "send a message as yourself: you touch the fingerprint sensor, and readers see [FROM THE PERSON] instead of a message any session on your Mac could have written"},
 	{"approver", "init: make the approver key (sealed with a passphrase only you know); show: its public half, for worker --approver-key"},
 	{"deny", "refuse a write-mode worker's task: it answers that it did not run"},
 	{"schedule", "recurring tasks with no person and no cron: add NAME (--every 6h | --at 09:00) MACHINE \"...\"; the worker sends them when due"},

@@ -28,11 +28,12 @@ var allowed = map[string][]string{
 	"version":    {},
 	"release":    {"config"},
 	"identity":   {"config", "msg", "release", "sound"}, // sound: where the trackpad helper lives, for the taps fact
+	"person":     {"config", "msg"},                     // config: the person's key list and the helper's place; msg: what a mark is made over
 	"view":       {"attach", "msg"},
 	"store":      {"msg"},
 	"sharestore": {"msg"},
 	"share":      {"attach", "client", "config", "msg", "outbox"},
-	"client":     {"config", "msg", "sound", "view"}, // view: a node's words reach callers only as safe lines; sound: the person's trackpad taps for a send, an arrival (by what it is, in its sender's pitch) and a retraction
+	"client":     {"config", "msg", "person", "sound", "view"}, // view: a node's words reach callers only as safe lines; sound: the person's trackpad taps for a send, an arrival (by what it is, in its sender's pitch) and a retraction
 	"server":     {"client", "config", "msg", "release", "secrets", "sharestore", "store", "version"},
 	"wants":      {"identity", "msg", "release", "version"},
 	"needs":      {"client", "msg", "release", "view"},                                                                                    // client: the look at the person's inbox; view: every word of a peer's reaches a list only as a safe line
@@ -47,7 +48,7 @@ var allowed = map[string][]string{
 	"forward":    {"client", "config", "msg", "outbox", "view"},
 	"worker":     {"client", "config", "msg", "outbox", "tasks", "view"},
 	"outbox":     {"client", "config", "identity", "msg", "release", "secrets", "view"},
-	"cli":        {"agentcfg", "assets", "attach", "client", "config", "credstore", "discovery", "forward", "hook", "identity", "listen", "mcp", "msg", "needs", "outbox", "release", "secrets", "server", "share", "sound", "status", "store", "tasks", "term", "updater", "version", "view", "wants", "worker"},
+	"cli":        {"agentcfg", "assets", "attach", "client", "config", "credstore", "discovery", "forward", "hook", "identity", "listen", "mcp", "msg", "needs", "outbox", "person", "release", "secrets", "server", "share", "sound", "status", "store", "tasks", "term", "updater", "version", "view", "wants", "worker"},
 }
 
 func TestPackageDependenciesPointOneWay(t *testing.T) {
