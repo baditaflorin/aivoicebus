@@ -179,9 +179,16 @@ func Run(args []string, s Streams) int {
 }
 
 // agentReader reports whether an agent reads what command prints: the hooks and the MCP server
-// always, other commands when run in an agent's session (its hook exported AIVOICEBUS_AGENT).
+// always, other commands when run in an agent's session. Only Claude Code's hook exports
+// AIVOICEBUS_AGENT, so the session is found the way the person's own commands find it
+// (identity.AgentCaller: the variable, or an agent tool above this process): a Codex or Gemini
+// shell is an agent's session too.
 func agentReader(command string) bool {
-	return command == "hook" || command == "mcp" || os.Getenv("AIVOICEBUS_AGENT") != ""
+	if command == "hook" || command == "mcp" {
+		return true
+	}
+	agent, _ := identity.AgentCaller()
+	return agent
 }
 
 // screenForAgent holds back a message msg.HoldReason objects to, unless the person released it,

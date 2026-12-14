@@ -292,6 +292,8 @@ func ownerWhyNot(r OwnerRecord, pins []string) string {
 	case VerifiedSigned:
 	case VerifiedUnsigned:
 		return "is not signed"
+	case VerifiedMissing:
+		return "is not signed, though " + SafeName(HostOf(r.By)) + " signs what it sends"
 	case VerifiedBad:
 		return "has a signature that does not verify"
 	case VerifiedChanged:

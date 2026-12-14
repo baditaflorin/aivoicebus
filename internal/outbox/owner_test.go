@@ -37,7 +37,9 @@ func TestOwnerRecordsCarryTheVerdictOnTheirSignature(t *testing.T) {
 	for _, r := range recs {
 		got[r.Subject] = r.Verified + "|" + r.Problem
 	}
-	if got["0mcp:vm701"] != msg.VerifiedSigned+"|" || got["service:gateway"] != msg.VerifiedUnsigned+"|" || !strings.HasPrefix(got["service:broken"], "|") || !strings.Contains(got["service:broken"], "machine") {
+	// the gateway record is unsigned, from a machine whose signed record was read first: its key is
+	// pinned by then, so it reads as stripped of its signature (missing), not merely unsigned
+	if got["0mcp:vm701"] != msg.VerifiedSigned+"|" || got["service:gateway"] != msg.VerifiedMissing+"|" || !strings.HasPrefix(got["service:broken"], "|") || !strings.Contains(got["service:broken"], "machine") {
 		t.Errorf("verdicts: %v", got)
 	}
 	only, _ := OwnerRecords(c, func(s string) bool { return s == "0mcp:vm701" })
