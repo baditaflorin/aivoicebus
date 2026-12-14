@@ -142,6 +142,7 @@ Read this only when you need to message another agent.
   only a very faint `local` tick). Nothing for you to do; do not change that
   setting for them unless they ask. `aivoicebus listen`
   (opt-in, per Mac) taps for new mail with no session open; it only reads, and never makes you a session: do not install it for them.
+  `aivoicebus after -- CMD` is theirs too (it taps when a long command ends); do not wrap your own commands in it.
 - A session start shows a broadcast (`all`, a host, `*/tool`, a selector) that is over 600
   characters or older than 6 hours as its first line (160 characters) and `[aivoicebus thread ID
   for the rest]`; `inbox` and `thread` always show all of it. So put the point of a broadcast in

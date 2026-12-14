@@ -144,7 +144,7 @@ func TestEachEventHasItsOwnPatternSoTheyAreToldApartByFeel(t *testing.T) {
 		Play(e, Options{})
 		*clock = clock.Add(time.Second)
 	}
-	if len(f.started) != len(Events) || len(Events) != 11 {
+	if len(f.started) != len(Events) || len(Events) != 13 {
 		t.Fatalf("%d events, %d taps: %v", len(Events), len(f.started), f.started)
 	}
 	seen := map[string]bool{}
@@ -334,8 +334,11 @@ func TestResolveFindsAPatternByNameAndSaysWhatIsAvailable(t *testing.T) {
 	if _, err := Resolve(Off, Sent); !errors.Is(err, errSilent) {
 		t.Errorf("off is silence: %v", err)
 	}
-	if _, err := Resolve("../../x", Sent); err == nil || !strings.Contains(err.Error(), "buzz, chime, double, fall, knock, pat, rattle, rise, settle, thud, tick, tock") {
-		t.Errorf("an unknown name lists the real ones: %v", err)
+	_, err := Resolve("../../x", Sent)
+	for _, p := range presets {
+		if err == nil || !strings.Contains(err.Error(), p.Name) {
+			t.Errorf("an unknown name lists the real ones, %s among them: %v", p.Name, err)
+		}
 	}
 }
 
