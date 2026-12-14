@@ -1,6 +1,8 @@
 package client
 
 import (
+	"slices"
+
 	"github.com/baditaflorin/aivoicebus/internal/config"
 	"github.com/baditaflorin/aivoicebus/internal/msg"
 	"github.com/baditaflorin/aivoicebus/internal/sound"
@@ -41,23 +43,31 @@ func soundRetracted(by string) {
 	}
 }
 
-// soundReceived makes one sound for the unread messages ms that session me was just handed and
-// this machine has not made a sound for before. Messages are marked as they are counted, in quiet
-// hours too, so one that arrived then does not sound when they end.
-func soundReceived(me string, ms []msg.Message) {
-	if len(ms) == 0 || msg.IsProbe(me) || !soundsOn() {
-		return
-	}
-	fresh, urgent := false, false
+// NoteHeard marks the messages of ms that this machine has not made a sound for before, in the record
+// every session shares (config.Told under heardAs), and returns them: the ones that are news. It makes no
+// sound itself: soundReceived does for a session's read, and `aivoicebus listen` for mail it sees before any
+// session reads it, so that whoever gets there second finds it already counted. A message of me's own, one
+// taken back and the bus's own protocol are not news. They are marked as they are counted, in quiet hours
+// too, so one that arrived then does not sound when they end.
+func NoteHeard(me string, ms []msg.Message) (fresh []msg.Message) {
 	for _, m := range ms {
 		if m.From == me || m.Retracted != nil || protocol(m) || config.Told(heardAs, m.ID) {
 			continue
 		}
 		config.NoteTold(heardAs, m.ID)
-		fresh = true
-		urgent = urgent || m.Prio == msg.PrioUrgent
+		fresh = append(fresh, m)
 	}
-	if fresh {
-		playSound(sound.Received, urgent)
+	return fresh
+}
+
+// soundReceived makes one sound for the unread messages ms that session me was just handed and
+// this machine has not made a sound for before.
+func soundReceived(me string, ms []msg.Message) {
+	if len(ms) == 0 || msg.IsProbe(me) || !soundsOn() {
+		return
+	}
+	fresh := NoteHeard(me, ms)
+	if len(fresh) > 0 {
+		playSound(sound.Received, slices.ContainsFunc(fresh, func(m msg.Message) bool { return m.Prio == msg.PrioUrgent }))
 	}
 }

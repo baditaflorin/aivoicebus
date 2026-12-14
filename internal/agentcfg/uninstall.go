@@ -18,11 +18,15 @@ type RemoveOptions struct {
 	Purge bool
 	// ClaudeMCPRemove takes the MCP server out of Claude Code's settings (see Options.ClaudeMCP).
 	ClaudeMCPRemove func(dryRun bool) (status, detail string)
+	// ListenerStop stops the listener's launchd agent before its file is removed (see Options.ListenerStop).
+	ListenerStop func()
 }
 
 // Uninstall removes what Setup added and nothing else: the session hooks in
 // ~/.claude/settings.json, the marked block in each tool's instruction file, the line in
-// ~/.zshrc, and the env, state and hook-status files. Everything it edits is backed up first.
+// ~/.zshrc, and the env, state and hook-status files, and the listener's launchd agent when
+// `aivoicebus listen install` put one there (it stops it first; Setup never does). Everything it
+// edits is backed up first.
 // A file it cannot vouch for (settings.json that is not valid JSON, a block with no end marker)
 // is left alone and reported. It is idempotent, and with DryRun it writes nothing.
 func Uninstall(o RemoveOptions) ([]Step, error) {
@@ -33,7 +37,7 @@ func Uninstall(o RemoveOptions) ([]Step, error) {
 		}
 		o.Home = h
 	}
-	in := &installer{o: Options{Home: o.Home, Tools: o.Tools, DryRun: o.DryRun, ClaudeMCPRemove: o.ClaudeMCPRemove}, p: Paths{o.Home}}
+	in := &installer{o: Options{Home: o.Home, Tools: o.Tools, DryRun: o.DryRun, ClaudeMCPRemove: o.ClaudeMCPRemove, ListenerStop: o.ListenerStop}, p: Paths{o.Home}}
 	in.removeHook()
 	in.removeToolHooks()
 	in.removeMCPServers()
@@ -41,6 +45,7 @@ func Uninstall(o RemoveOptions) ([]Step, error) {
 	in.removeInstructions()
 	in.removeShell()
 	in.removeForwarder()
+	in.removeListener()
 	in.removeConfigFiles(o.Purge)
 	if o.Purge {
 		in.removeBinary()

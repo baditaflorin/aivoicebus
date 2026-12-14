@@ -55,6 +55,7 @@ func init() {
 		"nodes":   nodesCmd,
 		"quiet":   quietCmd,
 		"sound":   soundCmd,
+		"listen":  listenCmd,
 		"reply":   reply,
 		"mcp":     mcpCmd,
 		"export":  exportCmd,

@@ -2087,6 +2087,72 @@ worker host or CI that nobody turned it on for stays still.
   trackpad of the machine it runs on, which is what is wanted when it is the laptop in front of you. Two taps at the
   very same moment from two processes may lose one: the motor is opened by one at a time.
 
+### The listener
+
+Without a session open nothing reads the inbox, so the `received` tap stays silent however much mail arrives. The
+listener closes that: `aivoicebus listen` runs on the Mac, looks at what waits unread for it, and taps once for each
+message that is news, within a few seconds of it arriving.
+
+    aivoicebus listen                 # in the foreground, until Ctrl-C (what the launchd agent runs)
+    aivoicebus listen --once [--json] # one look: tap if something is new, say what it saw, stop (for a script)
+    aivoicebus listen install         # write and start a launchd user agent that keeps it running (--dry-run shows the file)
+    aivoicebus listen uninstall       # stop it and remove the agent
+    aivoicebus listen status [--json] # installed, running, taps on or off, last look, last tap, who it watches, errors
+
+**Opt-in.** `setup` never installs it. `listen install` does, at the person's own request; `listen uninstall`, `uninstall`
+and `uninstall --purge` all stop the agent and remove `~/Library/LaunchAgents/org.aivoicebus.listen.plist` (only when it is
+the file `listen install` wrote). While taps are off (`sound off`) it asks the mesh nothing and looks at the setting every
+15 seconds, so `sound on` is all it needs. It is macOS only; another system refuses `listen` and `listen install` with the
+reason.
+
+**What it looks at, and what it does not do.** Each look is a read with `Peek`, which a node answers without making the reader
+a session: the listener never joins the roster, so `who` and the offers of tasks do not see it. It reads for the person
+(`<host>/human`, which also receives everything sent to `all`, to the whole machine and to `<host>/*`) and for each session of
+this machine the roster heard from within the last 2 hours (the newest 12). It never acknowledges, never sends, never
+prints or stores a message's text or id (its state holds names and counts), and never calls a paid API or starts a model.
+Mail that this Mac wrote itself does not tap (a send has its own tap), nor does the bus checking itself (test lane, join probe,
+claims and leases), a message taken back, or one older than an hour when the listener first sees it: a tap says "something just
+arrived", so a backlog on a machine that was off, asleep or just got the listener is not tapped for, and a session that reads it
+later taps for it as it always did. Mail addressed by a label selector (`@repo=x`) reaches a session only when that session reads it
+(a peek carries no labels), so it taps then, not before; mail to `<host>/<tool>` taps when a session of that tool is live.
+
+**One tap per message, shared with the sessions.** The listener uses the same record the sessions use (`person-told`, under the
+name `sound-received`): a message it tapped for is not tapped for again when a session reads it, and one a session read first is
+not tapped for at all. Several new messages seen in one look are one tap (an urgent one among them makes it urgent), as when a
+session reads them together. It asks for the tap with the same call everything else uses, so it respects everything that does:
+the setting, the output (`sound output`: a Mac with no haptic trackpad plays the matching system sound instead, and the listener,
+which stays up, keeps the answer to "is there a trackpad" for a minute as the output rules say), quiet hours (an urgent message
+still taps) and a macOS Focus (nothing taps), and what arrived in either is counted as heard and does not tap when it ends.
+
+**Cost.** A look is one small `/v1/health` read about every 2 to 3 seconds (a random gap in that range). The inboxes, which carry
+every unread broadcast again for each identity, are read only when the node's message count changed, and in any case every 5
+minutes, and the roster of this machine's sessions is read with them (so a session that started a moment ago is looked at for the mail
+that just came); the nodes are asked whether they can be looked at every 10 minutes. The agent runs
+at a low priority and writes its log only when what it is doing changes.
+
+**Nodes that cannot be looked at.** A node from before `inbox-peek` (0.11.0) would treat a peek as a real inbox read and make the
+person and each session looked at a session on its roster. So if any node that answers lacks that feature, the listener reads
+nothing, says which node in `listen status` ("cannot be looked at without marking the reader present"), and looks at the nodes
+again every 5 minutes: a mesh that is mid-upgrade is quiet, not wrong.
+
+**When the mesh does not answer, or the token is wrong.** After a failed look it waits 5 seconds, then doubles up to 60, with up
+to 20% jitter either way, and starts again from 5 on the first success. A missing or refused token (or no node address) is a
+problem only a person can fix, so it waits the full 60 seconds from the first failure, says it once (in the log when it starts
+and in `listen status`, which shows the last error and its time), and builds its client again on each attempt, so a repaired token
+file is found without a restart. A node's `Retry-After` is honoured. It never spins.
+
+**Sleep and wake.** A launchd agent is frozen while the Mac sleeps, not stopped, and its timers do not run. When it wakes, the
+first look finds the wall clock has jumped by more than 3 minutes: it forgets its backoff, asks the nodes again and reads the
+inboxes at once, so mail that arrived during a short sleep taps within seconds of the wake, and a long sleep's backlog (more
+than an hour old) does not. A listener that was stopped (a logout, a crash) is started again by launchd at login or when it
+fails; it ends itself, with a code launchd restarts on, when `update` replaces its binary, and checks for updates about hourly
+while `update --auto` is on, as the worker does.
+
+**One at a time.** A lock in `~/.config/aivoicebus/` keeps a second listener (a foreground one while the agent runs) from tapping
+twice for one message; the second says so and ends. The node list and token are read where the hooks read them
+(`~/.config/aivoicebus/env` and `token`), not copied into the agent's file, so a changed node list reaches it when it restarts
+(`aivoicebus listen install` restarts it now). The state `listen status` shows is the small file `~/.config/aivoicebus/listen-state`.
+
 ## Colour in the terminal
 
 `queue`, `inbox`, `thread`, `who`, `status`, `get`, `claim` and `wait` draw what is the program's own in colour when
@@ -2302,7 +2368,8 @@ and what came of it. Nothing it writes holds a token or a key.
 instruction files, `~/.zshrc`); `--yes` is for scripts. `uninstall` takes out exactly what `setup`
 wrote (the hooks, the marked instruction blocks, the shell line, the env and state files), backs up every
 file it edits, and leaves anything it cannot vouch for alone. It does not touch an MCP server you
-registered yourself (`claude mcp remove aivoicebus`).
+registered yourself (`claude mcp remove aivoicebus`). It also stops and removes the listener's launchd agent
+(`aivoicebus listen install`, which `setup` never installs) when there is one.
 
 ## Servers (several, no leader, never on a laptop)
 
@@ -2388,6 +2455,7 @@ concern per package, the Go standard library plus one small colour library (impo
 | `view` | text rendering of messages, the untrusted banner; what a writer can ask to have drawn (roles, no colour library) | msg |
 | `term` | whether the output is drawn in colour, and the palette: the only package that imports `github.com/fatih/color` and `go-isatty` | view |
 | `sound` | the trackpad taps a person can ask for: the saved setting, which pattern each event has, quiet hours, one tap per event at a time, and the small helper (C, embedded) that is built on the Mac and drives the haptic motor | config |
+| `listen` | `aivoicebus listen`: the `received` tap with no session open: looks at what waits unread for this Mac without becoming a session, taps once per new message under the sessions' own record, with its own backoff, status and lock | client, config, msg, sound, view |
 | `credstore` | credentials a person hands to the agents on their machine: validated names, private files, an owner check, the curl config | none |
 | `secrets` | what a credential looks like: refuse strong shapes, warn about weak ones; exact secrets (a node's tokens, a machine's secret files) are refused wherever they appear | none |
 | `store` | one node's durable log: messages, acks, indexes, presence, inbox/thread/who | msg |

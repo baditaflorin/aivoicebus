@@ -37,6 +37,7 @@ var allowed = map[string][]string{
 	"wants":      {"identity", "msg", "release", "version"},
 	"hook":       {"client", "config", "discovery", "identity", "msg", "outbox", "release", "tasks", "version", "view", "wants"}, // tasks: telling the person about a task nobody took
 	"agentcfg":   {"assets", "config", "version"},
+	"listen":     {"client", "config", "msg", "sound", "view"}, // client: Peek, and the record of taps every session shares; sound: the tap; view: a node's words only as safe lines
 	"discovery":  {"client", "config", "release"},
 	"updater":    {"client", "release"},
 	"mcp":        {"assets", "attach", "client", "config", "identity", "msg", "outbox", "share", "tasks", "view"},
@@ -45,7 +46,7 @@ var allowed = map[string][]string{
 	"forward":    {"client", "config", "msg", "outbox", "view"},
 	"worker":     {"client", "config", "msg", "outbox", "tasks", "view"},
 	"outbox":     {"client", "config", "identity", "msg", "release", "secrets", "view"},
-	"cli":        {"agentcfg", "assets", "attach", "client", "config", "credstore", "discovery", "forward", "hook", "identity", "mcp", "msg", "outbox", "release", "secrets", "server", "share", "sound", "status", "store", "tasks", "term", "updater", "version", "view", "wants", "worker"},
+	"cli":        {"agentcfg", "assets", "attach", "client", "config", "credstore", "discovery", "forward", "hook", "identity", "listen", "mcp", "msg", "outbox", "release", "secrets", "server", "share", "sound", "status", "store", "tasks", "term", "updater", "version", "view", "wants", "worker"},
 }
 
 func TestPackageDependenciesPointOneWay(t *testing.T) {

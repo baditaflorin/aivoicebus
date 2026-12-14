@@ -4,6 +4,7 @@ import (
 	"io"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/baditaflorin/aivoicebus/internal/client"
 	"github.com/baditaflorin/aivoicebus/internal/msg"
@@ -148,4 +149,56 @@ func TestWithSoundsOffNothingIsRecordedOrHeard(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantHeard(t, heard)
+}
+
+// `aivoicebus listen` taps for mail before any session reads it, and notes it with NoteHeard: the session that
+// reads it afterwards is silent, and the listener is silent for what a session read first.
+func TestNoteHeardIsTheRecordASessionReadSharesWithTheListener(t *testing.T) {
+	c, s, heard := soundRig(t, true)
+	if _, err := s.Send(msg.Message{ID: "aaaaaaaaaa", From: "imac/claude.a1", To: "air/codex.z9", Body: "listener first"}); err != nil {
+		t.Fatal(err)
+	}
+	peeked, err := c.Peek("air/codex.z9") // what the listener sees: no session read
+	if err != nil || len(peeked) != 1 {
+		t.Fatalf("%v %v", peeked, err)
+	}
+	wantHeard(t, heard)
+	if fresh := client.NoteHeard("air", peeked); len(fresh) != 1 || fresh[0].ID != "aaaaaaaaaa" {
+		t.Fatalf("the listener's tap is for news: %v", fresh)
+	}
+	if fresh := client.NoteHeard("air", peeked); len(fresh) != 0 {
+		t.Fatalf("and once: %v", fresh)
+	}
+	if _, err := c.Inbox("air/codex.z9", false); err != nil {
+		t.Fatal(err)
+	}
+	wantHeard(t, heard) // the session that reads it later makes no second tap
+
+	if _, err := s.Send(msg.Message{ID: "bbbbbbbbbb", From: "imac/claude.a1", To: "air/codex.z9", Body: "session first"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Inbox("air/codex.z9", false); err != nil {
+		t.Fatal(err)
+	}
+	wantHeard(t, heard, "received") // only the new one taps
+	again, _ := c.Peek("air/codex.z9")
+	if fresh := client.NoteHeard("air", again); len(fresh) != 0 {
+		t.Fatalf("a message a session tapped for is not news to the listener: %v", fresh)
+	}
+}
+
+func TestNoteHeardSkipsWhatIsNotAMessageAPersonWouldCountAsArriving(t *testing.T) {
+	soundRig(t, true)
+	at := time.Now()
+	ms := []msg.Message{
+		{ID: "own0000000", From: "air/claude.a1", To: "air/codex", Body: "mine"},
+		{ID: "gone000000", From: "imac/claude.a1", To: "air/codex", Retracted: &msg.Retraction{By: "imac/claude.a1", At: at}},
+		{ID: "claim00000", From: "imac/claude.a1", To: "air/codex", Kind: msg.KindClaim},
+		{ID: "lease00000", From: "imac/claude.a1", To: "air/codex", Kind: msg.KindLease},
+		{ID: "real000000", From: "imac/claude.a1", To: "air/codex", Body: "news"},
+	}
+	fresh := client.NoteHeard("air/claude.a1", ms)
+	if len(fresh) != 1 || fresh[0].ID != "real000000" {
+		t.Fatalf("%v", fresh)
+	}
 }
