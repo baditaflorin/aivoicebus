@@ -137,7 +137,9 @@ Read this only when you need to message another agent.
   holds ask messages back at session start, and the radar and update notice, during those
   hours (urgent still arrives); `aivoicebus quiet off`.
 - The person may have turned on trackpad taps (`aivoicebus sound`: the trackpad taps when a message is sent, arrives or is
-  taken back, off by default). Nothing for you to do; do not change that setting for them unless they ask. `aivoicebus listen`
+  taken back, in a pattern for what it is (a task, an urgent message, one that waits for the person, an end, a done, a
+  stuck agent) and in a pitch for the machine it came from, off by default). Nothing for you to do; do not change that
+  setting for them unless they ask. `aivoicebus listen`
   (opt-in, per Mac) taps for new mail with no session open; it only reads, and never makes you a session: do not install it for them.
 - A session start shows a broadcast (`all`, a host, `*/tool`, a selector) that is over 600
   characters or older than 6 hours as its first line (160 characters) and `[aivoicebus thread ID

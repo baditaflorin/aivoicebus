@@ -90,20 +90,20 @@ func TestATapWaitsForTheFocusToEndWhateverTheMessage(t *testing.T) {
 	f, clock := setup(t)
 	turnOn(t)
 	writeFocus(t, [2]string{"A", "com.apple.sleep.sleep-mode"})
-	Play(Sent, false)
-	Play(Received, true) // urgent gets through quiet hours, not a Focus
-	Play(Retracted, false)
+	Play(Sent, Options{})
+	Play(Received, Options{Urgent: true}) // urgent gets through quiet hours, not a Focus
+	Play(Retracted, Options{})
 	if len(f.started) != 0 {
 		t.Fatalf("a Focus is on: %v", f.started)
 	}
 	writeFocus(t) // the Focus ends; a silenced tap did not use up the event's gap
-	Play(Sent, false)
+	Play(Sent, Options{})
 	if len(f.started) != 1 {
 		t.Fatalf("after the Focus: %v", f.started)
 	}
 	*clock = clock.Add(time.Second)
 	writeFocus(t, [2]string{"A", "com.apple.focus.personal-time"})
-	Play(Sent, false)
+	Play(Sent, Options{})
 	if len(f.started) != 1 {
 		t.Fatalf("Personal is a Focus too: %v", f.started)
 	}
@@ -116,7 +116,7 @@ func TestAPersonCanTapThroughAFocus(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFocus(t, [2]string{"A", "com.apple.sleep.sleep-mode"})
-	Play(Sent, false)
+	Play(Sent, Options{})
 	if len(f.started) != 1 {
 		t.Fatalf("ignoring Focus: %v", f.started)
 	}
@@ -140,7 +140,7 @@ func TestAFocusStateThatCannotBeReadIsSaidButDoesNotSilence(t *testing.T) {
 	if _, err := ActiveFocus(); err == nil || !strings.Contains(err.Error(), "cannot understand") {
 		t.Fatalf("%v", err)
 	}
-	Play(Sent, false)
+	Play(Sent, Options{})
 	if len(f.started) != 1 {
 		t.Fatalf("not knowing is not a Focus: %v", f.started)
 	}

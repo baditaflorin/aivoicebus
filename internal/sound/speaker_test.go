@@ -33,7 +33,7 @@ func TestParseOutput(t *testing.T) {
 func TestAutoTapsTheTrackpadWhenThereIsOneAndNeverTouchesTheSpeakers(t *testing.T) {
 	f, _ := setup(t)
 	setOutput(t, "")
-	Play(Sent, false)
+	Play(Sent, Options{})
 	if len(f.started) != 1 || strings.Contains(f.started[0], "afplay") || len(f.probes) != 1 {
 		t.Fatalf("a Mac with a haptic trackpad taps it: %v probes %v", f.started, f.probes)
 	}
@@ -44,13 +44,14 @@ func TestAutoFallsBackToTheSpeakersOnAMacWithNoHapticTrackpad(t *testing.T) {
 	setOutput(t, OutputAuto)
 	f.probeOut, f.probeErr = "aivoicebus-haptic: the trackpad has no haptic motor (it needs Force Touch)\n", errors.New("exit status 5") // an iMac with a Magic Mouse
 	for _, e := range Events {
-		Play(e, false)
+		Play(e, Options{})
 		*clock = clock.Add(time.Second)
 	}
-	if len(f.started) != 3 {
+	if len(f.started) != len(Events) {
 		t.Fatalf("%v", f.started)
 	}
-	for i, want := range []string{"Pop.aiff", "Glass.aiff", "Funk.aiff"} {
+	// each event's own sound: the pattern it taps by default has a system sound of its own
+	for i, want := range []string{"Pop.aiff", "Glass.aiff", "Funk.aiff", "Hero.aiff", "Sosumi.aiff", "Basso.aiff", "Morse.aiff", "Purr.aiff", "Frog.aiff", "Ping.aiff"} {
 		if !strings.HasPrefix(f.started[i], "afplay -v 0.80 ") || filepath.Base(f.started[i]) != want {
 			t.Errorf("event %d: %s, want afplay ... %s", i, f.started[i], want)
 		}
@@ -59,7 +60,7 @@ func TestAutoFallsBackToTheSpeakersOnAMacWithNoHapticTrackpad(t *testing.T) {
 		t.Errorf("the answer is kept for a minute, not asked for every tap: %d probes", len(f.probes))
 	}
 	*clock = clock.Add(2 * time.Minute)
-	Play(Sent, false)
+	Play(Sent, Options{})
 	if len(f.probes) != 2 {
 		t.Errorf("after a minute it asks again (a Magic Trackpad may have been plugged in): %d probes", len(f.probes))
 	}
@@ -71,7 +72,7 @@ func TestSpeakerOnlyNeverNeedsTheHelperOrDeveloperTools(t *testing.T) {
 	if err := removeHelper(t); err != nil { // an iMac with no Xcode: nothing was ever built
 		t.Fatal(err)
 	}
-	Play(Retracted, false)
+	Play(Retracted, Options{})
 	if len(f.started) != 1 || filepath.Base(f.started[0]) != "Funk.aiff" || len(f.probes) != 0 {
 		t.Fatalf("%v probes %v", f.started, f.probes)
 	}
@@ -79,7 +80,7 @@ func TestSpeakerOnlyNeverNeedsTheHelperOrDeveloperTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.started = nil
-	Play(Sent, false)
+	Play(Sent, Options{})
 	if !strings.HasPrefix(f.started[0], "afplay -v 0.50 ") {
 		t.Fatalf("the level is the player's volume: %v", f.started)
 	}
@@ -92,7 +93,7 @@ func TestTrackpadOnlyStaysSilentWhereThereIsNoTrackpad(t *testing.T) {
 	if err := removeHelper(t); err != nil {
 		t.Fatal(err)
 	}
-	Play(Sent, false)
+	Play(Sent, Options{})
 	if len(f.started) != 0 {
 		t.Fatalf("trackpad means trackpad: %v", f.started)
 	}
@@ -104,7 +105,7 @@ func TestTrackpadOnlyStaysSilentWhereThereIsNoTrackpad(t *testing.T) {
 func TestBothTapsAndPlaysAndDegradesToWhatIsThere(t *testing.T) {
 	f, _ := setup(t)
 	setOutput(t, OutputBoth)
-	Play(Sent, false)
+	Play(Sent, Options{})
 	if len(f.started) != 2 || strings.Contains(f.started[0], "afplay") || !strings.Contains(f.started[1], "afplay") {
 		t.Fatalf("the trackpad and the speakers: %v", f.started)
 	}
@@ -115,7 +116,7 @@ func TestBothTapsAndPlaysAndDegradesToWhatIsThere(t *testing.T) {
 	gapMu.Lock()
 	played = map[Event]time.Time{}
 	gapMu.Unlock()
-	Play(Sent, false)
+	Play(Sent, Options{})
 	if len(f.started) != 1 || !strings.Contains(f.started[0], "afplay") {
 		t.Fatalf("with no helper only the speakers: %v", f.started)
 	}

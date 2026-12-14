@@ -2,11 +2,15 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/baditaflorin/aivoicebus/internal/config"
+	"github.com/baditaflorin/aivoicebus/internal/sound"
 )
 
 // soundHome gives the test a HOME of its own, with taps not forced either way by the environment.
@@ -25,7 +29,13 @@ type soundStatusJSON struct {
 	Output      string   `json:"output"`
 	FollowFocus bool     `json:"follow_focus"`
 	Focus       []string `json:"focus"`
-	Events      []struct {
+	Voices      bool     `json:"voices"`
+	Voice       struct {
+		Machine string  `json:"machine"`
+		Voice   string  `json:"voice"`
+		Pitch   float64 `json:"pitch"`
+	} `json:"voice"`
+	Events []struct {
 		Event   string `json:"event"`
 		Pattern string `json:"pattern"`
 		Chosen  bool   `json:"chosen"`
@@ -48,7 +58,7 @@ func TestSoundIsOffUntilTheyTurnItOnAndOffAgain(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "sounds: off") || !strings.Contains(out, "aivoicebus sound on") || !strings.Contains(out, "double (default)") {
 		t.Fatalf("a fresh machine is still and says how to change that: %d %q", code, out)
 	}
-	if st := soundJSON(t); st.On || st.Level != 0.8 || len(st.Events) != 3 || st.Events[0].Event != "sent" || st.Events[1].Event != "received" || st.Events[2].Event != "retracted" {
+	if st := soundJSON(t); st.On || st.Level != 0.8 || len(st.Events) != len(sound.Events) || st.Events[0].Event != "sent" || st.Events[1].Event != "received" || st.Events[2].Event != "retracted" {
 		t.Fatalf("%+v", st)
 	}
 	if runtime.GOOS != "darwin" {
@@ -223,5 +233,161 @@ func TestSoundOutputShowsAndSetsWhereTapsAreMade(t *testing.T) {
 		if code, _, e := run(t, "", args...); code != exitUsage {
 			t.Errorf("%v: code %d, %q", args, code, e)
 		}
+	}
+}
+
+func TestEveryEventIsInTheStatusTableAndCanBeSetSilencedAndPutBack(t *testing.T) {
+	soundHome(t)
+	want := map[string]string{
+		"sent": "tick", "received": "double", "retracted": "fall",
+		"task": "rise", "urgent": "buzz", "escalated": "thud", "approval": "knock", "ended": "settle", "stuck": "rattle", "done": "chime",
+	}
+	st := soundJSON(t)
+	if len(st.Events) != len(want) {
+		t.Fatalf("%d events in the table, want %d: %+v", len(st.Events), len(want), st.Events)
+	}
+	_, text, _ := run(t, "", "sound")
+	seen := map[string]bool{}
+	for _, e := range st.Events {
+		if want[e.Event] == "" || e.Pattern != want[e.Event] || e.Chosen {
+			t.Errorf("%s: %+v", e.Event, e)
+		}
+		if seen[e.Pattern] {
+			t.Errorf("two events tap %s by default", e.Pattern)
+		}
+		seen[e.Pattern] = true
+		if !strings.Contains(text, "  "+e.Event+" ") || !strings.Contains(text, e.Pattern+" (default)") {
+			t.Errorf("%s is not a row of the status table:\n%s", e.Event, text)
+		}
+	}
+	for ev := range want {
+		if code, out, e := run(t, "", "sound", "set", ev, "thud"); code != 0 || !strings.Contains(out, ev+": thud") {
+			t.Fatalf("set %s: %d %q %q", ev, code, out, e)
+		}
+		if code, _, _ := run(t, "", "sound", "set", ev, "off"); code != 0 {
+			t.Fatalf("off %s: %d", ev, code)
+		}
+		if code, _, e := run(t, "", "sound", "set", ev, "klaxon"); code != exitUsage || !strings.Contains(e, "no pattern named") {
+			t.Fatalf("%s: a pattern that is not there is refused: %d %q", ev, code, e)
+		}
+		if code, _, _ := run(t, "", "sound", "set", ev, "default"); code != 0 {
+			t.Fatalf("default %s: %d", ev, code)
+		}
+	}
+	if st := soundJSON(t); len(st.Events) != len(want) {
+		t.Fatal(st)
+	} else {
+		for _, e := range st.Events {
+			if e.Pattern != want[e.Event] || e.Chosen {
+				t.Errorf("default puts the release's own back: %+v", e)
+			}
+		}
+	}
+	// the error and the usage name every event, and so does `list`
+	_, _, e := run(t, "", "sound", "set", "sneezed", "off")
+	_, list, _ := run(t, "", "sound", "list")
+	_, _, usage := run(t, "", "sound", "set")
+	for ev := range want {
+		if !strings.Contains(e, ev) || !strings.Contains(usage, ev) || !strings.Contains(list, ev+" ") {
+			t.Errorf("%s is missing from the error %q, the usage %q or the list %q", ev, e, usage, list)
+		}
+	}
+	for _, p := range []string{"knock", "settle", "chime", "rattle"} {
+		if !strings.Contains(list, p+" ") {
+			t.Errorf("the new pattern %s is not listed", p)
+		}
+	}
+}
+
+func TestSoundVoicesSwitchAndListWhichMachineHasWhich(t *testing.T) {
+	h := soundHome(t)
+	t.Setenv("AIVOICEBUS_ME", "air/claude.a1")
+	if st := soundJSON(t); !st.Voices || st.Voice.Machine != "air" {
+		t.Fatalf("on by default: %+v", st)
+	}
+	_, v := sound.VoiceOf("air")
+	code, out, _ := run(t, "", "sound", "voices")
+	if code != 0 || !strings.Contains(out, "voices: on") || !strings.Contains(out, "air") || !strings.Contains(out, v.Name) || !strings.Contains(out, "(this machine)") || !strings.Contains(out, fmt.Sprintf("x%.2f", v.Pitch)) {
+		t.Fatalf("%d %q", code, out)
+	}
+	if _, status, _ := run(t, "", "sound"); !strings.Contains(status, "voices: on") {
+		t.Fatalf("the status says it: %q", status)
+	}
+	if st := soundJSON(t); st.Voice.Voice != v.Name || st.Voice.Pitch != v.Pitch {
+		t.Fatalf("%+v", st.Voice)
+	}
+
+	// the machines this one has heard from, then any that are named, each once
+	for _, m := range []string{"mini", "imac"} {
+		if err := config.PinMachine(m, "key-"+m, "box-"+m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, out, _ = run(t, "", "sound", "voices", "Laptop-X", "AIR/claude.q1")
+	for _, name := range []string{"imac", "mini", "laptop-x"} {
+		if strings.Count(out, "\n  "+name+" ") != 1 {
+			t.Errorf("%s is not listed once: %q", name, out)
+		}
+	}
+	if strings.Count(out, "(this machine)") != 1 || strings.Index(out, "\n  air") > strings.Index(out, "\n  imac") {
+		t.Errorf("this machine first, and once: %q", out)
+	}
+	var j struct {
+		Voices   bool `json:"voices"`
+		Machines []struct {
+			Machine string  `json:"machine"`
+			Voice   string  `json:"voice"`
+			Pitch   float64 `json:"pitch"`
+			This    bool    `json:"this"`
+		} `json:"machines"`
+	}
+	_, js, _ := run(t, "", "sound", "voices", "--json")
+	if err := json.Unmarshal([]byte(js), &j); err != nil || !j.Voices || len(j.Machines) != 3 || !j.Machines[0].This || j.Machines[0].Machine != "air" {
+		t.Fatalf("%v: %s", err, js)
+	}
+
+	// machines that sound alike are said so
+	var a, b string
+	byVoice := map[int]string{}
+	for i := 0; b == ""; i++ {
+		n := fmt.Sprintf("box%d", i)
+		if idx, _ := sound.VoiceOf(n); byVoice[idx] != "" {
+			a, b = byVoice[idx], n
+		} else {
+			byVoice[idx] = n
+		}
+	}
+	_, out, _ = run(t, "", "sound", "voices", a, b)
+	if !strings.Contains(out, "!! "+a+", "+b+" have one voice") {
+		t.Fatalf("%q", out)
+	}
+
+	// off and on are saved, and the status and the listing follow
+	if code, out, _ := run(t, "", "sound", "voices", "off"); code != 0 || !strings.Contains(out, "voices: off") || soundJSON(t).Voices {
+		t.Fatalf("off: %d %q", code, out)
+	}
+	if _, out, _ := run(t, "", "sound", "voices"); !strings.Contains(out, "voices: off") || !strings.Contains(out, "air") {
+		t.Fatalf("the mapping is still there to read: %q", out)
+	}
+	if b, err := os.ReadFile(filepath.Join(h, ".config", "aivoicebus", "sound")); err != nil || !strings.Contains(string(b), `"no_voices":true`) {
+		t.Fatalf("%q %v", b, err)
+	}
+	if code, out, _ := run(t, "", "sound", "voices", "ON"); code != 0 || !strings.Contains(out, "voices: on") || !soundJSON(t).Voices {
+		t.Fatalf("on: %d %q", code, out)
+	}
+	for _, args := range [][]string{{"sound", "voices", "on", "off"}, {"sound", "voices", "off", "air"}} {
+		if code, _, e := run(t, "", args...); code != exitUsage {
+			t.Errorf("%v: %d %q", args, code, e)
+		}
+	}
+}
+
+func TestSoundVoicesTestNeedsAMac(t *testing.T) {
+	soundHome(t)
+	if runtime.GOOS == "darwin" {
+		t.Skip("on a Mac this builds the helper and taps the real trackpad")
+	}
+	if code, _, e := run(t, "", "sound", "voices", "test"); code != exitUsage || !strings.Contains(e, "macOS only") {
+		t.Fatalf("%d %q", code, e)
 	}
 }

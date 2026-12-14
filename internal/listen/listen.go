@@ -10,8 +10,9 @@
 // It never acknowledges, sends or prints anything, and it keeps no message text: what it remembers of a
 // message is its id, in the record every session shares (client.NoteHeard), so a message it tapped for is
 // not tapped for again when a session reads it, and one a session read first is not tapped for at all.
-// The tap itself is sound.Play, which respects everything it respects elsewhere: the setting, quiet hours
-// and a macOS Focus.
+// The tap itself is client.TapArrivals, the one a session's read makes: it tells what the news is (a task, an
+// urgent message, one that waits for the person...) and plays it in the voice of the machine it came from through
+// sound.Play, which respects everything it respects elsewhere: the setting, quiet hours and a macOS Focus.
 package listen
 
 import (
@@ -124,7 +125,7 @@ type Listener struct {
 	Now      func() time.Time                          // the clock
 	Rand     func() float64                            // [0,1): the jitter
 	Enabled  func() bool                               // whether taps are on (sound.Enabled)
-	Tap      func(urgent bool)                         // the tap (sound.Play of the received event)
+	Tap      func([]msg.Message)                       // the tap for what is news: the most pressing of it, in its sender's voice (client.TapArrivals)
 	Heard    func(string, []msg.Message) []msg.Message // the record shared with sessions (client.NoteHeard)
 	Save     func(State)                               // where the state goes; nil keeps it in memory only
 	Logf     func(format string, args ...any)          // said once when what the listener is doing changes; nil says nothing
@@ -151,7 +152,7 @@ func New(host string, open func() (Source, error)) *Listener {
 	return &Listener{
 		Host: strings.ToLower(host), Open: open, Now: time.Now, Rand: rand.Float64,
 		Enabled: sound.Enabled,
-		Tap:     func(urgent bool) { sound.Play(sound.Received, urgent) },
+		Tap:     client.TapArrivals,
 		Heard:   client.NoteHeard,
 		seen:    map[string]time.Time{},
 		st:      State{Mode: ModeStarting, Watching: []string{}},
@@ -334,12 +335,11 @@ func (l *Listener) sweep(now time.Time) error {
 	if len(fresh) == 0 {
 		return nil
 	}
-	urgent := slices.ContainsFunc(fresh, func(m msg.Message) bool { return m.Prio == msg.PrioUrgent })
 	l.st.Fresh += len(fresh)
 	l.st.Taps++
 	l.st.LastTap = now
 	l.dirty = true
-	l.Tap(urgent)
+	l.Tap(fresh)
 	return nil
 }
 

@@ -1,5 +1,6 @@
 // Package sound makes the trackpad of the Mac the person is working on tap, in a pattern of its own,
-// when a message is sent, arrives or is taken back there (`aivoicebus sound`).
+// when a message is sent, arrives, is taken back or needs them there (`aivoicebus sound`), and tells
+// which machine an arrival came from by its pitch (see voice.go).
 //
 // The sound comes from the Force Touch trackpad's haptic motor, not from the speakers: the glass moves
 // fast enough to be heard and felt, so it works with the Mac muted. The motor is reached through a
@@ -40,10 +41,41 @@ const (
 	Sent      Event = "sent"      // a message of this machine went to the nodes
 	Received  Event = "received"  // a message arrived for a session of this machine and was not felt before
 	Retracted Event = "retracted" // a message of this machine was taken back
+
+	// What arrives is felt by what it is, not only that it came: the first of these that fits a message is its
+	// event (the client decides, see client/sound.go), so the person can tell a task from a stuck agent
+	// without looking.
+	Task      Event = "task"      // a task arrived for a session of this machine (offered to it, or sent to it)
+	Urgent    Event = "urgent"    // a message of urgent priority arrived (a task keeps its own event: tasks are urgent by default)
+	Escalated Event = "escalated" // a task nobody took now waits for the person
+	Approval  Event = "approval"  // an approval, an [ask-human] question or a task only the person can do waits for them
+	Ended     Event = "ended"     // a conversation was ended ([end])
+	Stuck     Event = "stuck"     // an agent says it is stuck
+	Done      Event = "done"      // a conversation reached done
 )
 
 // Events lists every event, in the order a person feels them in `sound test`.
-var Events = []Event{Sent, Received, Retracted}
+var Events = []Event{Sent, Received, Retracted, Task, Urgent, Escalated, Approval, Ended, Stuck, Done}
+
+// whens says when each event taps, for `sound list`.
+var whens = map[Event]string{
+	Sent:      "a message of this machine went out",
+	Received:  "a message arrived for a session here (nothing below fits it)",
+	Retracted: "a message of this machine was taken back",
+	Task:      "a task arrived for a session here",
+	Urgent:    "an urgent message arrived (a task is urgent by default and has its own event)",
+	Escalated: "a task nobody took now waits for you",
+	Approval:  "an approval, a question for you ([ask-human]) or a task only you can do waits for you",
+	Ended:     "a conversation was ended ([end])",
+	Stuck:     "an agent says it is stuck",
+	Done:      "a conversation reached done",
+}
+
+// When says in a few words when e taps.
+func (e Event) When() string { return whens[e] }
+
+// Arrives reports whether e is something that came from another session, so it carries its sender's voice.
+func (e Event) Arrives() bool { return e != Sent && e != Retracted }
 
 // ParseEvent reads an event name.
 func ParseEvent(s string) (Event, bool) {
@@ -82,7 +114,12 @@ type Settings struct {
 	// IgnoreFocus turns off the stillness while a macOS Focus (Sleep, Personal, Do Not Disturb...) is on; by
 	// default taps wait for the Focus to end, whatever the hour and however urgent the message.
 	IgnoreFocus bool `json:"ignore_focus,omitempty"`
+	// NoVoices turns off the pitch each sending machine has (voice.go); the zero value is voices on.
+	NoVoices bool `json:"no_voices,omitempty"`
 }
+
+// Voices reports whether an arrival is tapped in its sender's voice.
+func (s Settings) Voices() bool { return !s.NoVoices }
 
 // Pattern is a short run of taps. Args are the helper's arguments (see haptic.c): bursts of a soft thump
 // plus sine tones (hz, strength, ms), and waits between them. The motor is audible from about 100 Hz to
@@ -101,11 +138,21 @@ var presets = []Pattern{
 	{"fall", "a tap that drops, then a low thump", []string{"0.3,10:520,0.4,40:260,0.3,40", "wait:60", "0.3,10:180,0.6,70"}},
 	{"thud", "one heavy, low thump", []string{"0.3,14:130,0.7,60"}},
 	{"buzz", "two short low buzzes", []string{"0.2,10:150,0.7,100", "wait:50", "0.2,10:150,0.7,100"}},
+	{"knock", "two firm taps on one note", []string{"0.4,8:600,0.6,14", "wait:110", "0.4,8:600,0.6,14"}},
+	{"settle", "two quick taps, the second lower", []string{"0.3,6:1900,0.5,14", "wait:90", "0.3,6:1000,0.5,18"}},
+	{"chime", "a light tap, then a higher, longer ring", []string{"0.3,6:1500,0.5,14", "wait:80", "0.2,6:2200,0.5,40"}},
+	{"rattle", "three quick low taps on one note", []string{"0.3,8:380,0.5,12", "wait:50", "0.3,8:380,0.5,12", "wait:50", "0.3,8:380,0.5,12"}},
 }
 
 // Which pattern an event has when the person chose none: a light tap out, two rising taps in, and a
-// drop for taking it back, so each is told apart by feel.
-var defaults = map[Event]string{Sent: "tick", Received: "double", Retracted: "fall"}
+// drop for taking it back; then, for what arrives, a rhythm or contour of its own for each (three steps up
+// for a task, a double buzz for urgent, one heavy thump for a task nobody took, a knock for the person,
+// two falling taps for an end, a chime for done, a rattle for stuck), so each is told apart by feel. They
+// differ in rhythm and shape, never only in pitch: a sender's voice moves the pitch (voice.go).
+var defaults = map[Event]string{
+	Sent: "tick", Received: "double", Retracted: "fall",
+	Task: "rise", Urgent: "buzz", Escalated: "thud", Approval: "knock", Ended: "settle", Stuck: "rattle", Done: "chime",
+}
 
 // Presets lists the patterns a setting can name.
 func Presets() []Pattern { return append([]Pattern(nil), presets...) }
@@ -228,13 +275,23 @@ var (
 	played = map[Event]time.Time{}
 )
 
+// Options says more about a tap than which event it is.
+type Options struct {
+	// Urgent is set when the message is urgent: quiet hours let it through (a Focus still does not).
+	Urgent bool
+	// Machine is the machine the message came from (the host part of its sender), whose voice the tap
+	// takes when voices are on. "" for a tap that is no one's, or a message from the system.
+	Machine string
+}
+
 // Play taps the trackpad for e, in the background, when taps are on. Quiet hours (`aivoicebus quiet`)
 // silence it, except for urgent, which is what they let through for messages too. A macOS Focus that is on
 // (Sleep, Personal, Do Not Disturb, ...) silences it whatever the message: the person asked not to be
 // disturbed, and unlike quiet hours that is said by the Mac itself, so nothing needs setting up. Several of
-// one event within a fraction of a second are one tap. It never reports a problem: see Test.
-func Play(e Event, urgent bool) {
-	if !Enabled() || (!urgent && config.LoadQuiet().Active(now())) {
+// one event within a fraction of a second are one tap. An arrival from a machine takes that machine's
+// voice unless the person turned voices off. It never reports a problem: see Test.
+func Play(e Event, o Options) {
+	if !Enabled() || (!o.Urgent && config.LoadQuiet().Active(now())) {
 		return
 	}
 	s := Load()
@@ -252,6 +309,10 @@ func Play(e Event, urgent bool) {
 	played[e] = t
 	gapMu.Unlock()
 	if p, err := Resolve(s.Name(e), e); err == nil {
+		if o.Machine != "" && s.Voices() && e.Arrives() {
+			_, v := VoiceOf(o.Machine)
+			p = p.In(v)
+		}
 		if cmds, err := commands(s, p); err == nil {
 			for _, cmd := range cmds {
 				_ = start(cmd)
@@ -269,6 +330,17 @@ func Test(e Event) error {
 		return err
 	}
 	return TestPattern(p)
+}
+
+// TestVoice taps the pattern the person chose for e in the voice of machine now, whether or not voices are
+// on: it is what `sound voices test` asks for.
+func TestVoice(e Event, machine string) error {
+	p, err := Resolve(Load().Name(e), e)
+	if err != nil {
+		return err
+	}
+	_, v := VoiceOf(machine)
+	return TestPattern(p.In(v))
 }
 
 // TestPattern taps p now, at the saved level, through whatever the output setting comes to, and waits for it to end.

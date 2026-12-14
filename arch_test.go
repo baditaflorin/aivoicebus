@@ -32,7 +32,7 @@ var allowed = map[string][]string{
 	"store":      {"msg"},
 	"sharestore": {"msg"},
 	"share":      {"attach", "client", "config", "msg", "outbox"},
-	"client":     {"config", "msg", "sound", "view"}, // view: a node's words reach callers only as safe lines; sound: the person's trackpad taps for a send, an arrival and a retraction
+	"client":     {"config", "msg", "sound", "view"}, // view: a node's words reach callers only as safe lines; sound: the person's trackpad taps for a send, an arrival (by what it is, in its sender's pitch) and a retraction
 	"server":     {"client", "config", "msg", "release", "secrets", "sharestore", "store", "version"},
 	"wants":      {"identity", "msg", "release", "version"},
 	"hook":       {"client", "config", "discovery", "identity", "msg", "outbox", "release", "tasks", "version", "view", "wants"}, // tasks: telling the person about a task nobody took

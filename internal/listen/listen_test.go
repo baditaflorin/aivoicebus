@@ -70,7 +70,8 @@ type rig struct {
 	src     *fakeSource
 	now     time.Time
 	enabled bool
-	taps    []bool // one entry per tap, true when it was asked for as urgent
+	taps    []bool          // one entry per tap, true when it was asked for as urgent
+	news    [][]msg.Message // what each tap was handed: the messages that were news
 	saves   []State
 	logs    []string
 	opens   int
@@ -86,7 +87,10 @@ func newRig(t *testing.T) *rig {
 	r.l.Now = func() time.Time { return r.now }
 	r.l.Rand = func() float64 { return 0.5 } // the middle of every jitter: exactly the nominal gap
 	r.l.Enabled = func() bool { return r.enabled }
-	r.l.Tap = func(urgent bool) { r.taps = append(r.taps, urgent) }
+	r.l.Tap = func(fresh []msg.Message) {
+		r.news = append(r.news, fresh)
+		r.taps = append(r.taps, slices.ContainsFunc(fresh, func(m msg.Message) bool { return m.Prio == msg.PrioUrgent }))
+	}
 	r.l.Save = func(s State) { r.saves = append(r.saves, s) }
 	r.l.Logf = func(format string, a ...any) { r.logs = append(r.logs, fmt.Sprintf(format, a...)) }
 	return r
@@ -115,6 +119,36 @@ func (r *rig) wantTaps(want ...bool) {
 		r.t.Fatalf("taps = %v, want %v", r.taps, want)
 	}
 	r.taps = nil
+}
+
+// The tap is handed the news itself, not a flag, so it can tell what arrived (a task, a stuck agent, a question
+// for the person) and whom it came from: the same tap, in the same voice, as when a session reads that mail.
+func TestTheTapIsHandedWhatIsNewSoItCanTellItApartAndGiveItsSendersVoice(t *testing.T) {
+	r := newRig(t)
+	r.src.roster = []msg.RosterEntry{{Me: "imac/claude.a1", Seen: r.now}}
+	task := msg.Message{ID: "t1", From: "mac14/claude.b2", To: "imac/claude.a1", Kind: msg.KindTask, Prio: msg.PrioUrgent, Body: "do it", At: r.now.Add(-time.Second)}
+	r.deliver("imac/claude.a1", task)
+	r.deliver("imac/human", r.mail("m1", "ipad/codex", time.Second))
+	r.step()
+	r.wantTaps(true) // one tap for both
+	if len(r.news) != 1 || len(r.news[0]) != 2 {
+		t.Fatalf("both are news, in one tap: %v", r.news)
+	}
+	got := map[string]msg.Message{}
+	for _, m := range r.news[0] {
+		got[m.ID] = m
+	}
+	if got["t1"].Kind != msg.KindTask || got["t1"].From != "mac14/claude.b2" || got["m1"].From != "ipad/codex" {
+		t.Fatalf("what the tap needs to tell them apart, and whom they came from, is there: %v", got)
+	}
+	r.news = nil
+
+	// what is not news is not handed over
+	r.bump()
+	r.step()
+	if len(r.news) != 0 {
+		t.Fatalf("a message already tapped for is not handed again: %v", r.news)
+	}
 }
 
 func TestANewMessageTapsOnceAndNotAgainWhileItStaysUnread(t *testing.T) {
