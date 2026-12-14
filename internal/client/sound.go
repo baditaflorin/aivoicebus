@@ -136,7 +136,7 @@ var chatter = map[sound.Event]bool{sound.Received: true, sound.Task: true, sound
 func isChatter(host string, m msg.Message) bool {
 	return host != "" && msg.HostOf(m.From) == host &&
 		!msg.IsHuman(m.From) && !msg.IsSystemSender(m.From) && !msg.IsProbe(m.From) && !msg.PersonOnly(m) &&
-		m.Verified != msg.VerifiedBad && m.Verified != msg.VerifiedChanged // a message that is not what its From says is no machine's chatter
+		!msg.NotFromSender(m.Verified) // a message that is not what its From says is no machine's chatter
 }
 
 // feel is what m is to the person reading it on machine host.
@@ -149,7 +149,7 @@ func feel(host string, m msg.Message, sent *sentOf) feeling {
 	}
 	// A notice of the mesh itself is no machine's voice, and neither is a message whose signature does not
 	// hold (it is not what its From says); an unsigned one from an older client still is.
-	if !msg.IsSystemSender(m.From) && m.Verified != msg.VerifiedBad && m.Verified != msg.VerifiedChanged {
+	if !msg.IsSystemSender(m.From) && !msg.NotFromSender(m.Verified) {
 		f.from = msg.HostOf(m.From)
 	}
 	if chatter[f.event] && isChatter(host, m) {

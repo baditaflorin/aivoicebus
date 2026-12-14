@@ -788,7 +788,8 @@ func (c *Client) Peek(me string) ([]msg.Message, error) {
 }
 
 // Check sets, on messages just read, what this machine finds of each signature (Verified, against
-// the key pinned for the sender's machine: the first one seen is pinned), then opens a body sealed
+// the key pinned for the sender's machine: the first one seen is pinned, and from then on an
+// unsigned message under that machine's name is VerifiedMissing), then opens a body sealed
 // for this machine (Private). The signature covers the sealed text, so it is judged first. What a
 // node said about either is never kept.
 func Check(ms []msg.Message) {
@@ -810,14 +811,19 @@ func verdict(m msg.Message) string {
 		return ""
 	}
 	signed, valid := m.VerifySig()
+	host := msg.HostOf(m.From)
+	key, box, known := config.KnownMachine(host)
 	switch {
+	case !signed && known:
+		// That machine signs (its key is pinned here), so a message of its without a signature was
+		// stripped of it or sent by someone else under its name. No exception for a name that looks
+		// like a join probe: any session can pick that name, and a probe is withdrawn at once.
+		return msg.VerifiedMissing
 	case !signed:
 		return msg.VerifiedUnsigned
 	case !valid:
 		return msg.VerifiedBad
 	}
-	host := msg.HostOf(m.From)
-	key, box, known := config.KnownMachine(host)
 	switch {
 	case !known:
 		_ = config.PinMachine(host, m.Key, m.Box)

@@ -119,6 +119,8 @@ func (w *Worker) Decide(m msg.Message) (why, entry string) {
 		if !w.AllowUnsigned {
 			return "it is not signed (a sender on a client older than 0.7.0): --allow-unsigned takes such tasks", entry
 		}
+	case msg.VerifiedMissing:
+		return "it is not signed, and " + msg.SafeName(msg.HostOf(m.From)) + " signs what it sends: not from who it says, or stripped on the way", entry
 	case msg.VerifiedChanged:
 		return "it is signed by a key other than the one pinned for " + msg.HostOf(m.From) + " (KEY CHANGED): not from who it says, or that machine was reinstalled", entry
 	default:

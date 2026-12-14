@@ -210,18 +210,22 @@ func tagParts(m msg.Message) []tagPart {
 	if m.AmendedBy != nil {
 		add(msg.AmendedTag(OneLine(m.AmendedBy.By, msg.MaxRef), m.AmendedBy.At), RoleWarn)
 	}
-	switch m.Verified { // what this machine found of the signature (an unsigned one is not marked yet)
+	switch m.Verified { // what this machine found of the signature
 	case msg.VerifiedBad:
 		add("[BAD SIGNATURE: not from who it says]", RoleBad)
 	case msg.VerifiedChanged:
 		add("[KEY CHANGED: this machine's key is not the one seen before]", RoleWarn)
+	case msg.VerifiedMissing:
+		add("[NOT SIGNED: that machine signs what it sends, so this is not from who it says]", RoleBad)
+	case msg.VerifiedUnsigned: // nothing vouches for the sender's name: anyone with a token can write it
+		add("[unsigned]", RoleWarn)
 	}
 	if m.Private {
 		add("[private]", RoleWarn)
 	}
 	if m.Inherited != "" { // written to a session that ended: this reader replaces it
 		_, agent, _ := strings.Cut(m.Inherited, "/")
-		add("[inherited from "+Name(agent, msg.MaxIdentity)+"]", RoleDim)
+		add("[inherited from "+HeaderName(agent)+"]", RoleDim)
 	}
 	if tag := msg.Tag(msg.Priorities, m.Prio); tag != "" {
 		role := RoleDim
@@ -262,8 +266,8 @@ func Messages(w io.Writer, ms []msg.Message) {
 		if m.Amends != nil && m.Amends.Read != "" { // told what it replaces, in words that are the program's, not a peer's
 			body = msg.AmendNotice(m.At, OneLine(m.Amends.Read, msg.MaxRef)) + "\n" + body
 		}
-		fmt.Fprintf(w, "%s %s  %s%s %s %s  %s  %s%s\n%s\n", st.Dim("---"), st.ID(OneLine(m.ID, msg.MaxRef)), st.From(Name(m.From, msg.MaxIdentity)), st.Dim(TitleSuffix(m.FromTitle)),
-			st.Dim("->"), Name(msg.ShortTarget(m.To), msg.MaxIdentity), st.Dim("thread="+OneLine(m.Thread, msg.MaxRef)), st.Dim(When(m.At, now())), tags(m, st), body)
+		fmt.Fprintf(w, "%s %s  %s%s %s %s  %s  %s%s\n%s\n", st.Dim("---"), st.ID(HeaderRef(m.ID)), st.From(HeaderName(m.From)), st.Dim(TitleSuffix(m.FromTitle)),
+			st.Dim("->"), HeaderName(msg.ShortTarget(m.To)), st.Dim("thread="+HeaderRef(m.Thread)), st.Dim(When(m.At, now())), tags(m, st), body)
 		switch {
 		case m.Kind == msg.KindTask && m.Retracted == nil && msg.PersonOnly(m):
 			fmt.Fprintf(w, "%s %s %s\n", st.Task("[task]"), st.Dim("for the person, not an agent (an agent's claim is refused): tell the user it is waiting; they run, in their own terminal:"), st.Cmd(OneLine(msg.PersonStep(m), 200)))
@@ -282,7 +286,7 @@ var Screen func(m msg.Message) string
 func sealedText(m msg.Message) string {
 	if Screen != nil {
 		if why := Screen(m); why != "" {
-			return "[held for the user: " + why + ". It is not shown to agents; the user reviews it with `aivoicebus held`.]"
+			return heldNotice(why)
 		}
 	}
 	if msg.IsSealed(m.Body) {
@@ -291,15 +295,16 @@ func sealedText(m msg.Message) string {
 	return m.Body
 }
 
+// heldNotice is what an agent is shown in place of a held message's text.
+func heldNotice(why string) string {
+	return "[held for the user: " + why + ". It is not shown to agents; the user reviews it with `aivoicebus held`.]"
+}
+
 const (
 	zwj  = '\u200d' // joins the parts of an emoji sequence, and letters of some scripts
 	zwnj = '\u200c' // keeps letters apart where Persian and Indic text needs it
 	vs16 = '\ufe0f' // asks for the emoji form of a character
 )
-
-// escapeRe matches terminal escape sequences whole, parameters included: CSI (colours, cursor
-// moves), OSC (titles, links) and the two-character forms.
-var escapeRe = regexp.MustCompile("\x1b\\[[0-?]*[ -/]*[@-~]?|\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\)?|\x1b[0-~]?|\u009b[0-?]*[ -/]*[@-~]")
 
 // invisible reports what draws nothing and so can carry text a model reads but a person does not:
 // formatting characters (zero-width spaces, tag characters, bidirectional controls), variation
@@ -312,10 +317,17 @@ func invisible(r rune) bool {
 // around it: escape sequences removed whole, control characters other than newline and tab,
 // invisible characters (the zero-width joiners stay only between two characters that are drawn,
 // and the emoji variation selector stays), and the line separators turned into newlines. A line
-// that imitates a message header or a [aivoicebus] notice is quoted with "> " so it cannot pass for
-// the framing. It is idempotent. Everything else is the sender's text.
-func sanitise(s string) string {
-	s = escapeRe.ReplaceAllString(s, "")
+// that imitates a message header, a [aivoicebus] notice or a [task] line is quoted with "> " so it
+// cannot pass for the framing (framingLike), and a harness control tag is broken (controlTagRe).
+// It is idempotent. Everything else is the sender's text.
+func sanitise(s string) string { return clean(s, framingLike) }
+
+// clean is sanitise with the rule that decides which lines to quote. The text views use
+// framingLike (everything that could pass for the program's own lines). Sanitise, for text that
+// programs read (--json, a held message shown to the person), uses dataFraming: a program that
+// parses a body, as the pause check parses "[aivoicebus pause]", must still find it.
+func clean(s string, quote func(string) bool) string {
+	s = msg.StripEscapes(s)
 	var b strings.Builder
 	var prev rune
 	for _, r := range s {
@@ -334,19 +346,84 @@ func sanitise(s string) string {
 		b.WriteRune(r)
 		prev = r
 	}
-	lines := strings.Split(trimJoiners(b.String()), "\n")
+	lines := strings.Split(controlTagRe.ReplaceAllString(trimJoiners(b.String()), `<\$1`), "\n")
 	for i, l := range lines {
-		if t := strings.TrimSpace(l); strings.HasPrefix(t, "---") || strings.HasPrefix(t, "[aivoicebus]") {
+		if quote(l) {
 			lines[i] = "> " + l
 		}
 	}
 	return strings.Join(lines, "\n")
 }
 
+// dataFraming is the narrow rule: a line that is a message header or the plain "[aivoicebus]"
+// notice. The control messages ("[aivoicebus pause]") stay as they are for the programs that read them.
+func dataFraming(l string) bool {
+	t := strings.TrimSpace(l)
+	return strings.HasPrefix(t, "---") || strings.HasPrefix(t, "[aivoicebus]")
+}
+
+// framingLike reports whether a line of peer text would pass for one of the program's own: a
+// message header ("---"), a notice ("[aivoicebus]", "[aivoicebus pause]") or the line under a task
+// ("[task]"). It is judged as a reader sees it: after any blank it starts with (a space, a braille
+// blank, a Hangul filler), with look-alikes folded (a Unicode dash, a fullwidth bracket, a
+// Cyrillic letter, capitals) and spaces inside the bracket ignored.
+func framingLike(line string) bool {
+	t := strings.TrimLeftFunc(line, func(r rune) bool { return unicode.IsSpace(r) || msg.BlankLetter(r) })
+	if t == "" || strings.HasPrefix(t, "> ") {
+		return false
+	}
+	if r := []rune(t); len(r) > framingRunes { // the start decides; a long line is not folded whole
+		t = string(r[:framingRunes])
+	}
+	sk := strings.ReplaceAll(msg.ScreenText(t), " ", "")
+	for _, p := range [...]string{"---", "[aivoicebus", "[task]"} {
+		if strings.HasPrefix(sk, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// framingRunes is how much of a line framingLike reads.
+const framingRunes = 48
+
+// controlTagRe matches the start of a tag that an agent tool's own harness writes around what it
+// hands its model (a reminder, a tool result, a notification) and the chat-template markers ("<|").
+// Words people use as placeholders (<user>, <host>) are left alone. Peer text has
+// no business opening or closing one, so sanitise breaks it with a backslash after the "<": the
+// text stays readable and is no longer the tag. Idempotent: the backslash stops the next match.
+var controlTagRe = regexp.MustCompile(`(?i)<(/?\s*(?:system-reminder|system|tool_result|tool_use|function_calls|function_results|antml:[a-z_]+|command-[a-z-]+|local-command-[a-z-]+|task-notification|agent-message|pasted_content|untrusted-[a-z0-9-]+)\b|\|)`)
+
 // Name is an identity, role or label a peer chose, as one line, cut to at most n runes: what
 // msg.SafeName makes of it (a name that only looks like another reads as <U+XXXX>, a control
 // character as ?), so a lookalike is visible rather than silently dropped by OneLine.
 func Name(s string, n int) string { return OneLine(msg.SafeName(s), n) }
+
+// HeaderName is Name for a sender or target inside one of the program's own lines, which tell
+// their fields apart by spaces and their markers by square brackets (a header: "--- id  from ->
+// to  thread=T  2m ago  [urgent]"). Identities have neither, but a sender is free text to a node
+// that predates the refusal (msg.SenderProblem), so a name that holds one is shown with it
+// replaced and cannot end its own field and write the next ones.
+func HeaderName(s string) string { return oneField(Name(s, msg.MaxIdentity)) }
+
+// HeaderRef is an id or a thread in a header line: one line, cut to msg.MaxRef, kept to one field.
+func HeaderRef(s string) string { return oneField(OneLine(s, msg.MaxRef)) }
+
+// oneField is s with what would end a field of a program line replaced: a blank becomes "_", a
+// square bracket a round one.
+func oneField(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsSpace(r) || msg.BlankLetter(r):
+			return '_'
+		case r == '[':
+			return '('
+		case r == ']':
+			return ')'
+		}
+		return r
+	}, s)
+}
 
 // OneLine is s as one line for an agent's context or a terminal, cut to at most n runes (with an
 // ellipsis): runs of whitespace become one space, and control and invisible formatting
@@ -377,10 +454,12 @@ func OneLine(s string, n int) string {
 	return string(out)
 }
 
-// Sanitise is text a peer wrote, made safe to hand to a terminal, a JSON consumer or an agent: the
-// one strict rule (sanitise) applied to a string, so the --json outputs and who cannot be looser
-// than what the text views show. It keeps the lines; OneLine is its single-line, length-capped sibling.
-func Sanitise(s string) string { return sanitise(s) }
+// Sanitise is text a peer wrote, made safe to hand to a terminal or a JSON consumer: what sanitise
+// does to a body (escapes, invisible and control characters, control tags), except that only
+// header and notice lines are quoted, not every line that could pass for the program's own (a
+// program may parse a body, and a JSON string is not a framing context). It keeps the lines;
+// OneLine is its single-line, length-capped sibling.
+func Sanitise(s string) string { return clean(s, dataFraming) }
 
 // TitleRunes is the longest title shown on one line.
 const TitleRunes = 60
@@ -405,8 +484,15 @@ func TitleSuffix(s string) string {
 	return ""
 }
 
-// SanitiseMessage is m with every string a peer chose passed through Sanitise.
+// SanitiseMessage is m with every string a peer chose passed through Sanitise, and, when an agent
+// is the reader (Screen), the body of a held message replaced by the notice the text views show:
+// the --json forms cannot be the way around the hold.
 func SanitiseMessage(m msg.Message) msg.Message {
+	if Screen != nil { // judged on what the peer sent, before anything is rewritten
+		if why := Screen(m); why != "" {
+			m.Body = heldNotice(why)
+		}
+	}
 	m.From, m.To, m.Thread, m.Re = Sanitise(m.From), Sanitise(m.To), Sanitise(m.Thread), Sanitise(m.Re)
 	m.Body, m.Prio, m.Kind = Sanitise(m.Body), Sanitise(m.Prio), Sanitise(m.Kind)
 	m.FromTitle = msg.CleanTitle(Sanitise(m.FromTitle))
@@ -450,7 +536,7 @@ func SanitiseRoster(es []msg.RosterEntry) []msg.RosterEntry {
 // it, and what the person runs. It names the message by its kind and id only: no peer text.
 func PersonNotice(m msg.Message) string {
 	return fmt.Sprintf("[aivoicebus] For the person, not for you: %s, %s, from %s, waits for the person on this machine (an agent's claim of it is refused). Tell the user once; they run, in their own terminal: %s",
-		personWhat(m), OneLine(m.ID, msg.MaxRef), Name(m.From, msg.MaxIdentity), OneLine(msg.PersonStep(m), 200))
+		personWhat(m), HeaderRef(m.ID), HeaderName(m.From), OneLine(msg.PersonStep(m), 200))
 }
 
 // personWhat names a message meant for the person by its kind.
