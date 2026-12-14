@@ -186,3 +186,81 @@ func TestFactsAreNeeds(t *testing.T) {
 		t.Errorf("signing-key: lacks %v", l)
 	}
 }
+
+// ---- the taps fact ----
+
+func TestTheTapsFactIsReadWrittenAndQueried(t *testing.T) {
+	f := FactsOf(Labels{HasLabel: "signing-key+fleet-guard-0.3.16+tap+snd"})
+	if !f.Known || !f.SigningKey || !f.TapTrackpad || !f.TapSpeaker || f.Tools["fleet-guard"] != "0.3.16" {
+		t.Fatalf("%+v", f)
+	}
+	if got, want := strings.Join(f.Words(), " "), "signing-key fleet-guard:0.3.16 taps:trackpad taps:speaker"; got != want {
+		t.Fatalf("words %q, want %q", got, want)
+	}
+	only := FactsOf(Labels{HasLabel: "tap"})
+	if !only.TapTrackpad || only.TapSpeaker {
+		t.Fatalf("%+v", only)
+	}
+	for _, c := range []struct {
+		q       string
+		f       Facts
+		yes     bool
+		value   string
+		display string
+	}{
+		{"taps", f, true, "trackpad+speaker", "taps"},
+		{"taps", only, true, "trackpad", "taps"},
+		{"taps:trackpad", only, true, "", "taps:trackpad"},
+		{"taps:speaker", only, false, "", "taps:speaker"},
+		{"TAPS:Speaker", f, true, "", "taps:speaker"},
+		{"taps", FactsOf(Labels{HasLabel: "snd"}), true, "speaker", "taps"},
+		{"taps", FactsOf(Labels{HasLabel: "signing-key"}), false, "", "taps"},
+	} {
+		q, err := ParseFactQuery(c.q)
+		if err != nil {
+			t.Fatalf("%q: %v", c.q, err)
+		}
+		if yes, v := q.Match(c.f); yes != c.yes || v != c.value || q.String() != c.display {
+			t.Errorf("%q: %v %q shown %q, want %v %q shown %q", c.q, yes, v, q.String(), c.yes, c.value, c.display)
+		}
+	}
+	for _, bad := range []string{"taps:both", "taps:", "taps:haptic"} {
+		if _, err := ParseFactQuery(bad); err == nil || !strings.Contains(err.Error(), "trackpad or speaker") {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+	if _, err := ParseFactQuery("nonsense"); err == nil || !strings.Contains(err.Error(), "taps[:trackpad|speaker]") {
+		t.Errorf("the facts listed in an error include taps: %v", err)
+	}
+}
+
+func TestTheTapsWordsAreFactsSoTheirCacheIsValidAndAnOlderClientIgnoresThem(t *testing.T) {
+	for _, has := range []string{"tap", "snd", "tap+snd", "signing-key+deploy-token+fleet-guard-0.3.16+fleet-ctx-0.3.0+tap"} {
+		if !ValidFacts(has, "") {
+			t.Errorf("%q is a has label", has)
+		}
+	}
+	if ValidFacts("tap+tapping", "") || ValidFacts("haptic", "") {
+		t.Error("only the two words are facts")
+	}
+	// what an older client does with them: FactsOf ignores a word it does not know, so nothing else changes
+	f := FactsOf(Labels{HasLabel: "signing-key+tap"})
+	f.TapTrackpad = false
+	if f.Words()[0] != FactSigningKey || len(f.Words()) != 1 {
+		t.Errorf("%v", f.Words())
+	}
+}
+
+func TestACapableMachineIsReachedByNeedsHapticOrSpeaker(t *testing.T) {
+	caps := CapsOf("imac-m1-imac/claude.x", Labels{HasLabel: "signing-key+snd"})
+	if !slices.Contains(caps, NeedSpeaker) || slices.Contains(caps, NeedHaptic) || !slices.Contains(caps, FactSigningKey) {
+		t.Fatalf("%v", caps)
+	}
+	caps = CapsOf("mba/claude.x", Labels{HasLabel: "tap"})
+	if !slices.Contains(caps, NeedHaptic) || slices.Contains(caps, NeedSpeaker) {
+		t.Fatalf("%v", caps)
+	}
+	if caps = CapsOf("x/claude.y", Labels{HasLabel: "none"}); slices.Contains(caps, NeedHaptic) {
+		t.Fatalf("%v", caps)
+	}
+}

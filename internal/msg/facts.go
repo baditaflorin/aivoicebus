@@ -38,13 +38,28 @@ const (
 	FactFleetGuard  = "fleet-guard"
 	FactFleetCtx    = "fleet-ctx"
 	FactSSH         = "ssh"
+	FactTaps        = "taps" // taps:trackpad / taps:speaker: sounds are on here, and a Force Touch trackpad taps or the speakers play
+)
+
+// The label words of the taps fact. They are short because the has label holds 64 characters and one machine's
+// other facts already take 59 of them; they come last, so that a machine whose label is full loses them and never a
+// fact that was there before.
+const (
+	wordTapTrackpad = "tap" // a Force Touch trackpad with a motor taps here (the helper finds it)
+	wordTapSpeaker  = "snd" // the speakers play the taps (afplay): a Mac with no haptic trackpad, or output speaker/both
+)
+
+// The values of the taps fact a --has may name.
+const (
+	TapsTrackpad = "trackpad"
+	TapsSpeaker  = "speaker"
 )
 
 // FactTools are the tools whose installed version is a fact, in the order the has label lists them.
 var FactTools = []string{FactFleetGuard, FactFleetCtx}
 
 // FactNames is every fact a --has query may name, for errors and usage.
-var FactNames = []string{FactSigningKey, FactReleaseKey, FactDeployToken, FactFleetGuard + "[:VERSION]", FactFleetCtx + "[:VERSION]", FactSSH + ":ALIAS"}
+var FactNames = []string{FactSigningKey, FactReleaseKey, FactDeployToken, FactFleetGuard + "[:VERSION]", FactFleetCtx + "[:VERSION]", FactSSH + ":ALIAS", FactTaps + "[:trackpad|speaker]"}
 
 var versionRe = regexp.MustCompile(`^[0-9]+(\.[0-9]+){0,3}(-[0-9a-z.]{1,16})?$`)
 
@@ -109,8 +124,10 @@ type Facts struct {
 	SigningKey  bool              `json:"signing_key"`
 	ReleaseKey  bool              `json:"release_key,omitempty"` // the key is one the project's binaries trust`
 	DeployToken bool              `json:"deploy_token"`
-	Tools       map[string]string `json:"tools,omitempty"` // fleet-guard -> 0.3.13
-	SSH         []string          `json:"ssh,omitempty"`   // as advertised: 0own for 0own_bastion
+	Tools       map[string]string `json:"tools,omitempty"`        // fleet-guard -> 0.3.13
+	SSH         []string          `json:"ssh,omitempty"`          // as advertised: 0own for 0own_bastion
+	TapTrackpad bool              `json:"tap_trackpad,omitempty"` // sounds are on and a Force Touch trackpad taps here
+	TapSpeaker  bool              `json:"tap_speaker,omitempty"`  // sounds are on and the speakers play them
 }
 
 // FactsOf reads the facts in a session's labels.
@@ -128,6 +145,13 @@ func FactsOf(l Labels) Facts {
 			f.ReleaseKey = true
 		case FactDeployToken:
 			f.DeployToken = true
+		case FactTaps:
+			switch v {
+			case TapsTrackpad:
+				f.TapTrackpad = true
+			case TapsSpeaker:
+				f.TapSpeaker = true
+			}
 		case "":
 		default:
 			if f.Tools == nil {
@@ -148,6 +172,12 @@ func FactsOf(l Labels) Facts {
 // hasWord reads one word of the has label: the fact it names and, for a tool, its version.
 // "" for a word that is no fact.
 func hasWord(w string) (fact, version string) {
+	switch w {
+	case wordTapTrackpad:
+		return FactTaps, TapsTrackpad
+	case wordTapSpeaker:
+		return FactTaps, TapsSpeaker
+	}
 	if w == FactSigningKey || w == FactReleaseKey || w == FactDeployToken {
 		return w, ""
 	}
@@ -200,6 +230,12 @@ func (f Facts) Words() []string {
 			out = append(out, t+":"+v)
 		}
 	}
+	if f.TapTrackpad {
+		out = append(out, FactTaps+":"+TapsTrackpad)
+	}
+	if f.TapSpeaker {
+		out = append(out, FactTaps+":"+TapsSpeaker)
+	}
 	if len(f.SSH) > 0 {
 		out = append(out, FactSSH+":"+strings.Join(f.SSH, ","))
 	}
@@ -214,7 +250,7 @@ type FactQuery struct {
 }
 
 // ParseFactQuery reads a --has: signing-key, release-key, deploy-token, fleet-guard, fleet-guard:0.3.*,
-// fleet-ctx:0.2.0, ssh:0own_bastion. Errors quote what was typed and list the facts.
+// fleet-ctx:0.2.0, ssh:0own_bastion, taps, taps:trackpad. Errors quote what was typed and list the facts.
 func ParseFactQuery(s string) (FactQuery, error) {
 	raw := s
 	s = strings.ToLower(strings.TrimSpace(s))
@@ -233,6 +269,10 @@ func ParseFactQuery(s string) (FactQuery, error) {
 	case FactFleetGuard, FactFleetCtx:
 		if hasPat && (pat == "" || len(pat) > 24 || strings.Trim(pat, "0123456789abcdefghijklmnopqrstuvwxyz.-*") != "") {
 			return bad("a version may only use letters, digits, . - and *")
+		}
+	case FactTaps:
+		if hasPat && pat != TapsTrackpad && pat != TapsSpeaker {
+			return bad("taps takes trackpad or speaker, or nothing for either")
 		}
 	case FactSSH:
 		if pat == "" {
@@ -270,6 +310,22 @@ func (q FactQuery) Match(f Facts) (bool, string) {
 		return f.ReleaseKey, ""
 	case FactDeployToken:
 		return f.DeployToken, ""
+	case FactTaps:
+		switch q.Pattern {
+		case TapsTrackpad:
+			return f.TapTrackpad, ""
+		case TapsSpeaker:
+			return f.TapSpeaker, ""
+		}
+		switch { // either: say which
+		case f.TapTrackpad && f.TapSpeaker:
+			return true, TapsTrackpad + "+" + TapsSpeaker
+		case f.TapTrackpad:
+			return true, TapsTrackpad
+		case f.TapSpeaker:
+			return true, TapsSpeaker
+		}
+		return false, ""
 	case FactSSH:
 		for _, a := range f.SSH {
 			if glob(q.Pattern, a) {

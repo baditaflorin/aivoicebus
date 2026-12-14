@@ -12,7 +12,20 @@ import (
 	"time"
 
 	"github.com/baditaflorin/aivoicebus/internal/msg"
+	"github.com/baditaflorin/aivoicebus/internal/sound"
 )
+
+// The older tests are about the allowlisted files and are the same on every system; the taps tests below are
+// Macs on purpose.
+func init() { factsGOOS = "linux" }
+
+// onMac makes the taps fact see a Mac for the length of the test.
+func onMac(t *testing.T) {
+	t.Helper()
+	old := factsGOOS
+	factsGOOS = "darwin"
+	t.Cleanup(func() { factsGOOS = old })
+}
 
 // fakeMachine is a prober over a made-up home: files (path -> contents, relative to home), the
 // commands it may run (fleet-ctx --version, ssh -G), and a record of every path stat and readHead
@@ -28,6 +41,8 @@ type fakeMachine struct {
 	runs   []string
 	probes int
 	mu     sync.Mutex // the ssh -G checks run side by side
+	helper bool       // the trackpad helper answers --probe (the file must be in files to be there at all)
+	afplay bool       // afplay is on PATH
 }
 
 type fakeInfo struct{ mode fs.FileMode }
@@ -67,6 +82,11 @@ func (m *fakeMachine) prober() prober {
 			defer m.mu.Unlock()
 			m.runs = append(m.runs, name+" "+strings.Join(args, " "))
 			switch {
+			case strings.Contains(name, "aivoicebus-haptic-") && len(args) == 1 && args[0] == "--probe":
+				if m.helper {
+					return []byte("trackpad id=1 builtin=1\n"), nil
+				}
+				return nil, errors.New("exit status 4")
 			case strings.HasSuffix(name, "fleet-ctx") && m.ctx != "":
 				return []byte(m.ctx), nil
 			case name == "ssh" && len(args) == 2 && args[0] == "-G":
@@ -81,6 +101,9 @@ func (m *fakeMachine) prober() prober {
 		lookPath: func(f string) (string, error) {
 			if f == "fleet-ctx" && m.ctx != "" && !m.noPATH {
 				return "/usr/local/bin/fleet-ctx", nil
+			}
+			if f == "afplay" && m.afplay {
+				return "/usr/bin/afplay", nil
 			}
 			return "", errors.New("not found")
 		},
@@ -339,7 +362,7 @@ func TestAStalePinnedFactNeverTakesAnotherLabelsPlace(t *testing.T) {
 	}
 	labelsOn(t, m, strings.Join(pins, ","))
 	t.Setenv("AIVOICEBUS_CAPS", "ask")
-	if l := Labels("/anywhere"); l["tool"] != "claude" || l[msg.CapsLabel] != "ask" {
+	if l := Labels("/anywhere"); l["tool"] != "claude" || !strings.HasPrefix(l[msg.CapsLabel], "ask") { // a Mac adds gpu and metal
 		t.Fatalf("the tool and the caps must survive a stale pinned fact: %v", l)
 	}
 }
@@ -452,3 +475,99 @@ func TestReleaseKeyComesFromThePublicHalf(t *testing.T) {
 		t.Errorf("a public half with no private key: %q", has)
 	}
 }
+
+// ---- the taps fact ----
+
+const soundOn, soundSpeaker, soundBoth, soundTrackpad = `{"on":true}`, `{"on":true,"output":"speaker"}`, `{"on":true,"output":"both"}`, `{"on":true,"output":"trackpad"}`
+
+func tapsMachine(t *testing.T, soundFile string, helperBuilt, helperWorks, afplay bool) *fakeMachine {
+	t.Helper()
+	m := &fakeMachine{home: t.TempDir(), files: map[string]string{}, helper: helperWorks, afplay: afplay}
+	if soundFile != "" {
+		m.files[".config/aivoicebus/sound"] = soundFile
+	}
+	if helperBuilt {
+		m.files[strings.TrimPrefix(sound.HelperFile(filepath.Join(m.home, ".config", "aivoicebus")), m.home+string(filepath.Separator))] = "x"
+	}
+	return m
+}
+
+func hasOf(m *fakeMachine) string {
+	has, _ := m.prober().facts("")
+	return has
+}
+
+func TestTheTapsFactSaysHowTapsAreMadeHere(t *testing.T) {
+	onMac(t)
+	for _, c := range []struct {
+		name                 string
+		sound                string
+		built, works, afplay bool
+		want                 string
+	}{
+		{"auto on a Mac with a haptic trackpad", soundOn, true, true, true, "tap"},
+		{"auto with no trackpad that works falls back to the speakers", soundOn, true, false, true, "snd"},
+		{"auto with the helper never built (an iMac without Xcode)", soundOn, false, false, true, "snd"},
+		{"speaker only never asks the helper", soundSpeaker, true, true, true, "snd"},
+		{"both with a trackpad", soundBoth, true, true, true, "tap+snd"},
+		{"both with no trackpad", soundBoth, true, false, true, "snd"},
+		{"trackpad only with no trackpad says nothing", soundTrackpad, true, false, true, msg.FactNone},
+		{"the speakers need afplay", soundSpeaker, false, false, false, msg.FactNone},
+		{"sounds off", `{"on":false}`, true, true, true, msg.FactNone},
+		{"no setting at all", "", true, true, true, msg.FactNone},
+		{"a setting nobody can read", "{not json", true, true, true, msg.FactNone},
+	} {
+		m := tapsMachine(t, c.sound, c.built, c.works, c.afplay)
+		if got := hasOf(m); got != c.want {
+			t.Errorf("%s: has=%q, want %q (runs %v)", c.name, got, c.want, m.runs)
+		}
+	}
+}
+
+func TestTheTapsFactIsOnlyAMacsAndOnlyStartsTheHelperToAsk(t *testing.T) {
+	m := tapsMachine(t, soundOn, true, true, true)
+	if got := hasOf(m); got != msg.FactNone || len(m.runs) != 0 || len(m.reads) != 2 {
+		t.Fatalf("not a Mac (the default of these tests): has=%q runs %v reads %v", got, m.runs, m.reads)
+	}
+	onMac(t)
+	m = tapsMachine(t, soundOn, true, true, true)
+	hasOf(m)
+	probes := 0
+	for _, r := range m.runs {
+		if !strings.Contains(r, "aivoicebus-haptic-") || !strings.HasSuffix(r, " --probe") {
+			t.Errorf("ran something outside the allowlist: %q", r)
+		}
+		probes++
+	}
+	if probes != 1 {
+		t.Errorf("one probe, to ask which trackpad it finds, never a tap: %v", m.runs)
+	}
+	m = tapsMachine(t, soundSpeaker, true, true, true)
+	hasOf(m)
+	if len(m.runs) != 0 {
+		t.Errorf("speaker output never starts the helper: %v", m.runs)
+	}
+}
+
+func TestTheTapsWordsComeLastSoAFullLabelLosesThemAndNothingElse(t *testing.T) {
+	onMac(t)
+	// the fullest machine of the fleet: every older fact, 59 of the label's 64 characters
+	m := keyMachine(t)
+	m.files[".config/aivoicebus/sound"] = soundOn
+	m.files[strings.TrimPrefix(sound.HelperFile(filepath.Join(m.home, ".config", "aivoicebus")), m.home+string(filepath.Separator))] = "x"
+	m.helper, m.afplay = true, true
+	has, _ := m.prober().facts("")
+	if want := "signing-key+deploy-token+fleet-guard-0.3.13+fleet-ctx-0.2.0+tap"; has != want {
+		t.Fatalf("has=%q, want %q", has, want)
+	}
+	if len(has) > msg.MaxLabelValue {
+		t.Fatalf("%d characters", len(has))
+	}
+	m.sound(soundBoth) // both words do not fit: the newest word is the one left out
+	has, _ = m.prober().facts("")
+	if want := "signing-key+deploy-token+fleet-guard-0.3.13+fleet-ctx-0.2.0+tap"; has != want {
+		t.Fatalf("with both: has=%q, want the older facts intact: %q", has, want)
+	}
+}
+
+func (m *fakeMachine) sound(content string) { m.files[".config/aivoicebus/sound"] = content }

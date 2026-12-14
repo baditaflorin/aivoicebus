@@ -27,7 +27,7 @@ var allowed = map[string][]string{
 	"term":       {"view"}, // the one place that imports the colour library; only the program's own commands use it
 	"version":    {},
 	"release":    {"config"},
-	"identity":   {"config", "msg", "release"},
+	"identity":   {"config", "msg", "release", "sound"}, // sound: where the trackpad helper lives, for the taps fact
 	"view":       {"attach", "msg"},
 	"store":      {"msg"},
 	"sharestore": {"msg"},
