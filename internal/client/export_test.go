@@ -31,3 +31,6 @@ func ListenForSounds(on bool) (heard *[]string, restore func()) {
 // Classify is the event the arrival of m taps, and SoundReceived the one tap a read of ms makes for session me.
 func Classify(m msg.Message) string             { return string(classify(m)) }
 func SoundReceived(me string, ms []msg.Message) { soundReceived(me, ms) }
+
+// ToThisMachineOnly is whether sending m is sessions of one machine talking among themselves (the faint tap).
+func ToThisMachineOnly(m msg.Message) bool { return toThisMachineOnly(m) }

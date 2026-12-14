@@ -2087,7 +2087,7 @@ calls.) A Mac on a hard desk is louder than one on a lap.
     aivoicebus sound voices [on|off]    # each sending machine's pitch: which machine has which; on by default
     aivoicebus sound voices test [MACHINE...]   # tap `received` in each machine's voice (or the named ones)
     aivoicebus sound list               # the patterns (tick, tock, double, rise, fall, thud, buzz, knock, settle, chime,
-                                        # rattle) and when each event taps
+                                        # rattle, pat) and when each event taps
 
 A person who wants to feel the bus works turns this on once, at a terminal. Nothing is on by default, and a node, a
 worker host or CI that nobody turned it on for stays still.
@@ -2104,25 +2104,57 @@ worker host or CI that nobody turned it on for stays still.
 | `ended` | a conversation was ended with `[end]` (`reply --end`, a worker finishing, the person settling a task) | `settle`: two quick taps, the second lower |
 | `stuck` | an agent said it is stuck (`aivoicebus stuck`: the copy for the person, a request for help to a peer, a thread moved to `stuck`) | `rattle`: three quick low taps on one note |
 | `done` | a conversation reached `done` (a thread moved to the `done` state by whoever took it) | `chime`: a light tap, then a higher, longer ring |
+| `local` | sessions of this machine talk among themselves: a send addressed to this machine alone, or mail from another session of this machine (see local chatter below) | `pat`: one very short (8 ms), high, faint tick, at 35% of the saved level |
 
 A message is of the first event in this order that fits it: `escalated`, `stuck`, `approval`, `task`, `urgent`, `done`,
-`ended`, and `received` for the rest. Only the message's own fields and the tags this program writes decide (the
-priority, the kind, the `[state ...]` tag on a progress message's first line, `msg.PersonOnly`); the rest of its text
-never does, and a message that is none of these is `received` as before. One read makes **one tap**, for the most
-pressing arrival in it: an urgent one first (it is the one that gets through quiet hours), then in the order `approval`,
-`escalated`, `stuck`, `urgent`, `task`, `done`, `ended`, `received`. What waits for the person (`<machine>/human`) is felt the
+`ended`, and `received` for the rest; then, if it is one of `received`, `task`, `done` and `ended` and comes from another
+session of this same machine without being for the person, it is `local` instead (below). Only the message's own fields
+and the tags this program writes decide (the priority, the kind, the `[state ...]` tag on a progress message's first line,
+`msg.PersonOnly`, the host part of the sender); the rest of its text never does, and a message that is none of these is
+`received` as before. One read makes **one tap**, for the most pressing arrival in it: an urgent one first (it is the one
+that gets through quiet hours), then in the order `approval`, `escalated`, `stuck`, `urgent`, `task`, `done`, `ended`,
+`received`, `local`. What waits for the person (`<machine>/human`) is felt the
 same way, once per message on this machine, by whichever session hook, `status`, `done`, `wait` or [the listener](#the-listener)
 looks at it first; it is never acknowledged for them. The defaults differ in rhythm and contour, not only pitch, so a sender's voice (below) never makes one
 event sound like another; a test checks that for every default under every voice. Each event's pattern is a name you can
 change, silence or put back with `sound set EVENT PATTERN|off|default`, and every event is silenced by what silences the rest
 (the master switch, quiet hours, a Focus).
 
+- **Local chatter.** Agents on one laptop talk to each other all day, and the person does not need to feel every
+  word of it. `local` is the sound of that: a single, very short (8 ms), high, faint tick (`pat`), played at **35% of the saved
+  level** (the helper's `--level`, never under its 0.1 floor; on the speakers the quietest of macOS's own sounds, Pop,
+  at 35% of the volume). The strength belongs to the *event*, not to the pattern (`Event.Strength`, in the table at the top of
+  `internal/sound/sound.go`), so `sound set local thud` is still a quiet thud; `sound` and `sound test local` say and play it as it is.
+  It taps in two places:
+  - **A send to this machine alone** (`local` instead of `sent`): the target is the whole machine (`<host>`), all of its
+    agents (`<host>/*`), one tool (`<host>/claude`) or one session (`<host>/claude.a1b2`) of the sender's own machine.
+    `all`, `*/tool` and a label selector (`@repo=x`) can reach other machines, so they stay `sent`; so does a message to the
+    person (`<host>/human`, or anything tagged for them): an agent talking to its person is not sessions chattering.
+  - **An arrival from another session of this machine**, when it would otherwise be `received`, `task`, `done` or
+    `ended`: the sender's host part is this machine's, the sender is not the person, the mesh or a probe, the signature is
+    not bad or changed (a message that is not what its `From` says is no machine's chatter), and the message is not for the
+    person (`msg.PersonOnly`). The reader's own sends never count (a node does not deliver a message to its sender). It
+    takes this machine's own voice, quietly.
+  - **What keeps its own event, at its own strength, even from a session of this machine:** `escalated` (nobody took the
+    task: the person must), `stuck`, `approval` (an `[ask-human]` question, an approval request, a task only the person can
+    do) and `urgent` (a message its sender called urgent: they asked for it to be felt). The three that become `local`
+    are a decision: a `task` between two sessions is delegation, the agents' own plumbing, and a task nobody takes still
+    escalates to the person while one only they can do is an `approval`; a `done` or `ended` between two sessions is one
+    agent reporting to another, and what is reported to the person is addressed to the person, which is never `local`, so a
+    `done` or `ended` sent to `<host>/human` still chimes or settles. (Every task is urgent unless its sender said
+    otherwise, so a task is not told from an urgent one: `local` is never urgent and quiet hours always silence it, while
+    a message that is only `urgent`, with no task in it, keeps its event and still gets through.)
+  - **Soft, not a buzz.** Local taps are held to one every 1.5 seconds (a plain event: 0.4), also across the processes of
+    this Mac: the hooks, the commands and the listener are each a process, so the time of the last tap is kept in one small
+    file (`~/.config/aivoicebus/sound-local`, a number). Another event is never held back by it: an approval in the middle of a
+    busy conversation taps at once. Silenced like every event: the switch, quiet hours, a Focus, `sound set local off`.
 - **A voice per machine.** An arrival taps in the pitch of the machine it came from, so the four Macs sound like four
   different voices and you hear *which* machine is speaking as well as what happened. A voice is the machine's name (the
   host part of the sender, lower case) hashed to one of eight pitches, a minor third apart, that move every tone of the
   pattern up or down and leave its rhythm alone; nothing is saved, so every Mac gives a machine the same voice and a
   restart changes nothing, and a message's text never takes part (nor does which session of the machine sent it). Only
-  what arrives has a voice: `sent` and `retracted` are this machine's own. A notice of the mesh itself, and a message whose
+  what arrives has a voice: `sent` and `retracted` are this machine's own (`local` has this machine's own voice when it
+  arrives, none when it is a send). A notice of the mesh itself, and a message whose
   signature does not hold, have none (they are not what their sender says). `aivoicebus sound voices` lists this machine, the
   machines it has heard from (those whose keys it pinned) and any you name, with their voices (`deep`, `low`, `warm`,
   `mellow`, `clear`, `bright`, `high`, `keen`); `voices off` plays every arrival in its event's own pitch, `voices test`
@@ -2133,7 +2165,7 @@ change, silence or put back with `sound set EVENT PATTERN|off|default`, and ever
 - **Audio only, for a Mac with no haptic trackpad.** An iMac or a Mac mini has no Force Touch motor (a Magic Mouse has none either: only a
   built-in Force Touch trackpad or a Magic Trackpad does). `sound output speaker` plays, for each pattern, the macOS system
   sound that stands for it (`tick` Pop, `tock` Tink, `double` Glass, `rise` Hero, `fall` Funk, `thud` Basso, `buzz` Sosumi,
-  `knock` Morse, `settle` Purr, `chime` Ping, `rattle` Frog) with `afplay`, which every Mac has and which needs no developer
+  `knock` Morse, `settle` Purr, `chime` Ping, `rattle` Frog, and `pat` Pop again, played at a third of the volume) with `afplay`, which every Mac has and which needs no developer
   tools and no helper. The speakers play each event's sound but not its sender's voice: a voice is a pitch moved through the
   motor's tones, and a system sound has no tones to move, so with `both` the trackpad is voiced and the speakers are not. The default, `auto`, uses the trackpad where
   the helper finds one that works and the speakers where it does not (it asks the helper, and a process that stays up asks
@@ -2150,7 +2182,7 @@ change, silence or put back with `sound set EVENT PATTERN|off|default`, and ever
   when there is none or when it has no haptic motor (`aivoicebus sound` shows what it finds).
 - **Once per message.** A machine taps an arrival once for each message, however many sessions read it and however
   many times it is read again before it is acked; several messages that arrive together are one tap. Several of one
-  event within 0.4 seconds (an incident retracting a dozen messages) are one tap. `inbox --all`, a dry run
+  event within 0.4 seconds (an incident retracting a dozen messages) are one tap, within 1.5 seconds for `local`. `inbox --all`, a dry run
   (`retract --dry-run`) and a send a node refused make none.
 - **Quiet hours** (`aivoicebus quiet`) silence all of it, except that a message of urgent priority arriving still taps, in
   whatever event it is (the `[ask-human]` questions, approval requests and `[stuck]` copies for the person are sent urgent).
@@ -2201,7 +2233,10 @@ a session: the listener never joins the roster, so `who` and the offers of tasks
 (`<host>/human`, which also receives everything sent to `all`, to the whole machine and to `<host>/*`) and for each session of
 this machine the roster heard from within the last 2 hours (the newest 12). It never acknowledges, never sends, never
 prints or stores a message's text or id (its state holds names and counts), and never calls a paid API or starts a model.
-Mail that this Mac wrote itself does not tap (a send has its own tap), nor does the bus checking itself (test lane, join probe,
+Mail from another session of this Mac is news like any other, and taps `local`, the faint tick of agents talking among
+themselves (a session reading it would make the same tap; see local chatter in the Sounds section): the listener only hands it
+over with this machine's name, which is how the tap tells it from mail of another machine, and it still never taps for a
+session's own send. The person's own words (`<host>/human`) do not tap, nor does the bus checking itself (test lane, join probe,
 claims and leases), a message taken back, or one older than an hour when the listener first sees it: a tap says "something just
 arrived", so a backlog on a machine that was off, asleep or just got the listener is not tapped for, and a session that reads it
 later taps for it as it always did. Mail addressed by a label selector (`@repo=x`) reaches a session only when that session reads it

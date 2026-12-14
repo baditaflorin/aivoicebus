@@ -52,6 +52,9 @@ func (s Settings) output() string {
 var speakerSounds = map[string]string{
 	"tick": "Pop", "tock": "Tink", "double": "Glass", "rise": "Hero", "fall": "Funk", "thud": "Basso", "buzz": "Sosumi",
 	"knock": "Morse", "settle": "Purr", "chime": "Ping", "rattle": "Frog",
+	// pat is a tick made fainter, so it is the tick's sound: Pop is the quietest of macOS's own (measured: the lowest RMS of the
+	// fourteen), and the event it is for plays it at a third of the saved volume (Event.Strength).
+	"pat": "Pop",
 }
 
 // SpeakerSound names the system sound that stands for pattern name on the speakers ("" when there is none).

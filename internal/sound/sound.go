@@ -52,10 +52,16 @@ const (
 	Ended     Event = "ended"     // a conversation was ended ([end])
 	Stuck     Event = "stuck"     // an agent says it is stuck
 	Done      Event = "done"      // a conversation reached done
+
+	// Local is the chatter of the sessions of one machine among themselves: a much fainter, shorter tick than the
+	// rest, tapped when a session of this Mac writes to another one and when such a message arrives (the client
+	// decides, see client/sound.go). It is what lets agents talk on a laptop all day without the person feeling
+	// every word, while what matters to them keeps its own event at its own strength.
+	Local Event = "local"
 )
 
 // Events lists every event, in the order a person feels them in `sound test`.
-var Events = []Event{Sent, Received, Retracted, Task, Urgent, Escalated, Approval, Ended, Stuck, Done}
+var Events = []Event{Sent, Received, Retracted, Task, Urgent, Escalated, Approval, Ended, Stuck, Done, Local}
 
 // whens says when each event taps, for `sound list`.
 var whens = map[Event]string{
@@ -69,13 +75,43 @@ var whens = map[Event]string{
 	Ended:     "a conversation was ended ([end])",
 	Stuck:     "an agent says it is stuck",
 	Done:      "a conversation reached done",
+	Local:     "sessions of this Mac write to each other: a send to this Mac alone, or mail from another session here (very faint)",
 }
 
 // When says in a few words when e taps.
 func (e Event) When() string { return whens[e] }
 
-// Arrives reports whether e is something that came from another session, so it carries its sender's voice.
+// Arrives reports whether e is something that came from another session, so it carries its sender's voice. Local
+// is both: tapped for a send it has no voice (nothing came), for an arrival it has this machine's own.
 func (e Event) Arrives() bool { return e != Sent && e != Retracted }
+
+// Some events are meant to be fainter or sparser than the rest. These tables are where that is said, per event,
+// so no pattern, no caller and no test hides a number of its own: an event that is not listed taps at the saved
+// level and is coalesced within minGap.
+var (
+	// strengths is the share of the saved level an event taps at (the trackpad helper's --level, the speaker's
+	// afplay volume). Local is about a third of it, so a tick of busy agents is felt as a tick and never as a message.
+	strengths = map[Event]float64{Local: 0.35}
+	// gaps is how long after a tap of an event the next one of the same event is dropped. Busy local chatter has
+	// a longer one, so a conversation sounds like a soft patter and not a buzz; another event is never held back by it.
+	gaps = map[Event]time.Duration{Local: 1500 * time.Millisecond}
+)
+
+// Strength is the share of the saved level e taps at: 1 for most events.
+func (e Event) Strength() float64 {
+	if k, ok := strengths[e]; ok {
+		return k
+	}
+	return 1
+}
+
+// Gap is how long a tap of e silences the next one of e.
+func (e Event) Gap() time.Duration {
+	if g, ok := gaps[e]; ok {
+		return g
+	}
+	return minGap
+}
 
 // ParseEvent reads an event name.
 func ParseEvent(s string) (Event, bool) {
@@ -116,6 +152,10 @@ type Settings struct {
 	IgnoreFocus bool `json:"ignore_focus,omitempty"`
 	// NoVoices turns off the pitch each sending machine has (voice.go); the zero value is voices on.
 	NoVoices bool `json:"no_voices,omitempty"`
+
+	// strength is the share of the level one tap is made at (Event.Strength): set by Play and Test for the event
+	// they tap, never saved; 0 is all of it.
+	strength float64
 }
 
 // Voices reports whether an arrival is tapped in its sender's voice.
@@ -142,6 +182,9 @@ var presets = []Pattern{
 	{"settle", "two quick taps, the second lower", []string{"0.3,6:1900,0.5,14", "wait:90", "0.3,6:1000,0.5,18"}},
 	{"chime", "a light tap, then a higher, longer ring", []string{"0.3,6:1500,0.5,14", "wait:80", "0.2,6:2200,0.5,40"}},
 	{"rattle", "three quick low taps on one note", []string{"0.3,8:380,0.5,12", "wait:50", "0.3,8:380,0.5,12", "wait:50", "0.3,8:380,0.5,12"}},
+	// The shortest and highest thing the motor does on its own: 8 ms (a tick is 12), the table's highest tone, a soft thump
+	// under it. The event it is for (Local) also taps it at a third of the saved level.
+	{"pat", "one very short, faint, high tick", []string{"0.2,3:2200,0.4,8"}},
 }
 
 // Which pattern an event has when the person chose none: a light tap out, two rising taps in, and a
@@ -152,6 +195,7 @@ var presets = []Pattern{
 var defaults = map[Event]string{
 	Sent: "tick", Received: "double", Retracted: "fall",
 	Task: "rise", Urgent: "buzz", Escalated: "thud", Approval: "knock", Ended: "settle", Stuck: "rattle", Done: "chime",
+	Local: "pat",
 }
 
 // Presets lists the patterns a setting can name.
@@ -165,12 +209,22 @@ func (s Settings) Name(e Event) string {
 	return Default
 }
 
-// level is the strength to play at.
+// level is the strength to play at: the saved level, times the strength of the event being tapped.
 func (s Settings) level() float64 {
+	l := DefaultLevel
 	if s.Level >= MinLevel && s.Level <= MaxLevel {
-		return s.Level
+		l = s.Level
 	}
-	return DefaultLevel
+	if s.strength > 0 {
+		l *= s.strength
+	}
+	return l
+}
+
+// forEvent is s for a tap of e: the same setting at e's own strength.
+func (s Settings) forEvent(e Event) Settings {
+	s.strength = e.Strength()
+	return s
 }
 
 // ValidLevel reports whether v is a setting `sound level` takes.
@@ -302,12 +356,17 @@ func Play(e Event, o Options) {
 	}
 	gapMu.Lock()
 	t := now()
-	if last, ok := played[e]; ok && t.Sub(last) < minGap {
+	if last, ok := played[e]; ok && t.Sub(last) < e.Gap() {
+		gapMu.Unlock()
+		return
+	}
+	if e.Gap() > minGap && !claimShared(e, t) { // a long gap is kept by every process of this Mac, not only this one
 		gapMu.Unlock()
 		return
 	}
 	played[e] = t
 	gapMu.Unlock()
+	s = s.forEvent(e)
 	if p, err := Resolve(s.Name(e), e); err == nil {
 		if o.Machine != "" && s.Voices() && e.Arrives() {
 			_, v := VoiceOf(o.Machine)
@@ -321,6 +380,38 @@ func Play(e Event, o Options) {
 	}
 }
 
+// claimShared is the gap of an event that has a long one, kept across the processes of this Mac: the hooks, the
+// commands and the listener are each a process of their own, and without it each of them would tap for its own
+// message within the same second. The time of the last tap is one number in a small file; false means another
+// process tapped e less than e.Gap() ago. It is best effort like the rest of Play: a file that cannot be read or
+// written lets the tap through, and two processes that look at the same moment may both tap.
+func claimShared(e Event, t time.Time) bool {
+	d := config.Dir()
+	if d == "" {
+		return true
+	}
+	path := filepath.Join(d, "sound-"+string(e))
+	if text, err := config.ReadSmall(path); err == nil {
+		if ns, err := strconv.ParseInt(strings.TrimSpace(text), 10, 64); err == nil {
+			if since := t.Sub(time.Unix(0, ns)); since >= 0 && since < e.Gap() {
+				return false
+			}
+		}
+	}
+	if os.MkdirAll(d, 0o700) != nil {
+		return true
+	}
+	f, err := os.CreateTemp(d, ".sound-"+string(e)+"-*") // mode 0600, a name of its own for two processes at once
+	if err != nil {
+		return true
+	}
+	_, werr := f.WriteString(strconv.FormatInt(t.UnixNano(), 10) + "\n")
+	if cerr := f.Close(); werr != nil || cerr != nil || os.Rename(f.Name(), path) != nil {
+		_ = os.Remove(f.Name())
+	}
+	return true
+}
+
 // Test taps the pattern the person chose for e now, whether or not taps are on and whatever the hour, and
 // waits for it to end. The error says what is missing: no helper built, no trackpad, a pattern that is gone.
 func Test(e Event) error {
@@ -329,23 +420,27 @@ func Test(e Event) error {
 	if err != nil {
 		return err
 	}
-	return TestPattern(p)
+	return tapNow(s.forEvent(e), p)
 }
 
 // TestVoice taps the pattern the person chose for e in the voice of machine now, whether or not voices are
 // on: it is what `sound voices test` asks for.
 func TestVoice(e Event, machine string) error {
-	p, err := Resolve(Load().Name(e), e)
+	s := Load()
+	p, err := Resolve(s.Name(e), e)
 	if err != nil {
 		return err
 	}
 	_, v := VoiceOf(machine)
-	return TestPattern(p.In(v))
+	return tapNow(s.forEvent(e), p.In(v))
 }
 
 // TestPattern taps p now, at the saved level, through whatever the output setting comes to, and waits for it to end.
-func TestPattern(p Pattern) error {
-	cmds, err := commands(Load(), p)
+func TestPattern(p Pattern) error { return tapNow(Load(), p) }
+
+// tapNow taps p now under s and waits for it to end.
+func tapNow(s Settings, p Pattern) error {
+	cmds, err := commands(s, p)
 	if err != nil {
 		return err
 	}
@@ -387,7 +482,8 @@ func command(s Settings, p Pattern) (*exec.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
-	args := append([]string{"--level", strconv.FormatFloat(s.level(), 'f', 2, 64)}, p.Args...)
+	// the helper takes nothing under MinLevel: a faint event on the lowest saved level taps at that, the least it can
+	args := append([]string{"--level", strconv.FormatFloat(max(s.level(), MinLevel), 'f', 2, 64)}, p.Args...)
 	return exec.Command(path, args...), nil
 }
 
@@ -510,5 +606,9 @@ func Describe(s Settings, e Event) (name, desc string, err error) {
 	if err != nil {
 		return name, "", err
 	}
-	return p.Name, p.Desc, nil
+	desc = p.Desc
+	if k := e.Strength(); k != 1 {
+		desc += fmt.Sprintf(", at %.0f%% of the level", k*100)
+	}
+	return p.Name, desc, nil
 }

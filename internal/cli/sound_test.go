@@ -241,6 +241,7 @@ func TestEveryEventIsInTheStatusTableAndCanBeSetSilencedAndPutBack(t *testing.T)
 	want := map[string]string{
 		"sent": "tick", "received": "double", "retracted": "fall",
 		"task": "rise", "urgent": "buzz", "escalated": "thud", "approval": "knock", "ended": "settle", "stuck": "rattle", "done": "chime",
+		"local": "pat",
 	}
 	st := soundJSON(t)
 	if len(st.Events) != len(want) {
@@ -292,7 +293,7 @@ func TestEveryEventIsInTheStatusTableAndCanBeSetSilencedAndPutBack(t *testing.T)
 			t.Errorf("%s is missing from the error %q, the usage %q or the list %q", ev, e, usage, list)
 		}
 	}
-	for _, p := range []string{"knock", "settle", "chime", "rattle"} {
+	for _, p := range []string{"knock", "settle", "chime", "rattle", "pat"} {
 		if !strings.Contains(list, p+" ") {
 			t.Errorf("the new pattern %s is not listed", p)
 		}
@@ -389,5 +390,41 @@ func TestSoundVoicesTestNeedsAMac(t *testing.T) {
 	}
 	if code, _, e := run(t, "", "sound", "voices", "test"); code != exitUsage || !strings.Contains(e, "macOS only") {
 		t.Fatalf("%d %q", code, e)
+	}
+}
+
+// Local chatter has its own row in the status table, says that it is fainter, is listed with when it taps, and is set,
+// silenced and put back like every other event.
+func TestLocalIsAnEventLikeTheOthersAndSaysItIsFainter(t *testing.T) {
+	soundHome(t)
+	_, text, _ := run(t, "", "sound")
+	if !strings.Contains(text, "  local ") || !strings.Contains(text, "pat (default)") || !strings.Contains(text, "at 35% of the level") {
+		t.Fatalf("a row for local, with its own pattern and its strength:\n%s", text)
+	}
+	if _, list, _ := run(t, "", "sound", "list"); !strings.Contains(list, "local ") || !strings.Contains(list, "sessions of this Mac") || !strings.Contains(list, "pat ") {
+		t.Fatalf("`sound list` says when local taps: %q", list)
+	}
+	if code, out, e := run(t, "", "sound", "set", "local", "tick"); code != 0 || !strings.Contains(out, "local: tick") {
+		t.Fatalf("%d %q %q", code, out, e)
+	}
+	if st := soundJSON(t); st.Events[len(st.Events)-1].Event != "local" || st.Events[len(st.Events)-1].Pattern != "tick" || !st.Events[len(st.Events)-1].Chosen {
+		t.Fatalf("%+v", st.Events)
+	}
+	if code, _, _ := run(t, "", "sound", "set", "LOCAL", "off"); code != 0 {
+		t.Fatal(code)
+	}
+	if _, text, _ := run(t, "", "sound"); !strings.Contains(text, "local") || strings.Contains(text, "tick (chosen) one very short") {
+		t.Fatalf("%s", text)
+	}
+	if code, _, _ := run(t, "", "sound", "set", "local", "default"); code != 0 {
+		t.Fatal(code)
+	}
+	if st := soundJSON(t); st.Events[len(st.Events)-1].Pattern != "pat" || st.Events[len(st.Events)-1].Chosen {
+		t.Fatalf("default puts pat back: %+v", st.Events)
+	}
+	if runtime.GOOS != "darwin" {
+		if code, _, e := run(t, "", "sound", "test", "local"); code != exitUsage || !strings.Contains(e, "macOS only") {
+			t.Fatalf("`sound test local` needs a Mac: %d %q", code, e)
+		}
 	}
 }

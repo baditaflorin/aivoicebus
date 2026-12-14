@@ -12,7 +12,9 @@
 // not tapped for again when a session reads it, and one a session read first is not tapped for at all.
 // The tap itself is client.TapArrivals, the one a session's read makes: it tells what the news is (a task, an
 // urgent message, one that waits for the person...) and plays it in the voice of the machine it came from through
-// sound.Play, which respects everything it respects elsewhere: the setting, quiet hours and a macOS Focus.
+// sound.Play, which respects everything it respects elsewhere: the setting, quiet hours and a macOS Focus. Mail
+// from another session of this same Mac is news too, and is the faint `local` tick of sessions talking to each
+// other; the person's own words are not.
 package listen
 
 import (
@@ -125,7 +127,7 @@ type Listener struct {
 	Now      func() time.Time                          // the clock
 	Rand     func() float64                            // [0,1): the jitter
 	Enabled  func() bool                               // whether taps are on (sound.Enabled)
-	Tap      func([]msg.Message)                       // the tap for what is news: the most pressing of it, in its sender's voice (client.TapArrivals)
+	Tap      func(string, []msg.Message)               // the tap for what is news, given this machine's name: the most pressing of it, in its sender's voice, the faint local one for another session of this machine (client.TapArrivals)
 	Heard    func(string, []msg.Message) []msg.Message // the record shared with sessions (client.NoteHeard)
 	Save     func(State)                               // where the state goes; nil keeps it in memory only
 	Logf     func(format string, args ...any)          // said once when what the listener is doing changes; nil says nothing
@@ -308,6 +310,9 @@ func (l *Listener) sweep(now time.Time) error {
 			return err
 		}
 		for _, m := range ms {
+			if strings.EqualFold(m.From, id) { // a session's own send, which a node does not deliver to its sender: if one did, it is not news
+				continue
+			}
 			if !listed[m.ID] {
 				listed[m.ID] = true
 				waiting = append(waiting, m)
@@ -339,20 +344,21 @@ func (l *Listener) sweep(now time.Time) error {
 	l.st.Taps++
 	l.st.LastTap = now
 	l.dirty = true
-	l.Tap(fresh)
+	l.Tap(l.Host, fresh)
 	return nil
 }
 
-// eligible says whether m can be news here: not looked at in this run, not mail this machine wrote itself
-// (a send has its own tap, and a Mac does not receive what it sent), not from the bus checking itself, not
-// taken back, and not old.
+// eligible says whether m can be news here: not looked at in this run, not the person's own words (a Mac
+// does not need to be told what its person wrote), not from the bus checking itself, not taken back, and not
+// old. Mail from another session of this machine is news: the tap for it is the faint `local` one
+// (client.TapArrivals), told apart from mail of other machines by the machine name the tap is given.
 func (l *Listener) eligible(m msg.Message, now time.Time) bool {
 	switch {
 	case l.wasSeen(m.ID):
 		return false
 	case m.Retracted != nil || m.IsTest() || msg.IsProbe(m.From):
 		return false
-	case msg.HostOf(m.From) == l.Host:
+	case msg.HostOf(m.From) == l.Host && msg.IsHuman(m.From):
 		return false
 	}
 	return now.Sub(m.At) <= FreshFor

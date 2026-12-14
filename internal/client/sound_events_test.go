@@ -228,7 +228,7 @@ func TestAListenerSeenArrivalIsTappedInItsEventAndItsSendersVoice(t *testing.T) 
 	if len(fresh) != 3 {
 		t.Fatalf("the person's mail is news to the listener, not taken by the look: %v", fresh)
 	}
-	client.TapArrivals(fresh) // ...and taps once, for the most pressing: the approval (urgent) in imac's voice
+	client.TapArrivals("air", fresh) // ...and taps once, for the most pressing: the approval (urgent) in imac's voice
 	wantHeard(t, heard, "approval@imac!")
 
 	// a session that reads the same mail afterwards, or the person's next look, taps for none of it
@@ -241,11 +241,11 @@ func TestAListenerSeenArrivalIsTappedInItsEventAndItsSendersVoice(t *testing.T) 
 
 	// what the listener hands over decides the event and the voice, nothing else: mail of one machine and a
 	// task of another in one look is the task, in the task's machine's voice
-	client.TapArrivals([]msg.Message{
+	client.TapArrivals("air", []msg.Message{
 		{ID: "cccccccccc", From: "mini/claude.c3", To: "air/codex", Body: "hi"},
 		{ID: "dddddddddd", From: "imac/claude.a1", To: "air/codex", Kind: msg.KindTask, Prio: msg.PrioUrgent, Body: "do it"},
 	})
 	wantHeard(t, heard, "task@imac!")
-	client.TapArrivals(nil)
+	client.TapArrivals("air", nil)
 	wantHeard(t, heard)
 }
