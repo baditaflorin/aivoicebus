@@ -2096,6 +2096,7 @@ calls.) A Mac on a hard desk is louder than one on a lap.
     aivoicebus tap EVENT                # one tap now, for a script or a hook (below)
     aivoicebus sound list               # the patterns (tick, tock, double, rise, fall, thud, buzz, knock, settle, chime,
                                         # rattle, pat, cheer, clunk, latch, arc) and when each event taps
+    aivoicebus light                    # the keyboard backlight flashes for what needs you: see "The keyboard light" below
 
 A person who wants to feel the bus works turns this on once, at a terminal. Nothing is on by default, and a node, a
 worker host or CI that nobody turned it on for stays still.
@@ -2248,6 +2249,96 @@ change, silence or put back with `sound set EVENT PATTERN|off|default`, and ever
 - **macOS only.** On another system `sound on` is refused with that reason. A hook run by an agent tool taps the
   trackpad of the machine it runs on, which is what is wanted when it is the laptop in front of you. Two taps at the
   very same moment from two processes may lose one: the motor is opened by one at a time.
+
+### The keyboard light
+
+`aivoicebus light` is **another output of the same events**: when something needs you, the backlight of the Mac's keyboard
+flashes. It is for a Mac you are not touching: from across a desk, the trackpad out of reach of your hand and the speakers
+muted, a flash is what you see. It is a switch of its own (some people want the flash and not the tap, or the other way
+round), off until you turn it on, and nothing in the program calls it: wherever a tap is asked for (a session's read,
+`status`, the [listener](#the-listener)) the light is asked for too, under the same rules.
+
+    aivoicebus light                     # on or off, the pattern each event flashes, the keyboard it found, quiet hours, Focus
+    aivoicebus light on | off | toggle   # the switch (saved; `on` builds the helper and refuses where there is no backlit keyboard)
+    aivoicebus light test [EVENT|PATTERN]   # flash one event's pattern, a pattern by name, or every event that has one
+    aivoicebus light set EVENT PATTERN   # PATTERN: a name from `light list`, `off`, or `default`
+    aivoicebus light list                # the patterns and which events flash by default
+    aivoicebus light setup               # build the helper (`on` and `test` do it when it is missing)
+
+By default only what needs you flashes, and each in a look of its own:
+
+| Event | When it flashes | Default pattern |
+|---|---|---|
+| `approval` | something waits for you: an `[approval needed]` request, an `[ask-human]` question, a `[token hand]`, or a task only you can do | `breathe`: two slow rises and falls (1.8 s) |
+| `stuck` | an agent said it is stuck | `swell`: one slow rise and fall (1 s) |
+| `escalated` | a task nobody took in half an hour was told to you | `twice`: two quick flashes (0.4 s) |
+| `urgent` | a message of urgent priority arrived (one that is also `approval`, `stuck`, `escalated` or a `task` keeps that event) | `flash`: three quick flashes (0.6 s) |
+
+The other six events (`sent`, `received`, `retracted`, `task`, `ended`, `done`) are dark until you ask: `light set task blink`
+gives one a pattern, `light set approval off` silences a default, `light set approval default` puts the release's own back. The
+slow patterns are for what waits for you, the sharp ones for what is wrong now; `blink` (one short flash) is there to be
+chosen. A pattern is a name, never text from a message, and none lasts more than 2.2 seconds.
+
+`local` never flashes. It is what sessions of one Mac write to each other (see `sound list`): the taps make it a faint tick at a
+third of the level, and a flash has no faint, so agents talking among themselves all day would blink the keyboard for nothing you
+have to act on. `light set local flash` and `light test local` are refused with that reason, and a `local` entry in the settings
+file (edited by hand) is ignored; `light list` and `light` show it as `never`. The same rule decides what a pattern chosen for
+`sent`, `received`, `task`, `done` or `ended` means: a send to this Mac alone, and those four arriving from another session of
+**this** Mac, are `local` (see the taps above), so they flash only for another machine or for you. `approval`, `stuck`,
+`escalated` and `urgent` keep their own event whoever sent them, and flash.
+
+- **Silenced exactly like the taps.** The switch, quiet hours (`aivoicebus quiet`: an urgent message still flashes, and the
+  approval requests and questions for you are sent urgent), and a macOS Focus (read from the Mac itself, with the same
+  `sound focus follow|ignore` setting: nothing flashes while Sleep, Personal or Do Not Disturb is on, urgent included).
+  `light test` flashes through all of them and says when the real ones would be dark. `AIVOICEBUS_LIGHT=0` (or `1`)
+  decides for one process whatever is saved, as `AIVOICEBUS_SOUND` does for the taps. The setting is one small file,
+  `~/.config/aivoicebus/light`, apart from the taps' `sound`.
+- **One flash, not a strobe.** An event flashes at most once every 5 seconds, counted across every process of the Mac (a
+  hook, a worker, the listener share a small file, `light-last`), so a burst of urgent mail is one flash. Flashes are one at a
+  time: the helper takes a lock, and a flash that starts while another is running is dropped (a flash that arrives late says
+  nothing the first did not). A message is still announced once on a machine, as for the taps.
+- **A private API, so a helper built here.** The keyboard backlight is reached through the private `CoreBrightness`
+  framework (`KeyboardBrightnessClient`), which a static Go binary without cgo cannot call. A small Objective-C program
+  (`internal/sound/helper/kblight.m`, embedded in the binary) is compiled once on the Mac that uses it, with its own
+  compiler, into `~/.config/aivoicebus/bin/aivoicebus-kblight-<hash>` (mode 0700; a release with a changed source builds its
+  own and removes the old one). It needs the Mac's developer tools, asked for only after checking they are there, and
+  nothing is downloaded. **It is private API**: Apple can change it in any macOS release. The helper checks the class and the
+  type of every call it makes before it makes one, and when they are not what it was written for it does nothing (exit 3,
+  `light` says "the private framework changed"); a flash never fails a hook or a send, it just does not happen. `light test`
+  and `light` say what is wrong. The program that flashes the keyboard was proven on a MacBook Air M4 with macOS 26.5.
+- **The level is always put back.** The helper changes the brightness and nothing else: not the auto-brightness setting, not
+  the idle-dim time, and each level is set as a transient one (not saved as your choice). It reads the level it finds, flashes
+  from it and sets that level again at the end, reading it back and trying again if it did not take, so the keyboard is as it
+  was (the level the system holds, auto-brightness included) when the flash ends. It runs at most a few seconds (a pattern is at most
+  3 s; a watchdog ends it at 4.5 s whatever it is doing) and it never starts a flash it could not undo:
+  - a signal (`TERM`, `INT`, `HUP`, `QUIT`) puts the level back and ends it;
+  - a **guard process** (the helper started again with `--guard`, in a process group of its own, ignoring a terminal's signals) holds
+    the original level and puts it back when the helper dies without saying it finished, which covers `kill -9` and a crash,
+    and when the helper hangs for 6 seconds it kills it first;
+  - the lock file also keeps a journal of the level to go back to, so even when both are killed (`pkill -9` by name) the next
+    flash first puts the keyboard back, unless you changed the level yourself in between;
+  - without a guard process it refuses to flash at all.
+  A flash that overlaps you pressing the brightness keys puts the level back to what it found, so the keys win only after it.
+- **Where there is nothing to flash.** An iMac or a Mac mini has no backlit keyboard of its own, and a Mac with only an external
+  keyboard has none the helper reaches (it uses the built-in keyboard only); a closed lid is no use either, and the helper
+  says so and does nothing. `light on` is refused with that reason, `light` shows it (`!! keyboard: ...`) and `light test` says
+  it; another system than macOS is refused too. The helper asks the keyboard each time it flashes, so a laptop that is
+  docked with the lid shut is dark and the same laptop opened flashes again. `light` shows what **this Mac** does: the light is
+  not a fact on the roster (`who --has`), so it does not say which other machines have one.
+- **Auto-brightness and the direction of a flash.** A keyboard on auto-brightness sits at whatever level the room asks for,
+  often 0 in daylight, and a flash that went the same way as the room would not show. So each flash goes the other way: up
+  to full from a keyboard below half, down to dark from one at or above half, always at least half the range. A flash is
+  too short for the system's own adjustment to interfere (the level read back during a flash is the one that was set), but a
+  bright room can make a flash up from 0 hard to see: a keyboard that is already lit flashes dark, which shows anywhere.
+- **Not tested on hardware: an idle-dimmed keyboard, a sleeping display, a screensaver.** macOS can switch the keyboard backlight
+  off after some seconds without a key (System Settings > Keyboard), and with the display's sleep. The helper does not look at
+  that: it reads the level macOS holds, flashes from it and sets it again, as it does for a lit keyboard, and `light` shows
+  `dimmed=1` while macOS reports the keyboard dimmed. Whether that flashes the LEDs of a dimmed keyboard, and whether macOS
+  brings the keyboard back to the person's level when a key is pressed afterwards, was **not seen**: the Mac it was proven on
+  has idle dimming off and was awake. Nothing is saved as the person's level (each level is transient), which is the reason to
+  expect the keyboard to come back as it was. To see it, put the display to sleep (`pmset displaysleepnow`) or wait out the
+  idle time and run `aivoicebus light test approval`. A Mac that is asleep runs nothing, so nothing flashes until it wakes,
+  as nothing taps.
 
 ### The listener
 
@@ -2772,7 +2863,7 @@ concern per package, the Go standard library plus one small colour library (impo
 | `identity` | who this process is: `host/agent` (the agent is the tool found from the process tree and environment, unless set), the Mac chip/product label, and the labels (repo, branch, tool...) it declares | config, msg |
 | `view` | text rendering of messages, the untrusted banner; what a writer can ask to have drawn (roles, no colour library) | msg |
 | `term` | whether the output is drawn in colour, and the palette: the only package that imports `github.com/fatih/color` and `go-isatty` | view |
-| `sound` | the trackpad taps a person can ask for: the saved setting, which pattern each event has, quiet hours, one tap per event at a time, and the small helper (C, embedded) that is built on the Mac and drives the haptic motor | config |
+| `sound` | the trackpad taps a person can ask for: the saved setting, which pattern each event has, quiet hours, one tap per event at a time, and the small helpers (C and Objective-C, embedded) that are built on the Mac and drive the haptic motor and the keyboard backlight (`aivoicebus light`) | config |
 | `listen` | `aivoicebus listen`: the arrival taps with no session open: looks at what waits unread for this Mac without becoming a session, taps once per new message under the sessions' own record, with its own backoff, status and lock | client, config, msg, sound, view |
 | `credstore` | credentials a person hands to the agents on their machine: validated names, private files, an owner check, the curl config | none |
 | `secrets` | what a credential looks like: refuse strong shapes, warn about weak ones; exact secrets (a node's tokens, a machine's secret files) are refused wherever they appear | none |

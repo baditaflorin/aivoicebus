@@ -13,9 +13,10 @@ import (
 // the mail that arrives. All of it is a no-op until the person turned sounds on, and none of it can
 // fail a call.
 
-// The two calls into the sound package, variables so a test can listen instead of tap.
+// The two calls into the sound package, variables so a test can listen instead of tap. A session's read is
+// announced when any output is on, the trackpad's taps or the keyboard light (sound.Active).
 var (
-	soundsOn  = sound.Enabled
+	soundsOn  = sound.Active
 	playSound = sound.Play
 )
 

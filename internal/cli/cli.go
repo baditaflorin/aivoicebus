@@ -56,6 +56,7 @@ func init() {
 		"quiet":   quietCmd,
 		"sound":   soundCmd,
 		"tap":     tapCmd,
+		"light":   lightCmd,
 		"listen":  listenCmd,
 		"reply":   reply,
 		"mcp":     mcpCmd,

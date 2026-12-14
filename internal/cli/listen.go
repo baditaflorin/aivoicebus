@@ -105,8 +105,8 @@ func listenRun(args []string, s Streams) error {
 		l.Tick = autoTicker(wc, "listen", Streams{In: s.In, Out: s.Err, Err: s.Err}) // about hourly, only while auto-update is on
 	}
 	fmt.Fprintf(s.Err, "aivoicebus listen: taps for mail to %s as it arrives, with no session open (Ctrl-C stops it). It reads, never acknowledges or sends.\n", l.Host)
-	if !sound.Enabled() {
-		fmt.Fprintln(s.Err, "aivoicebus listen: taps are off, so it asks the mesh nothing; `aivoicebus sound on` turns them on")
+	if !sound.Active() {
+		fmt.Fprintln(s.Err, "aivoicebus listen: taps are off, so it asks the mesh nothing; `aivoicebus sound on` turns them on (`aivoicebus light on` flashes the keyboard instead)")
 	}
 	done := make(chan error, 1)
 	go func() { done <- l.Run(ctx) }()
@@ -136,7 +136,7 @@ func listenOnce(l *listen.Listener, asJSON bool, s Streams) error {
 			return err
 		}
 	case st.Mode == listen.ModeIdle:
-		fmt.Fprintln(s.Out, "nothing was read: taps are off (`aivoicebus sound on` turns them on)")
+		fmt.Fprintln(s.Out, "nothing was read: taps are off (`aivoicebus sound on` turns them on; `aivoicebus light on` flashes the keyboard instead)")
 	case st.LastSweep.IsZero():
 		fmt.Fprintln(s.Out, "nothing was read")
 	default:
@@ -270,8 +270,8 @@ func listenInstall(args []string, s Streams) error {
 
 // listenInstallNotes says what the person still has to do for it to tap.
 func listenInstallNotes(s Streams) {
-	if !sound.Enabled() {
-		fmt.Fprintln(s.Out, "taps are off, so it asks the mesh nothing yet: `aivoicebus sound on` (it then starts by itself)")
+	if !sound.Active() {
+		fmt.Fprintln(s.Out, "taps are off, so it asks the mesh nothing yet: `aivoicebus sound on` (it then starts by itself; so does `aivoicebus light on`)")
 	}
 }
 
@@ -335,6 +335,7 @@ func listenStatus(args []string, s Streams) error {
 	st, saved := listen.LoadState()
 	now := time.Now()
 	on := sound.Enabled()
+	lightOn := sound.LightEnabled()
 	if *asJSON {
 		v := struct {
 			Installed bool          `json:"installed"`
@@ -342,8 +343,9 @@ func listenStatus(args []string, s Streams) error {
 			Agent     string        `json:"agent,omitempty"`
 			Running   bool          `json:"running"`
 			TapsOn    bool          `json:"taps_on"`
+			LightOn   bool          `json:"light_on"` // the keyboard light is on: the listener looks for it too
 			State     *listen.State `json:"state,omitempty"`
-		}{Installed: installed, Loaded: loaded && agentRuns, Agent: detail, Running: running, TapsOn: on}
+		}{Installed: installed, Loaded: loaded && agentRuns, Agent: detail, Running: running, TapsOn: on, LightOn: lightOn}
 		if saved {
 			v.State = &st
 		}
@@ -361,10 +363,13 @@ func listenStatus(args []string, s Streams) error {
 	default:
 		fmt.Fprintf(s.Out, "service:  installed, NOT running (%s), %s\n", detail, file)
 	}
-	if on {
+	switch {
+	case on:
 		fmt.Fprintln(s.Out, "taps:     on")
-	} else {
-		fmt.Fprintln(s.Out, "taps:     off: the listener asks the mesh nothing (`aivoicebus sound on`)")
+	case lightOn:
+		fmt.Fprintln(s.Out, "taps:     off, but the keyboard light is on, so the listener looks and flashes it (`aivoicebus light`)")
+	default:
+		fmt.Fprintln(s.Out, "taps:     off: the listener asks the mesh nothing (`aivoicebus sound on`, or `aivoicebus light on`)")
 	}
 	switch {
 	case !saved && !running:

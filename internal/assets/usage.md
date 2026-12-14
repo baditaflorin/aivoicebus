@@ -140,7 +140,7 @@ Read this only when you need to message another agent.
   taken back, in a pattern for what it is (a task, an urgent message, one that waits for the person, an end, a done, a
   stuck agent, and, for what this machine sent, a task taken or answered) and in a pitch for the machine it came from, off by default; sessions of one machine writing to each other tap
   only a very faint `local` tick). Nothing for you to do; do not change that
-  setting for them unless they ask. `aivoicebus listen`
+  setting for them unless they ask; `aivoicebus light` is the same for the keyboard backlight (it flashes when something needs them). `aivoicebus listen`
   (opt-in, per Mac) taps for new mail with no session open; it only reads, and never makes you a session: do not install it for them.
   `aivoicebus after -- CMD` is theirs too (it taps when a long command ends); do not wrap your own commands in it.
   `aivoicebus sound hooks` (opt-in, per Mac) makes the agent tools tap the person when one waits for them or ends a long turn,

@@ -481,6 +481,7 @@ func soundStatus(s Streams, asJSON bool) error {
 	}
 	fmt.Fprintln(s.Out, soundFocusLine(st))
 	fmt.Fprintln(s.Out, soundVoicesLine(st))
+	fmt.Fprintln(s.Out, lightStatusLine())
 	if !on {
 		fmt.Fprintln(s.Out, "turn them on with `aivoicebus sound on`; `aivoicebus sound test` taps each one first")
 	}

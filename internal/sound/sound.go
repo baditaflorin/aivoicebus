@@ -365,9 +365,11 @@ type Options struct {
 // (Sleep, Personal, Do Not Disturb, ...) silences it whatever the message: the person asked not to be
 // disturbed, and unlike quiet hours that is said by the Mac itself, so nothing needs setting up. Several of
 // one event within a fraction of a second are one tap. An arrival from a machine takes that machine's
-// voice unless the person turned voices off. It never reports a problem: see Test.
+// voice unless the person turned voices off. The keyboard light (`aivoicebus light`) is asked for the same event
+// under the same rules, whether or not taps are on. It never reports a problem: see Test.
 func Play(e Event, o Options) {
-	if !Enabled() || (!o.Urgent && config.LoadQuiet().Active(now())) {
+	taps, light := Enabled(), LightEnabled()
+	if (!taps && !light) || (!o.Urgent && config.LoadQuiet().Active(now())) {
 		return
 	}
 	s := Load()
@@ -375,6 +377,12 @@ func Play(e Event, o Options) {
 		if modes, _ := ActiveFocus(); len(modes) > 0 { // a state that cannot be read counts as none: `aivoicebus sound` says so
 			return
 		}
+	}
+	if light { // the keyboard light is another output of the same event, under the same quiet hours and Focus (light.go)
+		playLight(e)
+	}
+	if !taps {
+		return
 	}
 	gapMu.Lock()
 	t := now()

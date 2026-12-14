@@ -126,7 +126,7 @@ type Listener struct {
 	Open     func() (Source, error)                    // builds the nodes' client; asked again after a refusal, so a repaired token is picked up
 	Now      func() time.Time                          // the clock
 	Rand     func() float64                            // [0,1): the jitter
-	Enabled  func() bool                               // whether taps are on (sound.Enabled)
+	Enabled  func() bool                               // whether anything is on to announce mail: the taps or the keyboard light (sound.Active)
 	Tap      func(string, []msg.Message)               // the tap for what is news, given this machine's name: the most pressing of it, in its sender's voice, the faint local one for another session of this machine (client.TapArrivals)
 	Heard    func(string, []msg.Message) []msg.Message // the record shared with sessions (client.NoteHeard)
 	Save     func(State)                               // where the state goes; nil keeps it in memory only
@@ -153,7 +153,7 @@ type Listener struct {
 func New(host string, open func() (Source, error)) *Listener {
 	return &Listener{
 		Host: strings.ToLower(host), Open: open, Now: time.Now, Rand: rand.Float64,
-		Enabled: sound.Enabled,
+		Enabled: sound.Active,
 		Tap:     client.TapArrivals,
 		Heard:   client.NoteHeard,
 		seen:    map[string]time.Time{},
@@ -224,7 +224,7 @@ func (l *Listener) step(now time.Time) time.Duration {
 	l.lastWall = now.Round(0)
 
 	if !l.Enabled() {
-		l.transition(ModeIdle, "", "taps are off, so the mesh is not asked anything (`aivoicebus sound on` turns them on)")
+		l.transition(ModeIdle, "", "taps are off, so the mesh is not asked anything (`aivoicebus sound on` turns them on; `aivoicebus light on` flashes the keyboard instead)")
 		return IdleEvery
 	}
 	if l.src == nil {
