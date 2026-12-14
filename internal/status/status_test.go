@@ -164,9 +164,14 @@ func TestEverySection(t *testing.T) {
 	if len(r.Person.Questions) != 1 || len(r.Person.Approvals) != 1 || len(r.Person.Stuck) != 1 || len(r.Person.Tasks) != 1 || r.Person.NotChecked != "" {
 		t.Errorf("person = %+v", r.Person)
 	}
-	if fs := fixFor(r, "person"); len(fs) != 4 || fs[0] != "the person, in a terminal: aivoicebus approve "+r.Person.Approvals[0] ||
-		fs[2] != "the person, in a terminal: aivoicebus queue" || fs[3] != "the person, in a terminal: aivoicebus answer "+r.Person.Stuck[0] {
+	// one line, whatever waits, and it points at the list that has each one's command
+	if fs := fixFor(r, "person"); len(fs) != 1 || fs[0] != "the person, in a terminal: aivoicebus needs" {
 		t.Errorf("person fixes = %v", fs)
+	}
+	for _, p := range r.Problems {
+		if p.Section == "person" && !strings.HasPrefix(p.Text, "4 wait for the person: 1 approval, 1 question, 1 stuck agent, 1 task; the oldest ") {
+			t.Errorf("person line = %q", p.Text)
+		}
 	}
 	if r.Held.Count != 2 || !slices.Contains(fixFor(r, "held"), "the person, in a terminal: aivoicebus held") {
 		t.Errorf("held = %+v", r.Held)

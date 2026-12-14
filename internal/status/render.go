@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/baditaflorin/aivoicebus/internal/msg"
+	"github.com/baditaflorin/aivoicebus/internal/needs"
 	"github.com/baditaflorin/aivoicebus/internal/release"
 	"github.com/baditaflorin/aivoicebus/internal/view"
 )
@@ -67,17 +68,9 @@ func problems(r *Report) []Problem {
 		add("tasks", fmt.Sprintf("%d task(s) wait for this session or machine: %s", t.Waiting, strings.Join(first(t.IDs, 3), " ")), "aivoicebus queue")
 	}
 	if p := r.Person; p != nil {
-		if len(p.Approvals) > 0 {
-			add("person", fmt.Sprintf("%d approval(s) wait for the person", len(p.Approvals)), "the person, in a terminal: aivoicebus approve "+p.Approvals[0])
-		}
-		if len(p.Questions) > 0 {
-			add("person", fmt.Sprintf("%d question(s) wait for the person", len(p.Questions)), "the person, in a terminal: aivoicebus answer")
-		}
-		if len(p.Tasks) > 0 {
-			add("person", fmt.Sprintf("%d task(s) meant for the person", len(p.Tasks)), "the person, in a terminal: aivoicebus queue")
-		}
-		if len(p.Stuck) > 0 {
-			add("person", fmt.Sprintf("%d agent(s) here are stuck and need the person", len(p.Stuck)), "the person, in a terminal: aivoicebus answer "+p.Stuck[0])
+		// one line, whatever waits: `needs` lists it, oldest first, each with the command to type
+		if text := needs.SummaryOf(p.counts(), p.OldestSec); text != "" {
+			add("person", text, "the person, in a terminal: aivoicebus needs")
 		}
 	}
 	if h := r.Held; h != nil && h.Count > 0 {
@@ -257,10 +250,10 @@ func line(r Report, section string) string {
 		if p.NotChecked != "" {
 			return "not checked: " + p.NotChecked + "; the person lists them with `aivoicebus answer`"
 		}
-		if len(p.Questions)+len(p.Approvals)+len(p.Stuck)+len(p.Tasks) > 0 {
+		if p.total() > 0 {
 			return ""
 		}
-		return "no question or approval waits for the person"
+		return "nothing waits for the person"
 	case "held":
 		if r.Held.Count == 0 {
 			return "nothing held back from agents"
@@ -323,4 +316,14 @@ func orDash(v string) string {
 		return "-"
 	}
 	return v
+}
+
+// counts is how many of each kind wait for the person.
+func (p *Person) counts() map[string]int {
+	return map[string]int{needs.KindApproval: len(p.Approvals), needs.KindQuestion: len(p.Questions), needs.KindStuck: len(p.Stuck),
+		needs.KindToken: p.tokens, needs.KindTask: len(p.Tasks) - p.tokens, needs.KindEscalated: len(p.Escalated), needs.KindMessage: len(p.Messages)}
+}
+
+func (p *Person) total() int {
+	return len(p.Questions) + len(p.Approvals) + len(p.Stuck) + len(p.Tasks) + len(p.Escalated) + len(p.Messages)
 }

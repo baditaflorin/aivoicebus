@@ -51,6 +51,8 @@ type Viewer struct {
 
 	trafficKey string // what trafficVal was built for: the revision, the hidden switch and the minute
 	trafficVal Traffic
+	needsKey   string // what needsVal was built for: the revision and the minute
+	needsVal   NeedsView
 }
 
 // Open makes a viewer over the replica in o.Dir. It does not contact the nodes; Run (or Pull) does.

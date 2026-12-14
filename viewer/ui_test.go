@@ -28,23 +28,28 @@ func TestLibJS(t *testing.T) {
 	}
 }
 
-// lib.js and traffic.js are plain scripts the page loads before viewer.js: the page must name them in
-// that order, the handler must serve them under the same CSP, and each script must read what the
-// one before it publishes.
-func TestPageLoadsLibAndTrafficBeforeViewer(t *testing.T) {
+// lib.js, traffic.js and needs.js are plain scripts the page loads before viewer.js: the page must name
+// them in that order, the handler must serve them under the same CSP, and each script must read what
+// the one before it publishes.
+func TestPageLoadsLibTrafficAndNeedsBeforeViewer(t *testing.T) {
 	html, err := os.ReadFile("ui/index.html")
 	if err != nil {
 		t.Fatal(err)
 	}
 	lib := strings.Index(string(html), `src="lib.js"`)
 	traffic := strings.Index(string(html), `src="traffic.js"`)
+	needs := strings.Index(string(html), `src="needs.js"`)
 	view := strings.Index(string(html), `src="viewer.js"`)
-	if lib < 0 || traffic < 0 || view < 0 || lib > traffic || traffic > view {
-		t.Errorf("index.html must load lib.js, traffic.js, viewer.js in that order (%d, %d, %d)", lib, traffic, view)
+	if lib < 0 || traffic < 0 || needs < 0 || view < 0 || lib > traffic || traffic > needs || needs > view {
+		t.Errorf("index.html must load lib.js, traffic.js, needs.js, viewer.js in that order (%d, %d, %d, %d)", lib, traffic, needs, view)
 	}
 	js, _ := os.ReadFile("ui/viewer.js")
-	if !regexp.MustCompile(`globalThis\)\.AVLib`).Match(js) || !strings.Contains(string(js), "AVTraffic") {
-		t.Error("viewer.js does not read AVLib and AVTraffic")
+	if !regexp.MustCompile(`globalThis\)\.AVLib`).Match(js) || !strings.Contains(string(js), "AVTraffic") || !strings.Contains(string(js), "AVNeeds") {
+		t.Error("viewer.js does not read AVLib, AVTraffic and AVNeeds")
+	}
+	njs, _ := os.ReadFile("ui/needs.js")
+	if !strings.Contains(string(njs), "root.AVNeeds =") {
+		t.Error("needs.js does not publish AVNeeds")
 	}
 	tjs, _ := os.ReadFile("ui/traffic.js")
 	if !strings.Contains(string(tjs), "root.AVLib") || !strings.Contains(string(tjs), "root.AVTraffic =") {
@@ -64,7 +69,7 @@ func TestEveryElementTheScriptsAskForIsInThePage(t *testing.T) {
 	for _, m := range regexp.MustCompile(`\sid="([^"]+)"`).FindAllStringSubmatch(string(html), -1) {
 		ids[m[1]] = true
 	}
-	for _, f := range []string{"ui/viewer.js", "ui/traffic.js"} {
+	for _, f := range []string{"ui/viewer.js", "ui/traffic.js", "ui/needs.js"} {
 		js, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
@@ -91,14 +96,14 @@ func TestEveryElementTheScriptsAskForIsInThePage(t *testing.T) {
 	}
 }
 
-// The two pages are tabs, so the markup must be a tab list a screen reader reads as one: a tablist
+// The three pages are tabs, so the markup must be a tab list a screen reader reads as one: a tablist
 // holding tabs, each selected state spelled out, each tab controlling a tabpanel.
 func TestThePagesAreAProperTabList(t *testing.T) {
 	html, err := os.ReadFile("ui/index.html")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`role="tablist"`, `role="tab" id="tab-board"`, `role="tab" id="tab-traffic"`, `id="main-layout" role="tabpanel"`, `id="view-traffic" role="tabpanel"`,
+	for _, want := range []string{`role="tablist"`, `role="tab" id="tab-board"`, `role="tab" id="tab-traffic"`, `role="tab" id="tab-needs"`, `id="main-layout" role="tabpanel"`, `id="view-traffic" role="tabpanel"`, `id="view-needs" role="tabpanel"`,
 		`aria-selected="true"`, `aria-selected="false"`} {
 		if !strings.Contains(string(html), want) {
 			t.Errorf("index.html lacks %s", want)

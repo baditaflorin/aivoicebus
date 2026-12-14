@@ -35,12 +35,13 @@ function currentHash() {
   return lib.formatHash({ session: state.session, thread: state.thread, hidden: state.showHidden, view: state.view, window: state.window });
 }
 
-/** Shows the board or the traffic page, as the address says, and leaves a replay when the page is left. */
+/** Shows the board, the traffic page or the needs page, as the address says, and leaves a replay when the traffic page is left. */
 function showView() {
-  const traffic = state.view === "traffic";
-  byId("main-layout").hidden = traffic;
+  const traffic = state.view === "traffic", needs = state.view === "needs", board = !traffic && !needs;
+  byId("main-layout").hidden = !board;
   byId("view-traffic").hidden = !traffic;
-  for (const [id, on] of [["tab-board", !traffic], ["tab-traffic", traffic]]) {
+  byId("view-needs").hidden = !needs;
+  for (const [id, on] of [["tab-board", board], ["tab-traffic", traffic], ["tab-needs", needs]]) {
     const t = byId(/** @type {string} */ (id));
     t.setAttribute("aria-selected", String(on));
     t.tabIndex = on ? 0 : -1;
@@ -67,6 +68,7 @@ async function sync(first) {
   showView();
   if (reload) return load(true);
   if (state.view === "traffic") await /** @type {any} */ (globalThis).AVTraffic.refresh(state.rev, { redraw: true, force: visit });
+  if (state.view === "needs") await /** @type {any} */ (globalThis).AVNeeds.refresh(state.rev, { force: visit });
   return loadThread();
 }
 
@@ -399,6 +401,7 @@ async function load(force) {
   document.title = st.title;
   // The traffic page asks again when the board moved, the hidden switch changed or a minute passed.
   if (state.view === "traffic") await /** @type {any} */ (globalThis).AVTraffic.refresh(st.rev, { force });
+  if (state.view === "needs") await /** @type {any} */ (globalThis).AVNeeds.refresh(st.rev, { force });
   // A target that was not there yet is looked for again on every poll: the archive may be syncing.
   if (!force && st.rev === state.rev && !state.missing.thread && !state.missing.session) return;
   state.rev = st.rev;
@@ -459,11 +462,11 @@ async function load(force) {
   await loadThread();
 }
 
-/** The two pages are tabs: arrow keys move between them, as in any tab list. */
+/** The three pages are tabs: arrow keys move between them, as in any tab list. */
 function wireTabs() {
-  const tabs = [byId("tab-board"), byId("tab-traffic")];
+  const tabs = [byId("tab-board"), byId("tab-traffic"), byId("tab-needs")];
   /** @param {number} i */
-  const go = (i) => navigate(i === 1 ? { view: "traffic", window: /** @type {any} */ (globalThis).AVTraffic.window() } : { view: "" }, true).catch(showError);
+  const go = (i) => navigate(i === 1 ? { view: "traffic", window: /** @type {any} */ (globalThis).AVTraffic.window() } : i === 2 ? { view: "needs" } : { view: "" }, true).catch(showError);
   tabs.forEach((t, i) => {
     t.addEventListener("click", () => go(i));
     t.addEventListener("keydown", (ev) => {
@@ -479,6 +482,7 @@ function wireTabs() {
 
 function start() {
   /** @type {any} */ (globalThis).AVTraffic.init({ state: () => state, navigate });
+  /** @type {any} */ (globalThis).AVNeeds.init({ navigate });
   wireTabs();
   byId("close-thread").addEventListener("click", () => navigate({ thread: "" }, true));
   byId("clear-session").addEventListener("click", () => navigate({ session: "" }, true));

@@ -22,7 +22,7 @@ func screen() Report {
 		Nodes:   &Nodes{Configured: 2, Up: 2, Peers: 1, PeersOK: 1},
 		Inbox:   &Inbox{Unread: 3, Urgent: 1, Ask: 1, FYI: 1},
 		Tasks:   &Tasks{Waiting: 1, IDs: []string{"01hx7a3f9k"}},
-		Person:  &Person{Approvals: []string{"01hx7b"}},
+		Person:  &Person{Approvals: []string{"01hx7b"}, OldestSec: 8040},
 		Held:    &Held{},
 		Pause:   &Pause{},
 		Worker:  &Worker{Service: "not installed"},
@@ -33,7 +33,7 @@ func screen() Report {
 			{"release", "release 0.15.1 is available (this is 0.15.0)", "the person, in a terminal: aivoicebus update (or once, to have it done by itself: aivoicebus update --auto on)"},
 			{"inbox", "3 unread: 1 urgent, 1 ask, 1 fyi", "aivoicebus inbox"},
 			{"tasks", "1 task(s) wait for this session or machine: 01hx7a3f9k", "aivoicebus queue"},
-			{"person", "1 approval(s) wait for the person", "the person, in a terminal: aivoicebus approve 01hx7b"},
+			{"person", "1 approval waits for the person; the oldest 2h14m ago", "the person, in a terminal: aivoicebus needs"},
 		},
 		TookMs: 212, BudgetMs: 1500,
 	}

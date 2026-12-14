@@ -10,13 +10,13 @@ import (
 	"fmt"
 	"net/url"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/baditaflorin/aivoicebus/internal/client"
 	"github.com/baditaflorin/aivoicebus/internal/config"
 	"github.com/baditaflorin/aivoicebus/internal/msg"
+	"github.com/baditaflorin/aivoicebus/internal/needs"
 	"github.com/baditaflorin/aivoicebus/internal/release"
 	"github.com/baditaflorin/aivoicebus/internal/view"
 	"github.com/baditaflorin/aivoicebus/internal/wants"
@@ -151,12 +151,18 @@ type Tasks struct {
 }
 
 // Person is what waits for this machine's person: questions (ask-human), approvals, and agents
-// that are stuck and asked for the person (aivoicebus stuck).
+// that are stuck and asked for the person (aivoicebus stuck). It is classified and filtered by
+// package needs, so it counts what `aivoicebus needs` lists.
 type Person struct {
 	Questions []string `json:"questions"` // message ids
 	Approvals []string `json:"approvals"`
-	Stuck     []string `json:"stuck"` // agents here that said they are blocked and need the person
-	Tasks     []string `json:"tasks"` // tasks meant for the person (token hand, task --person)
+	Stuck     []string `json:"stuck"`     // agents here that said they are blocked and need the person
+	Tasks     []string `json:"tasks"`     // tasks meant for the person (token hand, task --person)
+	Escalated []string `json:"escalated"` // tasks nobody took, told to the person
+	Messages  []string `json:"messages"`  // plain messages to the person
+	// OldestSec is how long the one that waited longest has waited.
+	OldestSec int64 `json:"oldest_age_seconds"`
+	tokens    int   // how many of Tasks are a [token hand]: a count for the summary line
 	// NotChecked says why the person's inbox was not looked at ("" when it was).
 	NotChecked string `json:"not_checked,omitempty"`
 }
@@ -359,7 +365,7 @@ func Gather(o Options) Report {
 			if err != nil {
 				return nil
 			}
-			p := &Person{Questions: []string{}, Approvals: []string{}, Stuck: []string{}, Tasks: []string{}}
+			p := &Person{Questions: []string{}, Approvals: []string{}, Stuck: []string{}, Tasks: []string{}, Escalated: []string{}, Messages: []string{}}
 			if !h.Has(msg.FeatureInboxPeek) {
 				p.NotChecked = "the nodes are too old to look without marking the person present"
 				return func(r *Report) { r.Person = p }
@@ -369,20 +375,25 @@ func Gather(o Options) Report {
 				return nil
 			}
 			ms, _ = wants.Split(wants.Local(), ms)
-			for _, m := range ms {
-				switch {
-				case strings.HasPrefix(m.Body, msg.AskPrefix):
+			t := now()
+			for _, m := range needs.Waiting(ms, o.Here) {
+				switch needs.Classify(m) {
+				case needs.KindQuestion:
 					p.Questions = append(p.Questions, m.ID)
-				case strings.HasPrefix(m.Body, msg.ApprovalTag):
+				case needs.KindApproval:
 					p.Approvals = append(p.Approvals, m.ID)
-				case msg.IsStuck(m.Body):
+				case needs.KindStuck:
 					p.Stuck = append(p.Stuck, m.ID)
-				case m.Kind == msg.KindTask && msg.PersonOnly(m):
-					if v := msg.UpdateTaskRelease(m); v != "" && release.ValidVersion(o.Here) && !release.Newer(v, o.Here) {
-						continue // a fleet update task for a release this machine runs: done
-					}
+				case needs.KindEscalated:
+					p.Escalated = append(p.Escalated, m.ID)
+				case needs.KindMessage:
+					p.Messages = append(p.Messages, m.ID)
+				case needs.KindToken:
+					p.Tasks, p.tokens = append(p.Tasks, m.ID), p.tokens+1
+				default: // a task for the person (task --person)
 					p.Tasks = append(p.Tasks, m.ID)
 				}
+				p.OldestSec = max(p.OldestSec, int64(t.Sub(m.At).Seconds()))
 			}
 			return func(r *Report) { r.Person = p }
 		})

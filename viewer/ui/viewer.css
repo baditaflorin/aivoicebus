@@ -113,7 +113,7 @@ h2 { font-size: 13px; margin: 0; text-transform: uppercase; letter-spacing: .06e
 .tabs [role="tab"]:hover { color: var(--text); }
 .tabs [role="tab"]:focus-visible, .cell:focus-visible, .chip-btn:focus-visible, .tool:focus-visible, .tl-open:focus-visible, select:focus-visible, .scrub:focus-visible,
 .scroll-x:focus-visible, .timeline-wrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.traffic { display: grid; gap: 16px; padding: 16px 20px; align-items: start; }
+.traffic, .needs { display: grid; gap: 16px; padding: 16px 20px; align-items: start; }
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
 .rule { max-width: 80ch; margin: 0 0 10px; }
@@ -185,3 +185,19 @@ select { font: inherit; font-size: 12px; background: var(--surface); color: var(
 .withdrawn .line, .is-withdraw .line { border-top-style: dashed; border-top-color: var(--withdrawn); }
 .withdrawn .tl-label, .is-withdraw .tl-label, .withdrawn .dot, .is-withdraw .dot { color: var(--withdrawn); }
 @media (prefers-reduced-motion: no-preference) { .tl-row.current { transition: background-color .2s; } }
+
+/* the needs page: what waits for a person, oldest first; commands are text to type, never a button */
+.needs-summary { margin: 0 0 8px; font-weight: 600; }
+.needs-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 10px; }
+.need { border: 1px solid var(--border); border-left: 4px solid var(--warn); border-radius: var(--radius); padding: 10px 12px; background: var(--surface); min-width: 0; }
+.need-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; font-size: 13px; }
+.need-age { font-weight: 650; font-variant-numeric: tabular-nums; min-width: 4.5ch; }
+.need-kind { background: var(--accent-soft); }
+.need-urgent { background: var(--withdrawn); color: var(--surface); }
+.need-machine { font-weight: 600; }
+.need-subject { margin: 6px 0 4px; overflow-wrap: anywhere; }
+.need-meta { margin-bottom: 4px; }
+.need-cmds { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 4px; }
+.need-cmd { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.need-do { color: var(--muted); font-size: 12px; min-width: 6ch; }
+.cmd { font-family: var(--mono); font-size: 12.5px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 1px 6px; user-select: all; overflow-wrap: anywhere; }

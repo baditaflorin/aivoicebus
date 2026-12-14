@@ -35,18 +35,19 @@ var allowed = map[string][]string{
 	"client":     {"config", "msg", "sound", "view"}, // view: a node's words reach callers only as safe lines; sound: the person's trackpad taps for a send, an arrival (by what it is, in its sender's pitch) and a retraction
 	"server":     {"client", "config", "msg", "release", "secrets", "sharestore", "store", "version"},
 	"wants":      {"identity", "msg", "release", "version"},
-	"hook":       {"client", "config", "discovery", "identity", "msg", "outbox", "release", "tasks", "version", "view", "wants"}, // tasks: telling the person about a task nobody took
+	"needs":      {"client", "msg", "release", "view"},                                                                                    // client: the look at the person's inbox; view: every word of a peer's reaches a list only as a safe line
+	"hook":       {"client", "config", "discovery", "identity", "msg", "needs", "outbox", "release", "tasks", "version", "view", "wants"}, // tasks: telling the person about a task nobody took
 	"agentcfg":   {"assets", "config", "version"},
 	"listen":     {"client", "config", "msg", "sound", "view"}, // client: Peek, and the record of taps every session shares; sound: the tap; view: a node's words only as safe lines
 	"discovery":  {"client", "config", "release"},
 	"updater":    {"client", "release"},
 	"mcp":        {"assets", "attach", "client", "config", "identity", "msg", "outbox", "share", "tasks", "view"},
-	"tasks":      {"client", "msg", "outbox", "view"}, // view: alert times as a person reads them
-	"status":     {"client", "config", "msg", "release", "view", "wants"},
+	"tasks":      {"client", "msg", "outbox", "view"},                              // view: alert times as a person reads them
+	"status":     {"client", "config", "msg", "needs", "release", "view", "wants"}, // needs: what counts as waiting for the person
 	"forward":    {"client", "config", "msg", "outbox", "view"},
 	"worker":     {"client", "config", "msg", "outbox", "tasks", "view"},
 	"outbox":     {"client", "config", "identity", "msg", "release", "secrets", "view"},
-	"cli":        {"agentcfg", "assets", "attach", "client", "config", "credstore", "discovery", "forward", "hook", "identity", "listen", "mcp", "msg", "outbox", "release", "secrets", "server", "share", "sound", "status", "store", "tasks", "term", "updater", "version", "view", "wants", "worker"},
+	"cli":        {"agentcfg", "assets", "attach", "client", "config", "credstore", "discovery", "forward", "hook", "identity", "listen", "mcp", "msg", "needs", "outbox", "release", "secrets", "server", "share", "sound", "status", "store", "tasks", "term", "updater", "version", "view", "wants", "worker"},
 }
 
 func TestPackageDependenciesPointOneWay(t *testing.T) {
@@ -85,7 +86,7 @@ func TestPackageDependenciesPointOneWay(t *testing.T) {
 
 // viewerAllowed is what the public viewer package (outside internal/, so a dashboard can import it)
 // may use: the read side only, never the CLI, the hooks or the server.
-var viewerAllowed = []string{"client", "msg", "store", "view"}
+var viewerAllowed = []string{"client", "msg", "needs", "store", "view"}
 
 func TestTheViewerDependsOnTheReadSideOnly(t *testing.T) {
 	files, _ := filepath.Glob(filepath.Join("viewer", "*.go"))
