@@ -133,6 +133,10 @@ type Options struct {
 	// reads too; nil skips it. It returns a step status and detail. ClaudeMCPRemove undoes it.
 	ClaudeMCP       func(bin string, dryRun bool) (status, detail string)
 	ClaudeMCPRemove func(dryRun bool) (status, detail string)
+
+	// ListenerStop stops the listener's launchd agent (`launchctl bootout`) before Uninstall removes its
+	// file; nil only removes the file, which is what a test wants.
+	ListenerStop func()
 }
 
 type installer struct {
