@@ -13,6 +13,7 @@
 package sound
 
 import (
+	"context"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
@@ -76,6 +77,8 @@ type Settings struct {
 	On       bool             `json:"on"`
 	Patterns map[Event]string `json:"patterns,omitempty"` // per event: a pattern's name, Off or Default
 	Level    float64          `json:"level,omitempty"`    // MinLevel..MaxLevel; 0 is DefaultLevel
+	// Output is where taps are made: OutputAuto (the default), OutputTrackpad, OutputSpeaker or OutputBoth.
+	Output string `json:"output,omitempty"`
 	// IgnoreFocus turns off the stillness while a macOS Focus (Sleep, Personal, Do Not Disturb...) is on; by
 	// default taps wait for the Focus to end, whatever the hour and however urgent the message.
 	IgnoreFocus bool `json:"ignore_focus,omitempty"`
@@ -249,8 +252,10 @@ func Play(e Event, urgent bool) {
 	played[e] = t
 	gapMu.Unlock()
 	if p, err := Resolve(s.Name(e), e); err == nil {
-		if cmd, err := command(s, p); err == nil {
-			_ = start(cmd)
+		if cmds, err := commands(s, p); err == nil {
+			for _, cmd := range cmds {
+				_ = start(cmd)
+			}
 		}
 	}
 }
@@ -266,17 +271,37 @@ func Test(e Event) error {
 	return TestPattern(p)
 }
 
-// TestPattern taps p now, at the saved level.
+// TestPattern taps p now, at the saved level, through whatever the output setting comes to, and waits for it to end.
 func TestPattern(p Pattern) error {
-	cmd, err := command(Load(), p)
+	cmds, err := commands(Load(), p)
 	if err != nil {
 		return err
 	}
-	if out, err := run(cmd); err != nil {
-		if msg := strings.TrimSpace(string(out)); msg != "" {
-			return errors.New(strings.TrimPrefix(msg, helperName+": "))
+	var first error
+	failed := 0
+	for _, cmd := range cmds {
+		out, err := run(cmd)
+		if err == nil {
+			continue
 		}
-		return fmt.Errorf("the trackpad helper failed: %v", err)
+		failed++
+		if first != nil {
+			continue
+		}
+		msg := strings.TrimSpace(string(out))
+		switch {
+		case msg != "" && filepath.Base(cmd.Path) == "afplay":
+			first = fmt.Errorf("the speaker player failed: %s", msg)
+		case msg != "":
+			first = errors.New(strings.TrimPrefix(msg, helperName+": "))
+		case filepath.Base(cmd.Path) == "afplay":
+			first = fmt.Errorf("the speaker player failed: %v", err)
+		default:
+			first = fmt.Errorf("the trackpad helper failed: %v", err)
+		}
+	}
+	if failed == len(cmds) { // one that works is a tap; "both" with one half missing is not an error
+		return first
 	}
 	return nil
 }
@@ -390,7 +415,9 @@ func Probe() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	out, err := run(exec.Command(path, "--probe"))
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second) // a helper that hangs must not hold a hook
+	defer cancel()
+	out, err := run(exec.CommandContext(ctx, path, "--probe"))
 	msg := strings.TrimSpace(string(out))
 	if err != nil {
 		return "", errors.New(strings.TrimPrefix(msg, helperName+": "))

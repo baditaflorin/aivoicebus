@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -12,7 +13,7 @@ import (
 	"github.com/baditaflorin/aivoicebus/internal/sound"
 )
 
-const soundUsage = "usage: aivoicebus sound [on | off | toggle | setup | test [EVENT|PATTERN] | set EVENT PATTERN|off|default | level 0.1-1 | focus [follow|ignore] | list]   (EVENT: sent, received, retracted)"
+const soundUsage = "usage: aivoicebus sound [on | off | toggle | setup | test [EVENT|PATTERN] | set EVENT PATTERN|off|default | level 0.1-1 | output [auto|trackpad|speaker|both] | focus [follow|ignore] | list]   (EVENT: sent, received, retracted)"
 
 // soundCmd shows or changes the one setting for what a message does to the trackpad of this Mac: it
 // taps when a message is sent, when one arrives, when one is taken back. The sound comes from the
@@ -47,29 +48,53 @@ func soundCmd(args []string, s Streams) error {
 		return soundSet(rest, s)
 	case "level":
 		return soundLevel(rest, s)
+	case "output":
+		return soundOutput(rest, s)
 	case "focus":
 		return soundFocus(rest, s)
 	}
 	return outbox.Usagef("sound: %q is not a command here\n%s", word, soundUsage)
 }
 
-// soundReady builds the helper if need be and finds the trackpad: what has to be true before a tap can
-// happen. The error is what stands in the way, in words a person can act on.
-func soundReady() (trackpad string, built bool, err error) {
+// soundReady makes what the output setting needs (the trackpad helper, unless only the speakers are wanted) and
+// says what taps will come of it: use is "trackpad", "speaker" or "trackpad and speaker", why what is missing of what
+// was asked for. The error is what stands in the way of any tap at all, in words a person can act on.
+func soundReady(st sound.Settings) (use, why string, err error) {
 	if err := sound.Supported(); err != nil {
-		return "", false, err
+		return "", "", err
 	}
-	if _, built, err = sound.Setup(); err != nil {
-		return "", false, err
+	var setupErr error
+	if st.OutputSetting() != sound.OutputSpeaker {
+		if _, _, setupErr = sound.Setup(); setupErr != nil && st.OutputSetting() == sound.OutputTrackpad {
+			return "", "", setupErr
+		}
 	}
-	if trackpad, err = sound.Probe(); err != nil {
-		return "", built, err
+	use, why = sound.Using(st)
+	if use == "none" {
+		if setupErr != nil {
+			why = setupErr.Error() + "; " + why
+		}
+		return "", "", errors.New(why)
 	}
-	return trackpad, built, nil
+	if setupErr != nil && strings.Contains(why, "no haptic trackpad") {
+		why = "no haptic trackpad here: " + setupErr.Error()
+	}
+	return use, why, nil
 }
 
 func soundSetup(s Streams) error {
-	trackpad, built, err := soundReady()
+	if err := sound.Supported(); err != nil {
+		return outbox.Usagef("sound setup: %v", err)
+	}
+	if sound.Load().OutputSetting() == sound.OutputSpeaker {
+		fmt.Fprintln(s.Out, "nothing to build: the output is the speakers, which need no helper (`aivoicebus sound output auto` uses the trackpad where there is one)")
+		return nil
+	}
+	_, built, err := sound.Setup()
+	if err != nil {
+		return outbox.Usagef("sound setup: %v", err)
+	}
+	trackpad, err := sound.Probe()
 	if err != nil {
 		return outbox.Usagef("sound setup: %v", err)
 	}
@@ -89,18 +114,30 @@ func soundSwitch(word string, s Streams) error {
 	if word == "toggle" {
 		want = !sound.Load().On
 	}
-	if want { // on needs the helper and a trackpad: refused now, not left silent
-		if _, _, err := soundReady(); err != nil {
+	var use, why string
+	if want { // on needs a way to tap, the trackpad or the speakers: refused now, not left silent
+		var err error
+		if use, why, err = soundReady(sound.Load()); err != nil {
 			return outbox.Usagef("sound: %v", err)
 		}
 	}
 	if err := sound.Update(func(st *sound.Settings) error { st.On = want; return nil }); err != nil {
 		return err
 	}
-	if !want {
+	switch {
+	case !want:
 		fmt.Fprintln(s.Out, "sounds: off")
-	} else {
+	case use == "trackpad":
 		fmt.Fprintln(s.Out, "sounds: on. The trackpad taps, so the Mac can stay muted. Feel them with `aivoicebus sound test`; quiet hours silence them (`aivoicebus quiet`)")
+	default:
+		line := "sounds: on, through the " + use + "s"
+		if use == "trackpad and speaker" {
+			line = "sounds: on, through the trackpad and the speakers"
+		}
+		if why != "" {
+			line += " (" + why + ")"
+		}
+		fmt.Fprintln(s.Out, line+". Hear them with `aivoicebus sound test` (the volume must be up); quiet hours silence them (`aivoicebus quiet`)")
 	}
 	if env := strings.TrimSpace(os.Getenv("AIVOICEBUS_SOUND")); env != "" && sound.Enabled() != want {
 		fmt.Fprintf(s.Out, "note: AIVOICEBUS_SOUND=%s in this environment overrides the saved setting\n", env)
@@ -115,8 +152,8 @@ func soundTest(rest []string, s Streams) error {
 	if err := sound.Supported(); err != nil {
 		return outbox.Usagef("sound test: %v", err)
 	}
-	if _, _, err := sound.Setup(); err != nil { // a test is the first thing a person tries: build what it needs
-		return outbox.Usagef("sound test: %v", err)
+	if sound.Load().OutputSetting() != sound.OutputSpeaker {
+		_, _, _ = sound.Setup() // a test is the first thing a person tries: build what it needs, best effort (the speakers may do)
 	}
 	if len(rest) == 1 {
 		if e, ok := sound.ParseEvent(rest[0]); ok {
@@ -174,6 +211,41 @@ func soundTapEvents(s Streams, events []sound.Event) error {
 		}
 	}
 	return nil
+}
+
+// soundOutput shows or sets where taps are made: the trackpad, the speakers, both, or (the default) the trackpad
+// where this Mac has a haptic one and the speakers where it has not, which is the iMac with a mouse.
+func soundOutput(rest []string, s Streams) error {
+	if len(rest) > 1 {
+		return outbox.Usagef("%s", soundUsage)
+	}
+	if len(rest) == 1 {
+		o, ok := sound.ParseOutput(rest[0])
+		if !ok {
+			return outbox.Usagef("sound output: %q is not auto, trackpad, speaker or both", rest[0])
+		}
+		if o == sound.OutputAuto {
+			o = ""
+		}
+		if err := sound.Update(func(st *sound.Settings) error { st.Output = o; return nil }); err != nil {
+			return err
+		}
+	}
+	fmt.Fprintln(s.Out, soundOutputLine(sound.Load()))
+	return nil
+}
+
+// soundOutputLine is the one line that says where taps go on this Mac now.
+func soundOutputLine(st sound.Settings) string {
+	use, why := sound.Using(st)
+	line := fmt.Sprintf("output: %s, using the %s", st.OutputSetting(), use)
+	if use == "none" {
+		line = fmt.Sprintf("!! output: %s, nothing can tap", st.OutputSetting())
+	}
+	if why != "" {
+		line += " (" + why + ")"
+	}
+	return line
 }
 
 // soundFocus shows which Focus modes the Mac is in, or changes whether taps wait for them to end. The state is read
@@ -298,6 +370,7 @@ func soundStatus(s Streams, asJSON bool) error {
 	}
 	trackpad, probeErr := sound.Probe() // no tap: only which trackpad the helper finds
 	focus, focusErr := sound.ActiveFocus()
+	using, usingWhy := sound.Using(st)
 	env := strings.TrimSpace(os.Getenv("AIVOICEBUS_SOUND"))
 	quiet := config.LoadQuiet().Active(time.Now())
 	level := st.Level
@@ -314,11 +387,14 @@ func soundStatus(s Streams, asJSON bool) error {
 			Problem  string  `json:"problem,omitempty"`
 			// FollowFocus: taps wait for a macOS Focus to end. Focus names the ones on now, FocusProblem
 			// says why that could not be read.
+			Output       string   `json:"output"` // the setting: auto, trackpad, speaker or both
+			Using        string   `json:"using"`  // what it comes to on this Mac now
+			UsingWhy     string   `json:"using_why,omitempty"`
 			FollowFocus  bool     `json:"follow_focus"`
 			Focus        []string `json:"focus"`
 			FocusProblem string   `json:"focus_problem,omitempty"`
 			Events       []row    `json:"events"`
-		}{On: on, Saved: st.On, Level: level, Quiet: quiet, Trackpad: trackpad, FollowFocus: !st.IgnoreFocus, Focus: focus, Events: rows}
+		}{On: on, Saved: st.On, Level: level, Quiet: quiet, Trackpad: trackpad, Output: st.OutputSetting(), Using: using, UsingWhy: usingWhy, FollowFocus: !st.IgnoreFocus, Focus: focus, Events: rows}
 		if probeErr != nil {
 			v.Problem = probeErr.Error()
 		}
@@ -358,6 +434,7 @@ func soundStatus(s Streams, asJSON bool) error {
 		fmt.Fprintln(s.Out, line)
 	}
 	fmt.Fprintf(s.Out, "level: %.2f of the motor's normal strength\n", level)
+	fmt.Fprintln(s.Out, soundOutputLine(st))
 	if probeErr != nil {
 		fmt.Fprintf(s.Out, "!! trackpad: %v\n", probeErr)
 	} else {

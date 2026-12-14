@@ -2029,6 +2029,7 @@ calls.) A Mac on a hard desk is louder than one on a lap.
     aivoicebus sound test [EVENT|PATTERN]   # tap one event's pattern, a pattern by name, or all three events
     aivoicebus sound set EVENT PATTERN  # EVENT: sent, received, retracted. PATTERN: a name from `sound list`, `off`, `default`
     aivoicebus sound level 0.1-1        # how hard the motor is driven (default 0.8; `default` puts it back); 50% works too
+    aivoicebus sound output [auto|trackpad|speaker|both]  # where taps are made (default auto: the trackpad where this Mac has a haptic one, else the speakers)
     aivoicebus sound focus [follow|ignore]  # which Focus modes the Mac is in; follow (default) stays still during one
     aivoicebus sound list               # the patterns: tick, tock, double, rise, fall, thud, buzz
 
@@ -2041,6 +2042,15 @@ worker host or CI that nobody turned it on for stays still.
 | `received` | an unread message for a session of this machine was handed to it for the first time (a session start or per-prompt hook, `inbox`, `wait`, `aivoicebus_inbox`) | `double`: two quick taps, the second higher |
 | `retracted` | `retract` (or `incident --apply`) took a message back | `fall`: a tap that drops, then a low thump |
 
+- **Audio only, for a Mac with no haptic trackpad.** An iMac or a Mac mini has no Force Touch motor (a Magic Mouse has none either: only a
+  built-in Force Touch trackpad or a Magic Trackpad does). `sound output speaker` plays, for each pattern, the macOS system
+  sound that stands for it (`tick` Pop, `tock` Tink, `double` Glass, `rise` Hero, `fall` Funk, `thud` Basso, `buzz` Sosumi) with
+  `afplay`, which every Mac has and which needs no developer tools and no helper. The default, `auto`, uses the trackpad where
+  the helper finds one that works and the speakers where it does not (it asks the helper, and a process that stays up asks
+  again after a minute, so a Magic Trackpad plugged in later is found); `both` does both; `trackpad` is the trackpad alone and
+  stays silent where there is none. The events, the pattern chosen for each (`sound set`), the level (the player's volume),
+  quiet hours and Focus work the same for every output. The speakers need the volume up: a muted Mac plays nothing, which is
+  the whole point of the trackpad. `sound` shows what the setting comes to on this Mac now.
 - **One helper, built here.** aivoicebus is a static Go binary without cgo, and the motor is reached through a private
   framework, so a small C program (`internal/sound/helper/haptic.c`, embedded in the binary) is compiled once, on the
   Mac that uses it, into `~/.config/aivoicebus/bin/aivoicebus-haptic-<hash>` (mode 0700; a release with a changed

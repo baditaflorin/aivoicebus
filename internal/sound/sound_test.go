@@ -15,10 +15,13 @@ import (
 )
 
 type fake struct {
-	started []string // command lines handed to the background player
-	ran     []string // command lines run and waited for
-	runOut  string   // what a waited-for run prints
-	runErr  error
+	started  []string // command lines handed to the background player
+	ran      []string // command lines run and waited for (not the probes)
+	runOut   string   // what a waited-for run prints
+	runErr   error
+	probes   []string // the helper asked which trackpad it finds
+	probeOut string
+	probeErr error
 }
 
 // setup puts the package on a pretend Mac with its own HOME, a recording player, a clock the test moves, and
@@ -30,19 +33,41 @@ func setup(t *testing.T) (*fake, *time.Time) {
 	t.Setenv(envName, "")
 	f := &fake{}
 	clock := time.Now().Truncate(time.Second) // the real time: SaveQuiet drops a time that is past by the real clock
+	f.probeOut = "trackpad id=1 builtin=1\n"
 	oldGoos, oldNow, oldStart, oldRun, oldTools, oldCompile := goos, now, start, run, haveTools, compile
+	oldSounds, oldAfplay := systemSounds, haveAfplay
 	goos, now = "darwin", func() time.Time { return clock }
 	start = func(c *exec.Cmd) error { f.started = append(f.started, strings.Join(c.Args, " ")); return nil }
 	run = func(c *exec.Cmd) ([]byte, error) {
-		f.ran = append(f.ran, strings.Join(c.Args, " "))
+		line := strings.Join(c.Args, " ")
+		if strings.HasSuffix(line, " --probe") {
+			f.probes = append(f.probes, line)
+			return []byte(f.probeOut), f.probeErr
+		}
+		f.ran = append(f.ran, line)
 		return []byte(f.runOut), f.runErr
 	}
 	haveTools = func() error { return nil }
+	// the system sounds, as files of a pretend /System/Library/Sounds
+	systemSounds = filepath.Join(h, "System", "Library", "Sounds")
+	if err := os.MkdirAll(systemSounds, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range speakerSounds {
+		if err := os.WriteFile(filepath.Join(systemSounds, n+".aiff"), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	haveAfplay = func() bool { return true }
 	gapMu.Lock()
 	played = map[Event]time.Time{}
 	gapMu.Unlock()
+	probeMu.Lock()
+	probeAt = time.Time{}
+	probeMu.Unlock()
 	t.Cleanup(func() {
 		goos, now, start, run, haveTools, compile = oldGoos, oldNow, oldStart, oldRun, oldTools, oldCompile
+		systemSounds, haveAfplay = oldSounds, oldAfplay
 	})
 	putHelper(t, 0o700)
 	return f, &clock
@@ -193,6 +218,7 @@ func TestSeveralOfOneEventWithinAFractionOfASecondAreOneTap(t *testing.T) {
 func TestNotOnAMacOrWithoutTheHelperNothingHappensAndTheCallerIsNotTold(t *testing.T) {
 	f, _ := setup(t)
 	turnOn(t)
+	haveAfplay = func() bool { return false } // this test is about the trackpad alone
 	goos = "linux"
 	Play(Sent, false)
 	if len(f.started) != 0 {
@@ -217,6 +243,7 @@ func TestNotOnAMacOrWithoutTheHelperNothingHappensAndTheCallerIsNotTold(t *testi
 func TestAHelperOthersCanWriteIsNotRun(t *testing.T) {
 	f, _ := setup(t)
 	turnOn(t)
+	haveAfplay = func() bool { return false } // this test is about the trackpad alone
 	putHelper(t, 0o777)
 	Play(Sent, false)
 	if len(f.started) != 0 {
@@ -333,12 +360,12 @@ func TestSetupSaysWhatIsMissing(t *testing.T) {
 
 func TestProbeSaysWhichTrackpadWithoutTapping(t *testing.T) {
 	f, _ := setup(t)
-	f.runOut = "trackpad id=1 builtin=1\n"
+	f.probeOut = "trackpad id=1 builtin=1\n"
 	got, err := Probe()
-	if err != nil || got != "trackpad id=1 builtin=1" || len(f.ran) != 1 || !strings.HasSuffix(f.ran[0], "--probe") {
-		t.Fatalf("%q %v %v", got, err, f.ran)
+	if err != nil || got != "trackpad id=1 builtin=1" || len(f.probes) != 1 || len(f.ran) != 0 {
+		t.Fatalf("%q %v %v %v", got, err, f.probes, f.ran)
 	}
-	f.runOut, f.runErr = "aivoicebus-haptic: no trackpad found\n", errors.New("exit status 4")
+	f.probeOut, f.probeErr = "aivoicebus-haptic: no trackpad found\n", errors.New("exit status 4")
 	if _, err := Probe(); err == nil || err.Error() != "no trackpad found" {
 		t.Fatalf("%v", err)
 	}
