@@ -22,6 +22,7 @@ type soundStatusJSON struct {
 	On          bool     `json:"on"`
 	Saved       bool     `json:"saved"`
 	Level       float64  `json:"level"`
+	Output      string   `json:"output"`
 	FollowFocus bool     `json:"follow_focus"`
 	Focus       []string `json:"focus"`
 	Events      []struct {
@@ -192,5 +193,35 @@ func TestSoundSaysWhichFocusModesAreOn(t *testing.T) {
 	}
 	if _, out, _ := run(t, "", "sound"); !strings.Contains(out, "Personal, Sleep are on") {
 		t.Fatalf("status says it too: %q", out)
+	}
+}
+
+func TestSoundOutputShowsAndSetsWhereTapsAreMade(t *testing.T) {
+	soundHome(t)
+	code, out, _ := run(t, "", "sound", "output")
+	if code != 0 || !strings.Contains(out, "output: auto") {
+		t.Fatalf("by default the trackpad where there is one, else the speakers: %d %q", code, out)
+	}
+	if st := soundJSON(t); st.Output != "auto" {
+		t.Fatalf("%+v", st)
+	}
+	for _, o := range []string{"speaker", "both", "TRACKPAD"} {
+		if code, out, _ := run(t, "", "sound", "output", o); code != 0 || !strings.Contains(out, "output: "+strings.ToLower(o)) {
+			t.Fatalf("%s: %d %q", o, code, out)
+		}
+	}
+	if code, _, _ := run(t, "", "sound", "output", "speaker"); code != 0 || soundJSON(t).Output != "speaker" {
+		t.Fatal("the choice is saved")
+	}
+	if _, out, _ := run(t, "", "sound"); !strings.Contains(out, "output: speaker") {
+		t.Fatalf("status says it too: %q", out)
+	}
+	if code, _, _ := run(t, "", "sound", "output", "auto"); code != 0 || soundJSON(t).Output != "auto" {
+		t.Fatal("auto puts the default back")
+	}
+	for _, args := range [][]string{{"sound", "output", "headphones"}, {"sound", "output", "speaker", "both"}} {
+		if code, _, e := run(t, "", args...); code != exitUsage {
+			t.Errorf("%v: code %d, %q", args, code, e)
+		}
 	}
 }
