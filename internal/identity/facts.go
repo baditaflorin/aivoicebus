@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -17,6 +18,7 @@ import (
 	"github.com/baditaflorin/aivoicebus/internal/config"
 	"github.com/baditaflorin/aivoicebus/internal/msg"
 	"github.com/baditaflorin/aivoicebus/internal/release"
+	"github.com/baditaflorin/aivoicebus/internal/sound"
 )
 
 // The facts this machine advertises (see msg/facts.go), worked out here from an allowlist and
@@ -29,6 +31,11 @@ import (
 //	deploy-token  ~/.config/aivoicebus/deploy-token is a regular file (stat only: never opened)
 //	fleet-guard   the version in ~/.fleet-guard/VERSION (its first 64 bytes, kept only if it is a version)
 //	fleet-ctx     what `fleet-ctx --version` prints (kept only if it is a version)
+//	taps          tap: the sound setting (~/.config/aivoicebus/sound) is on, a Force Touch trackpad taps (the
+//	              helper of this release is there and `--probe` finds one, asked with a 2 s limit);
+//	              snd: it is on and the speakers play the taps (the output is speaker or both, or auto with no
+//	              working trackpad) and afplay is there. macOS only; the saved setting decides, not the
+//	              environment. They come last, so a full has label loses them and never an older fact
 //	ssh           which node ssh aliases resolve (`ssh -G` names another host): the aliases in
 //	              AIVOICEBUS_FACT_SSH, else every Host alias ending in _bastion in ~/.ssh/config and
 //	              the files it includes
@@ -72,6 +79,9 @@ type prober struct {
 	lookPath func(file string) (string, error)
 	glob     func(pattern string) ([]string, error)
 }
+
+// factsGOOS is the system the facts are worked out on (a variable so a test can be a Mac).
+var factsGOOS = runtime.GOOS
 
 var (
 	factsNow  = time.Now
@@ -173,11 +183,61 @@ func (p prober) facts(sshEnv string) (has, ssh string) {
 	if v := p.ctxVersion(); v != "" {
 		words = append(words, msg.FactFleetCtx+"-"+v)
 	}
+	words = append(words, p.tapWords(cfg)...) // last: a label that is full loses these, never a fact that was there before
 	has = msg.FactValue(words)
 	if aliases := p.resolving(p.sshCandidates(sshEnv)); len(aliases) > 0 {
 		ssh = msg.FactValue(aliases)
 	}
 	return has, ssh
+}
+
+// tapWords is the taps fact of this machine: nothing unless sounds are on (the saved setting, read: it holds no
+// secret), then "tap" when the trackpad helper is built and finds a Force Touch trackpad with a motor, and "snd" when
+// the speakers play the taps. It starts the helper only to ask which trackpad it finds, with the same short limit as
+// every probe here.
+func (p prober) tapWords(cfg string) []string {
+	if factsGOOS != "darwin" {
+		return nil
+	}
+	b, err := p.readHead(filepath.Join(cfg, "sound"), 4096)
+	if err != nil {
+		return nil
+	}
+	var st struct {
+		On     bool   `json:"on"`
+		Output string `json:"output"`
+	}
+	if json.Unmarshal(b, &st) != nil || !st.On {
+		return nil
+	}
+	trackpad := false
+	if st.Output != sound.OutputSpeaker {
+		if helper := sound.HelperFile(cfg); p.isFile(helper) {
+			_, err := p.run(helper, "--probe")
+			trackpad = err == nil
+		}
+	}
+	speaker := false
+	switch st.Output {
+	case sound.OutputSpeaker, sound.OutputBoth:
+		speaker = true
+	case sound.OutputTrackpad:
+	default: // auto: the speakers stand in where there is no trackpad that works
+		speaker = !trackpad
+	}
+	if speaker {
+		if _, err := p.lookPath("afplay"); err != nil {
+			speaker = false
+		}
+	}
+	var out []string
+	if trackpad {
+		out = append(out, "tap")
+	}
+	if speaker {
+		out = append(out, "snd")
+	}
+	return out
 }
 
 // trustedPublicKey is whether the public key file at path holds a key built into this binary. The file

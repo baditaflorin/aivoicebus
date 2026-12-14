@@ -372,6 +372,7 @@ reader (a withdrawn message's placeholder) says `UTC`, since the readers' zones 
     aivoicebus who --has deploy-token       # which holds the deploy token
     aivoicebus who --has ssh:0own_bastion   # where that ssh alias resolves (ssh:* any)
     aivoicebus who --has fleet-guard:0.3.*  # where fleet-guard 0.3.x is installed (fleet-ctx too)
+    aivoicebus who --has taps               # which machines make taps: trackpad, or speaker (taps:trackpad, taps:speaker)
 
 Questions like "does this Mac have the release key?" used to go out as tasks to every machine and
 wait for whoever answered. Each client now works out a short allowlist of facts about its own machine
@@ -384,9 +385,13 @@ and declares them with its labels, so the answer is in the roster:
 | `deploy-token` | `~/.config/aivoicebus/deploy-token` is a regular file: looked at, never opened | `deploy-token` |
 | `fleet-guard` | the first line of `~/.fleet-guard/VERSION`, kept only if it is a version | `fleet-guard-0.3.13` |
 | `fleet-ctx` | what `fleet-ctx --version` prints (PATH, else `~/.local/bin`), kept only if it is a version | `fleet-ctx-0.2.0` |
+| `taps:trackpad` | macOS only: the sound setting (`~/.config/aivoicebus/sound`, which holds no secret) is on, and the trackpad helper of this release is built and `--probe` finds a Force Touch trackpad with a motor (the helper is started only to ask that, with a 2 s limit, and never taps); the saved setting decides, not `AIVOICEBUS_SOUND` | `tap` |
+| `taps:speaker` | the same setting is on and the speakers play the taps (`sound output speaker` or `both`, or `auto` where no trackpad works) and `afplay` is there: an iMac with a mouse | `snd` |
 | `ssh:ALIAS` | `ssh -G ALIAS` names another host. The aliases checked are the `Host` names ending in `_bastion` (the deploy scripts' convention) in `~/.ssh/config` and the files it includes, at most 8, or those `AIVOICEBUS_FACT_SSH` lists (`off`: none) | `ssh=0mcp+0own` (`NAME_bastion` written as `NAME`) |
 
 Facts are booleans, alias names and versions: no file's contents and no path ever leaves the machine.
+The `has` label holds 64 characters and one machine's older facts already take 59 of them, so the two taps words are short
+(`tap`, `snd`) and come **last**: a label that is full loses them and never a fact that was there before.
 aivoicebus's own release is not repeated here: every client already reports it (`fleet`'s RELEASE).
 The probes start processes, so the answer is kept in `~/.config/aivoicebus/facts.json` (mode 600) and
 worked out again at most every 5 minutes (sooner when `AIVOICEBUS_FACT_SSH` changes).
@@ -411,9 +416,10 @@ are full, or its sessions run under an `AIVOICEBUS_ME` identity (which says noth
 and a selector (`who --has signing-key @repo=x`) narrow the sessions asked as for a plain `who`. Like
 every label, facts are self-declared hints, not proof: check before acting on one.
 
-The yes/no facts (`signing-key`, `release-key`, `deploy-token`) are capabilities for `--needs` too, so
+The yes/no facts (`signing-key`, `release-key`, `deploy-token`) and the taps facts (as `haptic` and `speaker`) are capabilities for `--needs` too, so
 `aivoicebus task --needs release-key,repo:baditaflorin/aivoicebus "sign v0.17.0 ..."` goes to a session on
-whichever signing machine has the checkout and is live, instead of to a laptop guessed by name.
+whichever signing machine has the checkout and is live, instead of to a laptop guessed by name, and `task --needs haptic` reaches a session
+on a Mac whose trackpad taps.
 
 ### The viewer: who is talking to whom
 
@@ -1668,7 +1674,7 @@ later are not shown it) and tells the sender once with `[done: condition met]`.
 | condition | true when |
 |---|---|
 | `release>=X.Y.Z` | the installed aivoicebus release is X.Y.Z or later (a build from source is never) |
-| `has:FACT` | the machine publishes the fact (`signing-key`, `release-key`, `deploy-token`, `fleet-guard[:VERSION]`, `ssh:ALIAS`: the `who --has` words) |
+| `has:FACT` | the machine publishes the fact (`signing-key`, `release-key`, `deploy-token`, `fleet-guard[:VERSION]`, `ssh:ALIAS`, `taps[:trackpad|speaker]`: the `who --has` words) |
 | `file:~/PATH` | the path exists under the home directory (never opened or read; not through `..` or a symlink out of it; never in `.ssh`, `.gnupg`, `.aws`, `.config/aivoicebus` and similar) |
 | `service:LABEL` | a launchd (macOS) or systemd (Linux) unit of that label is loaded, by one bounded local probe |
 
@@ -2166,6 +2172,10 @@ change, silence or put back with `sound set EVENT PATTERN|off|default`, and ever
   Security), the state counts as no Focus and `sound` says why, so a hook that cannot see it taps rather than going silent.
 - **The bus checking itself is still**: the test lane (`selftest`), the throwaway probe `join` and `selftest` send, and the
   protocol's own claims and leases.
+- **Who can tap.** Each machine says, in its facts, whether its sounds are on and how: `aivoicebus who --has taps` lists the machines
+  that tap their trackpad (`taps:trackpad`) and those that play the taps on the speakers (`taps:speaker`), `fleet` shows them in its FACTS
+  column, and `task --needs haptic` goes to a session on a Mac whose trackpad taps ([facts](#what-a-machine-has-who---has)). A change of
+  `sound on|off` or `sound output` is advertised at the next hook, not after the five minutes a machine's facts are kept.
 - **Per process:** `AIVOICEBUS_SOUND=0` (or `off`) silences one process whatever is saved, and `=1` (or `on`) turns it on
   with the default patterns; `sound` says when the environment overrides the saved setting. The setting is one small JSON
   file, `~/.config/aivoicebus/sound`.

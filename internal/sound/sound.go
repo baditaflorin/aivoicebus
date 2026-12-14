@@ -398,15 +398,21 @@ var helperSource []byte
 
 const helperName = "aivoicebus-haptic"
 
-// helperPath is where the helper for this release lives: the name carries a hash of its source, so a
-// release with a changed helper builds its own and never runs an old one.
+// HelperFile is where the helper of this release lives under the config directory dir: the name carries a hash of
+// its source, so a release with a changed helper builds its own and never runs an old one. A machine's facts look
+// for it there (stat only), which is why it is a function of the directory.
+func HelperFile(dir string) string {
+	sum := sha256.Sum256(helperSource)
+	return filepath.Join(dir, "bin", helperName+"-"+hex.EncodeToString(sum[:4]))
+}
+
+// helperPath is where the helper for this release lives.
 func helperPath() string {
 	d := config.Dir()
 	if d == "" {
 		return ""
 	}
-	sum := sha256.Sum256(helperSource)
-	return filepath.Join(d, "bin", helperName+"-"+hex.EncodeToString(sum[:4]))
+	return HelperFile(d)
 }
 
 // helperReady returns the helper's path when it is built and is the person's own, not writable by others.

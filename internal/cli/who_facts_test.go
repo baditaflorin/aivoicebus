@@ -149,3 +149,45 @@ func TestFleetShowsWhatEachMachineHas(t *testing.T) {
 		t.Fatalf("%d %v %+v", code, err, got)
 	}
 }
+
+// A Mac that taps its trackpad and an iMac whose speakers play the taps: `who --has taps` tells them apart.
+func TestWhoHasTapsSaysWhichMachinesTapAndHow(t *testing.T) {
+	mesh(t)
+	t.Setenv("AIVOICEBUS_ME", "asker/claude.q1")
+	declare(t, "mba/claude.a1", msg.Labels{msg.HasLabel: "signing-key+fleet-guard-0.3.16+tap"})
+	declare(t, "imac/claude.i1", msg.Labels{msg.HasLabel: "signing-key+snd"})
+	declare(t, "plain/codex.p1", msg.Labels{msg.HasLabel: "none"})
+	declare(t, "old/claude.o1", msg.Labels{"repo": "x"})
+
+	code, out, e := run(t, "", "who", "--has", "taps")
+	if code != 0 {
+		t.Fatalf("%d\n%s\n%s", code, out, e)
+	}
+	if l := lineOf(t, out, "mba"); !strings.Contains(l, "yes (trackpad)") {
+		t.Errorf("mba: %q", l)
+	}
+	if l := lineOf(t, out, "imac"); !strings.Contains(l, "yes (speaker)") {
+		t.Errorf("imac: %q", l)
+	}
+	if l := lineOf(t, out, "plain"); !strings.Contains(l, " no") {
+		t.Errorf("plain: %q", l)
+	}
+	if l := lineOf(t, out, "old"); !strings.Contains(l, "unknown") {
+		t.Errorf("old says nothing, which is not a no: %q", l)
+	}
+	_, out, _ = run(t, "", "who", "--has", "taps:trackpad")
+	if !strings.Contains(out, "\ntaps:trackpad: mba\n") || strings.Contains(out, "taps:trackpad: mba, imac") {
+		t.Errorf("only the Mac with the trackpad:\n%s", out)
+	}
+	code, out, _ = run(t, "", "fleet")
+	if code != 0 {
+		t.Fatalf("fleet: %d %s", code, out)
+	}
+}
+
+func TestWhoHasTapsRefusesAValueItDoesNotKnow(t *testing.T) {
+	mesh(t)
+	if code, _, e := run(t, "", "who", "--has", "taps:both"); code != exitUsage || !strings.Contains(e, "trackpad or speaker") {
+		t.Fatalf("%d %q", code, e)
+	}
+}

@@ -175,7 +175,7 @@ aivoicebus send --to laptop-b --budget-chars 20000 "..."   # a conversation that
 aivoicebus thread 4f2a9c1e0b --close-stale       # end a conversation that went quiet, with a summary
 aivoicebus task --needs repo:o/api "fix the flaky test" --with-thread 4f2a9c1e0b   # to the session with that checkout, with the context
 aivoicebus fleet                                 # every machine: its release, last heard, token, what it has
-aivoicebus who --has release-key                 # which machines can sign a release (signing-key, deploy-token, ssh:ALIAS, fleet-guard too)
+aivoicebus who --has release-key                 # which machines can sign a release (signing-key, deploy-token, ssh:ALIAS, fleet-guard, taps too)
 aivoicebus completion zsh > "${fpath[1]}/_aivoicebus"      # tab completion (bash and fish too)
 ```
 

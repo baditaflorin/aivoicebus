@@ -126,6 +126,14 @@ func soundSetup(s Streams) error {
 	return nil
 }
 
+// forgetTapFacts drops the kept answer of what this machine has, so that the taps fact (`who --has taps`) follows a
+// change of the setting at the next hook instead of up to five minutes later.
+func forgetTapFacts() {
+	if p := identity.FactsCache(); p != "" {
+		_ = os.Remove(p)
+	}
+}
+
 // soundSwitch is the master switch: on, off, or the other of the two. Each event can also be silenced
 // by itself (`sound set sent off`), and AIVOICEBUS_SOUND=0 or 1 decides for one process whatever is saved.
 func soundSwitch(word string, s Streams) error {
@@ -143,6 +151,7 @@ func soundSwitch(word string, s Streams) error {
 	if err := sound.Update(func(st *sound.Settings) error { st.On = want; return nil }); err != nil {
 		return err
 	}
+	forgetTapFacts()
 	switch {
 	case !want:
 		fmt.Fprintln(s.Out, "sounds: off")
@@ -249,6 +258,7 @@ func soundOutput(rest []string, s Streams) error {
 		if err := sound.Update(func(st *sound.Settings) error { st.Output = o; return nil }); err != nil {
 			return err
 		}
+		forgetTapFacts()
 	}
 	fmt.Fprintln(s.Out, soundOutputLine(sound.Load()))
 	return nil
