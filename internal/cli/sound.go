@@ -9,14 +9,27 @@ import (
 	"time"
 
 	"github.com/baditaflorin/aivoicebus/internal/config"
+	"github.com/baditaflorin/aivoicebus/internal/identity"
+	"github.com/baditaflorin/aivoicebus/internal/msg"
 	"github.com/baditaflorin/aivoicebus/internal/outbox"
 	"github.com/baditaflorin/aivoicebus/internal/sound"
 )
 
-const soundUsage = "usage: aivoicebus sound [on | off | toggle | setup | test [EVENT|PATTERN] | set EVENT PATTERN|off|default | level 0.1-1 | output [auto|trackpad|speaker|both] | focus [follow|ignore] | list]   (EVENT: sent, received, retracted)"
+var soundUsage = "usage: aivoicebus sound [on | off | toggle | setup | test [EVENT|PATTERN] | set EVENT PATTERN|off|default | level 0.1-1 | output [auto|trackpad|speaker|both] | focus [follow|ignore] | voices [on|off | test [MACHINE...] | MACHINE...] | list]   (EVENT: " + soundEventNames + ")"
+
+// soundEventNames is the events as an error or the usage line names them.
+var soundEventNames = func() string {
+	names := make([]string, len(sound.Events))
+	for i, e := range sound.Events {
+		names[i] = string(e)
+	}
+	return strings.Join(names, ", ")
+}()
 
 // soundCmd shows or changes the one setting for what a message does to the trackpad of this Mac: it
-// taps when a message is sent, when one arrives, when one is taken back. The sound comes from the
+// taps when a message is sent, when one arrives (a task, an urgent one, one that needs the person, an
+// end, a done, a stuck agent), when one is taken back, and in the pitch of the machine an arrival came
+// from. The sound comes from the
 // Force Touch trackpad's motor, so the Mac can stay muted. Off until the person turns it on (see
 // internal/sound).
 func soundCmd(args []string, s Streams) error {
@@ -41,6 +54,10 @@ func soundCmd(args []string, s Streams) error {
 		for _, p := range sound.Presets() {
 			fmt.Fprintf(s.Out, "%-7s %s\n", p.Name, p.Desc)
 		}
+		fmt.Fprintln(s.Out, "\nevents (`sound set EVENT PATTERN` changes what one taps):")
+		for _, e := range sound.Events {
+			fmt.Fprintf(s.Out, "%-9s %s\n", e, e.When())
+		}
 		return nil
 	case "test":
 		return soundTest(rest, s)
@@ -52,6 +69,8 @@ func soundCmd(args []string, s Streams) error {
 		return soundOutput(rest, s)
 	case "focus":
 		return soundFocus(rest, s)
+	case "voices":
+		return soundVoices(rest, *asJSON, s)
 	}
 	return outbox.Usagef("sound: %q is not a command here\n%s", word, soundUsage)
 }
@@ -161,7 +180,7 @@ func soundTest(rest []string, s Streams) error {
 		}
 		p, err := sound.Resolve(rest[0], sound.Sent)
 		if err != nil || strings.EqualFold(rest[0], sound.Off) || strings.EqualFold(rest[0], sound.Default) {
-			return outbox.Usagef("sound test: %q is not an event (sent, received, retracted) or a pattern (`aivoicebus sound list`)", rest[0])
+			return outbox.Usagef("sound test: %q is not an event (%s) or a pattern (`aivoicebus sound list`)", rest[0], soundEventNames)
 		}
 		fmt.Fprintf(s.Out, "%-9s %s\n", p.Name, p.Desc)
 		if err := sound.TestPattern(p); err != nil {
@@ -297,7 +316,7 @@ func soundSet(rest []string, s Streams) error {
 	}
 	e, ok := sound.ParseEvent(rest[0])
 	if !ok {
-		return outbox.Usagef("sound set: %q is not an event (sent, received, retracted)", rest[0])
+		return outbox.Usagef("sound set: %q is not an event (%s)", rest[0], soundEventNames)
 	}
 	name := strings.ToLower(rest[1])
 	if _, err := sound.Resolve(name, e); err != nil && name != sound.Off { // a name that is not there is refused now, not felt as nothing later
@@ -393,8 +412,11 @@ func soundStatus(s Streams, asJSON bool) error {
 			FollowFocus  bool     `json:"follow_focus"`
 			Focus        []string `json:"focus"`
 			FocusProblem string   `json:"focus_problem,omitempty"`
-			Events       []row    `json:"events"`
-		}{On: on, Saved: st.On, Level: level, Quiet: quiet, Trackpad: trackpad, Output: st.OutputSetting(), Using: using, UsingWhy: usingWhy, FollowFocus: !st.IgnoreFocus, Focus: focus, Events: rows}
+			// Voices: an arrival taps in the pitch of the machine it came from; Voice is this machine's own.
+			Voices bool       `json:"voices"`
+			Voice  voiceEntry `json:"voice"`
+			Events []row      `json:"events"`
+		}{On: on, Saved: st.On, Level: level, Quiet: quiet, Trackpad: trackpad, Output: st.OutputSetting(), Using: using, UsingWhy: usingWhy, FollowFocus: !st.IgnoreFocus, Focus: focus, Voices: st.Voices(), Voice: voiceFor(thisMachine()), Events: rows}
 		if probeErr != nil {
 			v.Problem = probeErr.Error()
 		}
@@ -444,8 +466,155 @@ func soundStatus(s Streams, asJSON bool) error {
 		fmt.Fprintln(s.Out, "quiet hours are active now: only an urgent message arriving makes a tap")
 	}
 	fmt.Fprintln(s.Out, soundFocusLine(st))
+	fmt.Fprintln(s.Out, soundVoicesLine(st))
 	if !on {
 		fmt.Fprintln(s.Out, "turn them on with `aivoicebus sound on`; `aivoicebus sound test` taps each one first")
+	}
+	return nil
+}
+
+// ---- voices ----
+
+// thisMachine is the machine this process runs on, as the bus names it.
+func thisMachine() string { return msg.HostOf(identity.Me()) }
+
+// voiceEntry is a machine and the voice it has, for the listing and --json.
+type voiceEntry struct {
+	Machine string  `json:"machine"`
+	Voice   string  `json:"voice"`
+	Pitch   float64 `json:"pitch"` // the factor on every tone's frequency
+}
+
+func voiceFor(machine string) voiceEntry {
+	machine = sound.MachineName(machine)
+	_, v := sound.VoiceOf(machine)
+	return voiceEntry{Machine: machine, Voice: v.Name, Pitch: v.Pitch}
+}
+
+// soundVoicesLine is the one line that says whether an arrival takes its sender's pitch.
+func soundVoicesLine(st sound.Settings) string {
+	if !st.Voices() {
+		return "voices: off, every arrival taps in its event's own pitch (`aivoicebus sound voices on` gives each machine one)"
+	}
+	return "voices: on, an arrival taps in the pitch of the machine it came from (`aivoicebus sound voices` lists them)"
+}
+
+// soundVoices switches voices on or off, taps them, or lists which machine has which: this one, the ones
+// it has heard from, and any named on the command line. A voice comes from the machine's name alone, so
+// every Mac gives the same machine the same voice and nothing is saved but the switch.
+func soundVoices(rest []string, asJSON bool, s Streams) error {
+	word := ""
+	if len(rest) > 0 {
+		word = strings.ToLower(rest[0])
+	}
+	switch word {
+	case "on", "off":
+		if len(rest) != 1 {
+			return outbox.Usagef("%s", soundUsage)
+		}
+		if err := sound.Update(func(st *sound.Settings) error { st.NoVoices = word == "off"; return nil }); err != nil {
+			return err
+		}
+		fmt.Fprintln(s.Out, soundVoicesLine(sound.Load()))
+		return nil
+	case "test":
+		return soundVoicesTest(rest[1:], s)
+	}
+	return soundVoicesList(rest, asJSON, s)
+}
+
+// voiceMachines is the machines to show: this one first, then the ones heard from, then any asked for.
+func voiceMachines(asked []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, group := range [][]string{{thisMachine()}, sound.KnownMachines(), asked} {
+		for _, m := range group {
+			if m = sound.MachineName(m); m != "" && !seen[m] {
+				seen[m] = true
+				out = append(out, m)
+			}
+		}
+	}
+	return out
+}
+
+func soundVoicesList(asked []string, asJSON bool, s Streams) error {
+	st := sound.Load()
+	machines := voiceMachines(asked)
+	shared := sound.Shared(machines)
+	if asJSON {
+		type entry struct {
+			voiceEntry
+			This bool `json:"this,omitempty"`
+		}
+		v := struct {
+			Voices   bool       `json:"voices"`
+			Machines []entry    `json:"machines"`
+			Shared   [][]string `json:"shared,omitempty"` // machines that sound alike
+		}{Voices: st.Voices(), Shared: shared}
+		for _, m := range machines {
+			v.Machines = append(v.Machines, entry{voiceEntry: voiceFor(m), This: m == thisMachine()})
+		}
+		return writeJSON(s.Out, v)
+	}
+	fmt.Fprintln(s.Out, soundVoicesLine(st))
+	width := 0
+	for _, m := range machines {
+		width = max(width, len(m))
+	}
+	for _, m := range machines {
+		e := voiceFor(m)
+		line := fmt.Sprintf("  %-*s  %-7s x%.2f", width, m, e.Voice, e.Pitch)
+		if m == thisMachine() {
+			line += "   (this machine)"
+		}
+		fmt.Fprintln(s.Out, line)
+	}
+	for _, g := range shared {
+		fmt.Fprintf(s.Out, "!! %s have one voice, so their taps sound alike (a voice comes from the machine's name alone; there are %d)\n", strings.Join(g, ", "), len(sound.Voices()))
+	}
+	fmt.Fprintln(s.Out, "feel them with `aivoicebus sound voices test`")
+	return nil
+}
+
+// soundVoicesTest taps the received pattern in each machine's voice, one after the other: the machines
+// named, or every one the listing shows.
+func soundVoicesTest(names []string, s Streams) error {
+	if err := sound.Supported(); err != nil {
+		return outbox.Usagef("sound voices test: %v", err)
+	}
+	if _, _, err := sound.Setup(); err != nil {
+		return outbox.Usagef("sound voices test: %v", err)
+	}
+	machines := voiceMachines(nil)
+	if len(names) > 0 { // only the ones asked for
+		machines = nil
+		for _, m := range names {
+			if m = sound.MachineName(m); m != "" {
+				machines = append(machines, m)
+			}
+		}
+	}
+	width := 0
+	for _, m := range machines {
+		width = max(width, len(m))
+	}
+	name, _, err := sound.Describe(sound.Load(), sound.Received)
+	if err != nil {
+		return outbox.Usagef("sound voices test: received: %v", err)
+	}
+	if name == sound.Off {
+		return outbox.Usagef("sound voices test: the received event is set to off (`aivoicebus sound set received default`)")
+	}
+	for i, m := range machines {
+		e := voiceFor(m)
+		fmt.Fprintf(s.Out, "%-*s  %s (%s, x%.2f)\n", width, m, sound.Received, e.Voice, e.Pitch)
+		if err := sound.TestVoice(sound.Received, m); err != nil {
+			return fmt.Errorf("sound voices test: %v", err)
+		}
+		if i < len(machines)-1 {
+			time.Sleep(700 * time.Millisecond)
+		}
 	}
 	return nil
 }

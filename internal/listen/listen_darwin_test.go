@@ -75,8 +75,10 @@ func TestTheRealTapIsTheReceivedPatternAndRespectsTheSetting(t *testing.T) {
 	r.deliver("imac/human", r.mail("m1", "air/claude.a1", time.Second))
 	r.step()
 	calls := helperCalls(t, r.log, 1)
-	if len(calls) != 1 || !strings.Contains(calls[0], "1400,0.5,14") || !strings.Contains(calls[0], "1900,0.5,14") {
-		t.Fatalf("the received pattern (two quick taps, the second higher) once: %q", calls)
+	// the received pattern (two quick taps, the second higher: 1400 Hz and 1900 Hz) once, in the voice of
+	// the machine it came from: air's is warm, x0.80
+	if len(calls) != 1 || !strings.Contains(calls[0], "1120,0.5,14") || !strings.Contains(calls[0], "1520,0.5,14") {
+		t.Fatalf("the received pattern in air's voice once: %q", calls)
 	}
 
 	// taps off for this process: nothing is asked of the mesh, and nothing taps
@@ -88,6 +90,43 @@ func TestTheRealTapIsTheReceivedPatternAndRespectsTheSetting(t *testing.T) {
 	r.step()
 	if r.src.calls["peek"] != peeks || len(helperCalls(t, r.log, 2)) != 1 {
 		t.Fatalf("off is off: %v", r.src.calls)
+	}
+}
+
+// What a listener taps for is what a session's read would: the event of the mail (a task is `task`, not
+// `received`) and the voice of the machine it came from, through the real sound.Play. The pitches are the
+// literal ones: mac14-m1pro-mbp's voice is keen (x1.80), imac-m1-imac's is bright (x1.30), and a voice moves
+// every tone of the pattern and leaves its rhythm alone.
+func TestARealTapForAnArrivalSeenByTheListenerIsItsEventsPatternInItsSendersVoice(t *testing.T) {
+	r := newRealRig(t)
+	r.src.roster = []msg.RosterEntry{{Me: "imac/claude.a1", Seen: r.now}}
+
+	r.deliver("imac/human", r.mail("m1", "mac14-m1pro-mbp/claude.b2", time.Second))
+	r.step()
+	calls := helperCalls(t, r.log, 1)
+	if len(calls) != 1 || !strings.Contains(calls[0], "2520,0.5,14 wait:90 0.3,6:3420,0.5,14") { // double: 1400, 1900
+		t.Fatalf("plain mail from a keen machine is the received pattern at x1.80: %q", calls)
+	}
+
+	pause()
+	task := msg.Message{ID: "t1", From: "imac-m1-imac/claude.c3", To: "imac/claude.a1", Kind: msg.KindTask, Prio: msg.PrioUrgent, Body: "do it", At: r.now.Add(-time.Second)}
+	r.deliver("imac/claude.a1", task)
+	r.bump()
+	r.step()
+	calls = helperCalls(t, r.log, 2)
+	if len(calls) != 2 || !strings.Contains(calls[1], "1170,0.5,14 wait:70 0.3,6:1950,0.5,14 wait:70 0.3,6:2860,0.5,16") { // rise: 900, 1500, 2200
+		t.Fatalf("a task (urgent by default) from a bright machine is `rise`, not the urgent buzz, at x1.30: %q", calls)
+	}
+
+	pause()
+	ask := r.mail("m2", "imac-m1-imac/claude.c3", time.Second)
+	ask.Body = msg.AskPrefix + "which one?"
+	r.deliver("imac/human", ask)
+	r.bump()
+	r.step()
+	calls = helperCalls(t, r.log, 3)
+	if len(calls) != 3 || !strings.Contains(calls[2], "780,0.6,14 wait:110 0.4,8:780,0.6,14") { // knock: 600, 600
+		t.Fatalf("a question for the person is the approval knock at x1.30: %q", calls)
 	}
 }
 

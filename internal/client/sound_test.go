@@ -95,7 +95,7 @@ func TestAnArrivalSoundsOncePerMessageOnThisMachine(t *testing.T) {
 	if in, err := c.Inbox("air/codex.z9", false); err != nil || len(in) != 2 {
 		t.Fatalf("%v %v", in, err)
 	}
-	wantHeard(t, heard, "received") // two messages, one sound
+	wantHeard(t, heard, "received@imac") // two messages, one sound
 	// nobody acked them: the next read, and another session of this machine, hear nothing new
 	if _, err := c.Inbox("air/codex.z9", false); err != nil {
 		t.Fatal(err)
@@ -107,7 +107,7 @@ func TestAnArrivalSoundsOncePerMessageOnThisMachine(t *testing.T) {
 	if _, err := c.Inbox("air/codex.z9", false); err != nil {
 		t.Fatal(err)
 	}
-	wantHeard(t, heard, "received!") // the new one, and it is urgent
+	wantHeard(t, heard, "urgent@imac!") // the new one, and it is urgent: its own event, and the one that gets through quiet hours
 }
 
 func TestReadingEverythingOrYourOwnMessagesIsSilent(t *testing.T) {
@@ -134,7 +134,7 @@ func TestAWaitThatReturnsMailMakesTheArrivalSound(t *testing.T) {
 	if err != nil || len(ms) != 1 {
 		t.Fatalf("%v %v", ms, err)
 	}
-	wantHeard(t, heard, "received")
+	wantHeard(t, heard, "received@imac")
 }
 
 func TestWithSoundsOffNothingIsRecordedOrHeard(t *testing.T) {
@@ -180,7 +180,7 @@ func TestNoteHeardIsTheRecordASessionReadSharesWithTheListener(t *testing.T) {
 	if _, err := c.Inbox("air/codex.z9", false); err != nil {
 		t.Fatal(err)
 	}
-	wantHeard(t, heard, "received") // only the new one taps
+	wantHeard(t, heard, "received@imac") // only the new one taps, in its sender's voice
 	again, _ := c.Peek("air/codex.z9")
 	if fresh := client.NoteHeard("air", again); len(fresh) != 0 {
 		t.Fatalf("a message a session tapped for is not news to the listener: %v", fresh)

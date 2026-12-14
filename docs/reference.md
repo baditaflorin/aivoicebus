@@ -2079,12 +2079,15 @@ calls.) A Mac on a hard desk is louder than one on a lap.
     aivoicebus sound                    # on or off, the pattern each event taps, the level, the trackpad it found
     aivoicebus sound on | off | toggle  # the master switch (saved; off until the person on this machine turns it on)
     aivoicebus sound setup              # build the trackpad helper (`on` and `test` do it when it is missing)
-    aivoicebus sound test [EVENT|PATTERN]   # tap one event's pattern, a pattern by name, or all three events
-    aivoicebus sound set EVENT PATTERN  # EVENT: sent, received, retracted. PATTERN: a name from `sound list`, `off`, `default`
+    aivoicebus sound test [EVENT|PATTERN]   # tap one event's pattern, a pattern by name, or every event
+    aivoicebus sound set EVENT PATTERN  # EVENT: any in the table below. PATTERN: a name from `sound list`, `off`, `default`
     aivoicebus sound level 0.1-1        # how hard the motor is driven (default 0.8; `default` puts it back); 50% works too
     aivoicebus sound output [auto|trackpad|speaker|both]  # where taps are made (default auto: the trackpad where this Mac has a haptic one, else the speakers)
     aivoicebus sound focus [follow|ignore]  # which Focus modes the Mac is in; follow (default) stays still during one
-    aivoicebus sound list               # the patterns: tick, tock, double, rise, fall, thud, buzz
+    aivoicebus sound voices [on|off]    # each sending machine's pitch: which machine has which; on by default
+    aivoicebus sound voices test [MACHINE...]   # tap `received` in each machine's voice (or the named ones)
+    aivoicebus sound list               # the patterns (tick, tock, double, rise, fall, thud, buzz, knock, settle, chime,
+                                        # rattle) and when each event taps
 
 A person who wants to feel the bus works turns this on once, at a terminal. Nothing is on by default, and a node, a
 worker host or CI that nobody turned it on for stays still.
@@ -2092,13 +2095,47 @@ worker host or CI that nobody turned it on for stays still.
 | Event | When it taps | Default pattern |
 |---|---|---|
 | `sent` | a message of this machine went to the nodes (`send`, `reply`, `ask`, `task`, the MCP tools, a worker's answer) | `tick`: one short, light tap |
-| `received` | an unread message for a session of this machine was handed to it for the first time (a session start or per-prompt hook, `inbox`, `wait`, `aivoicebus_inbox`) | `double`: two quick taps, the second higher |
+| `received` | an unread message for a session of this machine was handed to it for the first time (a session start or per-prompt hook, `inbox`, `wait`, `aivoicebus_inbox`), when none of the events below fits it | `double`: two quick taps, the second higher |
 | `retracted` | `retract` (or `incident --apply`) took a message back | `fall`: a tap that drops, then a low thump |
+| `task` | a task arrived for a session of this machine: offered to it by the nodes, or sent to it | `rise`: three taps stepping up |
+| `urgent` | a message of urgent priority arrived (one that is also `escalated`, `approval`, `stuck` or a `task` keeps that event: a task is urgent by default, so that it is shown on the next prompt) | `buzz`: two short low buzzes |
+| `escalated` | a task that nobody took in half an hour was told to the person on this machine (the message every client sends under one id, `msg.EscalationID`) | `thud`: one heavy, low thump |
+| `approval` | something waits for the person: an `[approval needed]` request, an `[ask-human]` question, a `[token hand]`, or a task only they can do (`task --person`) | `knock`: two firm taps on one note |
+| `ended` | a conversation was ended with `[end]` (`reply --end`, a worker finishing, the person settling a task) | `settle`: two quick taps, the second lower |
+| `stuck` | an agent said it is stuck (`aivoicebus stuck`: the copy for the person, a request for help to a peer, a thread moved to `stuck`) | `rattle`: three quick low taps on one note |
+| `done` | a conversation reached `done` (a thread moved to the `done` state by whoever took it) | `chime`: a light tap, then a higher, longer ring |
 
+A message is of the first event in this order that fits it: `escalated`, `stuck`, `approval`, `task`, `urgent`, `done`,
+`ended`, and `received` for the rest. Only the message's own fields and the tags this program writes decide (the
+priority, the kind, the `[state ...]` tag on a progress message's first line, `msg.PersonOnly`); the rest of its text
+never does, and a message that is none of these is `received` as before. One read makes **one tap**, for the most
+pressing arrival in it: an urgent one first (it is the one that gets through quiet hours), then in the order `approval`,
+`escalated`, `stuck`, `urgent`, `task`, `done`, `ended`, `received`. What waits for the person (`<machine>/human`) is felt the
+same way, once per message on this machine, by whichever session hook, `status`, `done`, `wait` or [the listener](#the-listener)
+looks at it first; it is never acknowledged for them. The defaults differ in rhythm and contour, not only pitch, so a sender's voice (below) never makes one
+event sound like another; a test checks that for every default under every voice. Each event's pattern is a name you can
+change, silence or put back with `sound set EVENT PATTERN|off|default`, and every event is silenced by what silences the rest
+(the master switch, quiet hours, a Focus).
+
+- **A voice per machine.** An arrival taps in the pitch of the machine it came from, so the four Macs sound like four
+  different voices and you hear *which* machine is speaking as well as what happened. A voice is the machine's name (the
+  host part of the sender, lower case) hashed to one of eight pitches, a minor third apart, that move every tone of the
+  pattern up or down and leave its rhythm alone; nothing is saved, so every Mac gives a machine the same voice and a
+  restart changes nothing, and a message's text never takes part (nor does which session of the machine sent it). Only
+  what arrives has a voice: `sent` and `retracted` are this machine's own. A notice of the mesh itself, and a message whose
+  signature does not hold, have none (they are not what their sender says). `aivoicebus sound voices` lists this machine, the
+  machines it has heard from (those whose keys it pinned) and any you name, with their voices (`deep`, `low`, `warm`,
+  `mellow`, `clear`, `bright`, `high`, `keen`); `voices off` plays every arrival in its event's own pitch, `voices test`
+  taps `received` in each machine's voice one after the other. With eight voices two machines can share one, more often than
+  not among four: `sound voices` says when machines it lists sound alike. The motor cannot go below 95 Hz, so under the two
+  lowest voices the lowest patterns (`thud`, `buzz`) bottom out on one pitch. A new release that changes the table or the
+  hash would move the voices, so a test pins which voice a few names have.
 - **Audio only, for a Mac with no haptic trackpad.** An iMac or a Mac mini has no Force Touch motor (a Magic Mouse has none either: only a
   built-in Force Touch trackpad or a Magic Trackpad does). `sound output speaker` plays, for each pattern, the macOS system
-  sound that stands for it (`tick` Pop, `tock` Tink, `double` Glass, `rise` Hero, `fall` Funk, `thud` Basso, `buzz` Sosumi) with
-  `afplay`, which every Mac has and which needs no developer tools and no helper. The default, `auto`, uses the trackpad where
+  sound that stands for it (`tick` Pop, `tock` Tink, `double` Glass, `rise` Hero, `fall` Funk, `thud` Basso, `buzz` Sosumi,
+  `knock` Morse, `settle` Purr, `chime` Ping, `rattle` Frog) with `afplay`, which every Mac has and which needs no developer
+  tools and no helper. The speakers play each event's sound but not its sender's voice: a voice is a pitch moved through the
+  motor's tones, and a system sound has no tones to move, so with `both` the trackpad is voiced and the speakers are not. The default, `auto`, uses the trackpad where
   the helper finds one that works and the speakers where it does not (it asks the helper, and a process that stays up asks
   again after a minute, so a Magic Trackpad plugged in later is found); `both` does both; `trackpad` is the trackpad alone and
   stays silent where there is none. The events, the pattern chosen for each (`sound set`), the level (the player's volume),
@@ -2111,12 +2148,13 @@ worker host or CI that nobody turned it on for stays still.
   --install`); nothing is downloaded. aivoicebus asks for them only after checking they are there, so a Mac without them
   never gets the installer dialog. The helper opens the built-in trackpad first, then a Magic Trackpad, and says so
   when there is none or when it has no haptic motor (`aivoicebus sound` shows what it finds).
-- **Once per message.** A machine taps `received` once for each message, however many sessions read it and however
+- **Once per message.** A machine taps an arrival once for each message, however many sessions read it and however
   many times it is read again before it is acked; several messages that arrive together are one tap. Several of one
   event within 0.4 seconds (an incident retracting a dozen messages) are one tap. `inbox --all`, a dry run
   (`retract --dry-run`) and a send a node refused make none.
-- **Quiet hours** (`aivoicebus quiet`) silence all of it, except that an urgent message arriving still taps. A message that
-  arrived in quiet hours does not tap again when they end.
+- **Quiet hours** (`aivoicebus quiet`) silence all of it, except that a message of urgent priority arriving still taps, in
+  whatever event it is (the `[ask-human]` questions, approval requests and `[stuck]` copies for the person are sent urgent).
+  A message that arrived in quiet hours does not tap again when they end.
 - **A Focus silences it, read from the Mac itself.** While a macOS Focus is on (Sleep, Personal, Do Not Disturb, Work, one
   the person made, or one shared from an iPhone), nothing taps, whatever the message and urgent ones included: the person
   asked not to be disturbed, and nothing has to be set up for it. macOS keeps the Focus modes that are on in
@@ -2132,8 +2170,8 @@ worker host or CI that nobody turned it on for stays still.
   with the default patterns; `sound` says when the environment overrides the saved setting. The setting is one small JSON
   file, `~/.config/aivoicebus/sound`.
 - **A pattern is a name, never text from a message.** The patterns are fixed tables of tone frequencies, strengths and
-  lengths in the program (every one is checked by a test against the helper's limits and stays under a third of a
-  second); `set` refuses a name that is not there at once. The helper is started in a session of its own so a hook that
+  lengths in the program (every one is checked by a test against the helper's limits, in every voice too, and stays
+  under a third of a second); `set` refuses a name that is not there at once. The helper is started in a session of its own so a hook that
   ends does not cut a tap short, and a missing helper or trackpad never fails a send or a hook (`sound test` says what is
   wrong).
 - **macOS only.** On another system `sound on` is refused with that reason. A hook run by an agent tool taps the
@@ -2142,8 +2180,8 @@ worker host or CI that nobody turned it on for stays still.
 
 ### The listener
 
-Without a session open nothing reads the inbox, so the `received` tap stays silent however much mail arrives. The
-listener closes that: `aivoicebus listen` runs on the Mac, looks at what waits unread for it, and taps once for each
+Without a session open nothing reads the inbox, so the arrival taps (`received`, `task`, `urgent`, `approval`...) stay silent
+however much mail arrives. The listener closes that: `aivoicebus listen` runs on the Mac, looks at what waits unread for it, and taps once for each
 message that is news, within a few seconds of it arriving.
 
     aivoicebus listen                 # in the foreground, until Ctrl-C (what the launchd agent runs)
@@ -2172,7 +2210,11 @@ later taps for it as it always did. Mail addressed by a label selector (`@repo=x
 **One tap per message, shared with the sessions.** The listener uses the same record the sessions use (`person-told`, under the
 name `sound-received`): a message it tapped for is not tapped for again when a session reads it, and one a session read first is
 not tapped for at all. Several new messages seen in one look are one tap (an urgent one among them makes it urgent), as when a
-session reads them together. It asks for the tap with the same call everything else uses, so it respects everything that does:
+session reads them together. What it taps is what a session's read would: the listener hands the news to the same call
+(`client.TapArrivals`), which tells what it is (a task, an urgent message, one that waits for the person, a done, a stuck agent...
+the table above), takes the most pressing, and plays it in the voice of the machine it came from, so a message heard by the
+listener sounds exactly as it would have sounded in a session. (Its own looks at the person's mail make no sound, or they would
+take the message before the listener could count it.) It asks for the tap with the same call everything else uses, so it respects everything that does:
 the setting, the output (`sound output`: a Mac with no haptic trackpad plays the matching system sound instead, and the listener,
 which stays up, keeps the answer to "is there a trackpad" for a minute as the output rules say), quiet hours (an urgent message
 still taps) and a macOS Focus (nothing taps), and what arrived in either is counted as heard and does not tap when it ends.
@@ -2508,7 +2550,7 @@ concern per package, the Go standard library plus one small colour library (impo
 | `view` | text rendering of messages, the untrusted banner; what a writer can ask to have drawn (roles, no colour library) | msg |
 | `term` | whether the output is drawn in colour, and the palette: the only package that imports `github.com/fatih/color` and `go-isatty` | view |
 | `sound` | the trackpad taps a person can ask for: the saved setting, which pattern each event has, quiet hours, one tap per event at a time, and the small helper (C, embedded) that is built on the Mac and drives the haptic motor | config |
-| `listen` | `aivoicebus listen`: the `received` tap with no session open: looks at what waits unread for this Mac without becoming a session, taps once per new message under the sessions' own record, with its own backoff, status and lock | client, config, msg, sound, view |
+| `listen` | `aivoicebus listen`: the arrival taps with no session open: looks at what waits unread for this Mac without becoming a session, taps once per new message under the sessions' own record, with its own backoff, status and lock | client, config, msg, sound, view |
 | `credstore` | credentials a person hands to the agents on their machine: validated names, private files, an owner check, the curl config | none |
 | `secrets` | what a credential looks like: refuse strong shapes, warn about weak ones; exact secrets (a node's tokens, a machine's secret files) are refused wherever they appear | none |
 | `store` | one node's durable log: messages, acks, indexes, presence, inbox/thread/who | msg |

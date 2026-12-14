@@ -97,12 +97,12 @@ func turnOn(t *testing.T) {
 
 func TestNothingTapsUntilThePersonTurnsItOn(t *testing.T) {
 	f, _ := setup(t)
-	Play(Sent, false)
+	Play(Sent, Options{})
 	if len(f.started) != 0 {
 		t.Fatalf("off by default: %v", f.started)
 	}
 	turnOn(t)
-	Play(Sent, false)
+	Play(Sent, Options{})
 	want := helperPath() + " --level 0.80 0.3,6:2200,0.5,12"
 	if len(f.started) != 1 || !strings.HasSuffix(f.started[0], want) {
 		t.Fatalf("on: %v, want ...%s", f.started, want)
@@ -113,7 +113,7 @@ func TestTheEnvironmentOverridesTheSavedSetting(t *testing.T) {
 	f, _ := setup(t)
 	turnOn(t)
 	t.Setenv(envName, "off")
-	Play(Sent, false)
+	Play(Sent, Options{})
 	if len(f.started) != 0 || Enabled() {
 		t.Fatalf("AIVOICEBUS_SOUND=off beats a saved on: %v", f.started)
 	}
@@ -124,7 +124,7 @@ func TestTheEnvironmentOverridesTheSavedSetting(t *testing.T) {
 	if err := Update(func(s *Settings) error { s.On = false; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	Play(Received, false)
+	Play(Received, Options{})
 	if len(f.started) != 1 || !strings.Contains(f.started[0], "wait:90") {
 		t.Fatalf("=1 taps with the default patterns: %v", f.started)
 	}
@@ -134,11 +134,11 @@ func TestEachEventHasItsOwnPatternSoTheyAreToldApartByFeel(t *testing.T) {
 	f, clock := setup(t)
 	turnOn(t)
 	for _, e := range Events {
-		Play(e, false)
+		Play(e, Options{})
 		*clock = clock.Add(time.Second)
 	}
-	if len(f.started) != 3 {
-		t.Fatalf("%v", f.started)
+	if len(f.started) != len(Events) || len(Events) != 10 {
+		t.Fatalf("%d events, %d taps: %v", len(Events), len(f.started), f.started)
 	}
 	seen := map[string]bool{}
 	for _, l := range f.started {
@@ -151,6 +151,69 @@ func TestEachEventHasItsOwnPatternSoTheyAreToldApartByFeel(t *testing.T) {
 	if !strings.Contains(f.started[0], "2200") || !strings.Contains(f.started[1], "wait:90") || !strings.Contains(f.started[2], "180,0.6,70") {
 		t.Fatalf("sent is a tick, received a double, retracted a fall: %v", f.started)
 	}
+	// every event says what it is, and has a default that resolves to a pattern of its own name
+	for _, e := range Events {
+		if e.When() == "" {
+			t.Errorf("%s: no words for when it taps", e)
+		}
+		if p, err := Resolve(Default, e); err != nil || p.Name != defaults[e] {
+			t.Errorf("%s: %v %v", e, p, err)
+		}
+	}
+}
+
+// A sender's voice moves the pitch only, so two events must differ in rhythm, strength or contour: if two
+// defaults had the same shape one voice could make them sound like the other's.
+func TestNoTwoDefaultsHaveTheSameShapeWhateverThePitch(t *testing.T) {
+	byShape := map[string]Event{}
+	for _, e := range Events {
+		p, err := Resolve(Default, e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sh := shapeOf(p)
+		if other, dup := byShape[sh]; dup {
+			t.Errorf("%s and %s have one shape: %s", e, other, sh)
+		}
+		byShape[sh] = e
+		// and the shape holds under every voice
+		for _, v := range voices {
+			if got := shapeOf(p.In(v)); got != sh {
+				t.Errorf("%s in voice %s changes the shape: %s, was %s", e, v.Name, got, sh)
+			}
+		}
+	}
+}
+
+// shapeOf describes p without its pitch: the bursts' strengths and lengths, the waits, and for each tone
+// whether it goes up, down or stays from the one before.
+func shapeOf(p Pattern) string {
+	var out []string
+	prev := 0.0
+	for _, a := range p.Args {
+		if strings.HasPrefix(a, "wait:") {
+			out = append(out, a)
+			continue
+		}
+		parts := strings.Split(a, ":")
+		out = append(out, "b"+parts[0])
+		for _, tone := range parts[1:] {
+			f := strings.Split(tone, ",")
+			hz, _ := strconv.ParseFloat(f[0], 64)
+			dir := "="
+			switch {
+			case prev == 0:
+				dir = "first"
+			case hz > prev:
+				dir = "up"
+			case hz < prev:
+				dir = "down"
+			}
+			prev = hz
+			out = append(out, dir+","+f[1]+","+f[2])
+		}
+	}
+	return strings.Join(out, " ")
 }
 
 func TestAChosenPatternLevelAndASilencedEvent(t *testing.T) {
@@ -163,8 +226,8 @@ func TestAChosenPatternLevelAndASilencedEvent(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	for _, e := range Events {
-		Play(e, false)
+	for _, e := range []Event{Sent, Received, Retracted} {
+		Play(e, Options{})
 		*clock = clock.Add(time.Second)
 	}
 	if len(f.started) != 2 {
@@ -181,18 +244,18 @@ func TestQuietHoursStillTheTrackpadExceptForAnUrgentArrival(t *testing.T) {
 	if err := config.SaveQuiet(config.Quiet{Until: clock.Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
-	Play(Sent, false)
-	Play(Received, false)
-	Play(Retracted, false)
+	Play(Sent, Options{})
+	Play(Received, Options{})
+	Play(Retracted, Options{})
 	if len(f.started) != 0 {
 		t.Fatalf("quiet hours are active: %v", f.started)
 	}
-	Play(Received, true)
+	Play(Received, Options{Urgent: true})
 	if len(f.started) != 1 {
 		t.Fatalf("an urgent message still taps: %v", f.started)
 	}
 	*clock = clock.Add(2 * time.Hour)
-	Play(Sent, false)
+	Play(Sent, Options{})
 	if len(f.started) != 2 {
 		t.Fatalf("after quiet hours: %v", f.started)
 	}
@@ -201,15 +264,15 @@ func TestQuietHoursStillTheTrackpadExceptForAnUrgentArrival(t *testing.T) {
 func TestSeveralOfOneEventWithinAFractionOfASecondAreOneTap(t *testing.T) {
 	f, clock := setup(t)
 	turnOn(t)
-	Play(Retracted, false)
+	Play(Retracted, Options{})
 	*clock = clock.Add(minGap / 2)
-	Play(Retracted, false) // an incident retracting a dozen messages
-	Play(Sent, false)      // another event has its own gap
+	Play(Retracted, Options{}) // an incident retracting a dozen messages
+	Play(Sent, Options{})      // another event has its own gap
 	if len(f.started) != 2 {
 		t.Fatalf("%v", f.started)
 	}
 	*clock = clock.Add(minGap)
-	Play(Retracted, false)
+	Play(Retracted, Options{})
 	if len(f.started) != 3 {
 		t.Fatalf("a later one taps again: %v", f.started)
 	}
@@ -220,7 +283,7 @@ func TestNotOnAMacOrWithoutTheHelperNothingHappensAndTheCallerIsNotTold(t *testi
 	turnOn(t)
 	haveAfplay = func() bool { return false } // this test is about the trackpad alone
 	goos = "linux"
-	Play(Sent, false)
+	Play(Sent, Options{})
 	if len(f.started) != 0 {
 		t.Fatalf("only macOS has the motor: %v", f.started)
 	}
@@ -231,7 +294,7 @@ func TestNotOnAMacOrWithoutTheHelperNothingHappensAndTheCallerIsNotTold(t *testi
 	if err := os.Remove(helperPath()); err != nil {
 		t.Fatal(err)
 	}
-	Play(Sent, false)
+	Play(Sent, Options{})
 	if len(f.started) != 0 {
 		t.Fatalf("no helper built: %v", f.started)
 	}
@@ -245,7 +308,7 @@ func TestAHelperOthersCanWriteIsNotRun(t *testing.T) {
 	turnOn(t)
 	haveAfplay = func() bool { return false } // this test is about the trackpad alone
 	putHelper(t, 0o777)
-	Play(Sent, false)
+	Play(Sent, Options{})
 	if len(f.started) != 0 {
 		t.Fatalf("a world-writable helper is never run: %v", f.started)
 	}
@@ -264,7 +327,7 @@ func TestResolveFindsAPatternByNameAndSaysWhatIsAvailable(t *testing.T) {
 	if _, err := Resolve(Off, Sent); !errors.Is(err, errSilent) {
 		t.Errorf("off is silence: %v", err)
 	}
-	if _, err := Resolve("../../x", Sent); err == nil || !strings.Contains(err.Error(), "buzz, double, fall, rise, thud, tick, tock") {
+	if _, err := Resolve("../../x", Sent); err == nil || !strings.Contains(err.Error(), "buzz, chime, double, fall, knock, rattle, rise, settle, thud, tick, tock") {
 		t.Errorf("an unknown name lists the real ones: %v", err)
 	}
 }
@@ -385,6 +448,12 @@ func TestSettingsRoundTripAndAMalformedFileIsOff(t *testing.T) {
 	if (Settings{}).level() != DefaultLevel || (Settings{Level: 7}).level() != DefaultLevel {
 		t.Fatal("no level, or a level out of range, is the default")
 	}
+	if !Load().Voices() || !(Settings{}).Voices() {
+		t.Fatal("voices are on until the person turns them off")
+	}
+	if err := Update(func(s *Settings) error { s.NoVoices = true; return nil }); err != nil || Load().Voices() || !Load().On {
+		t.Fatalf("turning voices off is saved and keeps the rest: %v %+v", err, Load())
+	}
 	if err := os.WriteFile(filepath.Join(config.Dir(), settingsFile), []byte("{not json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -411,7 +480,8 @@ func TestDescribeSaysWhatEachEventDoes(t *testing.T) {
 }
 
 // Every pattern must stay inside what haptic.c accepts and what the motor is good for: the helper
-// refuses what is outside, and a pattern longer than a third of a second is a buzz, not a tap.
+// refuses what is outside, and a pattern longer than a third of a second is a buzz, not a tap. The same holds
+// for each pattern in every sender's voice.
 func TestEveryPatternIsWithinTheHelpersLimits(t *testing.T) {
 	seen := map[string]bool{}
 	for _, p := range presets {
@@ -419,46 +489,66 @@ func TestEveryPatternIsWithinTheHelpersLimits(t *testing.T) {
 			t.Errorf("%s: repeated or undescribed", p.Name)
 		}
 		seen[p.Name] = true
-		if len(p.Args) == 0 || len(p.Args) > 12 {
-			t.Errorf("%s: %d items", p.Name, len(p.Args))
+		checkArgs(t, p.Name, p.Args)
+		for _, v := range voices {
+			checkArgs(t, p.Name+" in voice "+v.Name, p.In(v).Args)
 		}
-		total := 0.0
-		for _, a := range p.Args {
-			if w, ok := strings.CutPrefix(a, "wait:"); ok {
-				ms, err := strconv.ParseFloat(w, 64)
-				if err != nil || ms < 0 || ms > 500 {
-					t.Errorf("%s: %q", p.Name, a)
-				}
-				total += ms
-				continue
-			}
-			parts := strings.Split(a, ":")
-			var base, baseMS float64
-			if n, _ := sscan(parts[0], &base, &baseMS); n != 2 || base < 0 || base > 0.6 || baseMS < 1.5 || baseMS > 60 || len(parts) > 5 {
-				t.Errorf("%s: burst %q", p.Name, a)
-				continue
-			}
-			longest, sum := baseMS, base
-			for _, tone := range parts[1:] {
-				var hz, amp, ms float64
-				if n, _ := sscan(tone, &hz, &amp, &ms); n != 3 || hz < 95 || hz > 4000 || amp < 0 || amp > 1 || ms < 1.5 || ms > 120 {
-					t.Errorf("%s: tone %q", p.Name, tone)
-				}
-				longest, sum = max(longest, ms), sum+amp
-			}
-			if sum > 1.0 { // the helper scales the tones, but a table that needs scaling is a table to fix
-				t.Errorf("%s: strengths add up to %.2f in %q", p.Name, sum, a)
-			}
-			total += longest + 12
+	}
+	args := map[string]string{}
+	for _, p := range presets {
+		key := strings.Join(p.Args, " ")
+		if other, dup := args[key]; dup {
+			t.Errorf("%s and %s are the same pattern", p.Name, other)
 		}
-		if total > 333 {
-			t.Errorf("%s lasts %.0f ms", p.Name, total)
-		}
+		args[key] = p.Name
 	}
 	for e, name := range defaults {
 		if _, err := Resolve(Default, e); err != nil || !seen[name] {
 			t.Errorf("default of %s: %v", e, err)
 		}
+	}
+	if len(defaults) != len(Events) {
+		t.Errorf("%d defaults for %d events", len(defaults), len(Events))
+	}
+}
+
+// checkArgs fails the test for helper arguments outside what haptic.c accepts, or longer than a third of a second.
+func checkArgs(t *testing.T, name string, argv []string) {
+	t.Helper()
+	if len(argv) == 0 || len(argv) > 12 {
+		t.Errorf("%s: %d items", name, len(argv))
+	}
+	total := 0.0
+	for _, a := range argv {
+		if w, ok := strings.CutPrefix(a, "wait:"); ok {
+			ms, err := strconv.ParseFloat(w, 64)
+			if err != nil || ms < 0 || ms > 500 {
+				t.Errorf("%s: %q", name, a)
+			}
+			total += ms
+			continue
+		}
+		parts := strings.Split(a, ":")
+		var base, baseMS float64
+		if n, _ := sscan(parts[0], &base, &baseMS); n != 2 || base < 0 || base > 0.6 || baseMS < 1.5 || baseMS > 60 || len(parts) > 5 {
+			t.Errorf("%s: burst %q", name, a)
+			continue
+		}
+		longest, sum := baseMS, base
+		for _, tone := range parts[1:] {
+			var hz, amp, ms float64
+			if n, _ := sscan(tone, &hz, &amp, &ms); n != 3 || hz < 95 || hz > 4000 || amp < 0 || amp > 1 || ms < 1.5 || ms > 120 {
+				t.Errorf("%s: tone %q", name, tone)
+			}
+			longest, sum = max(longest, ms), sum+amp
+		}
+		if sum > 1.0 { // the helper scales the tones, but a table that needs scaling is a table to fix
+			t.Errorf("%s: strengths add up to %.2f in %q", name, sum, a)
+		}
+		total += longest + 12
+	}
+	if total > 333 {
+		t.Errorf("%s lasts %.0f ms", name, total)
 	}
 }
 

@@ -46,6 +46,7 @@ func openListenSource() (listen.Source, error) {
 	if c.Token == "" {
 		return nil, listen.ErrNoToken
 	}
+	c.Silent = true // it taps for what it finds itself, and counts it: a Peek's own tap must not take the person's mail first
 	return c, nil
 }
 

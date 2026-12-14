@@ -1,8 +1,6 @@
 package client
 
 import (
-	"slices"
-
 	"github.com/baditaflorin/aivoicebus/internal/config"
 	"github.com/baditaflorin/aivoicebus/internal/msg"
 	"github.com/baditaflorin/aivoicebus/internal/sound"
@@ -33,13 +31,13 @@ func (c *Client) soundSent(m msg.Message) {
 	if c.Lane || m.IsTest() || protocol(m) || msg.IsProbe(m.From) {
 		return
 	}
-	playSound(sound.Sent, false)
+	playSound(sound.Sent, sound.Options{})
 }
 
 // soundRetracted is the sound of a message of this machine taken back, by the identity by.
 func soundRetracted(by string) {
 	if !msg.IsProbe(by) {
-		playSound(sound.Retracted, false)
+		playSound(sound.Retracted, sound.Options{})
 	}
 }
 
@@ -60,14 +58,88 @@ func NoteHeard(me string, ms []msg.Message) (fresh []msg.Message) {
 	return fresh
 }
 
+// feeling is what an arrival is to the person: the event it taps, and whether it is urgent (the one thing
+// quiet hours let through).
+type feeling struct {
+	event  sound.Event
+	urgent bool
+	from   string // the machine it came from, whose voice it has
+}
+
+// What arriving mail is, first match wins: what needs the person (an escalated task, a stuck agent, an
+// approval or question), a task, what the sender called urgent, then what happened to a thread (a done, an
+// end). A task comes before urgent because every task is urgent unless its sender said otherwise (it is
+// shown on the next prompt, outbox.Prepare), so urgent first would make every task sound urgent and leave
+// `task` unheard. The message's own fields and the tags this program writes decide, never the rest of its
+// text, and whatever is decided only picks a row of the program's table of patterns.
+func classify(m msg.Message) sound.Event {
+	state, _, _ := msg.StateOf(m)
+	switch {
+	case msg.IsEscalation(m):
+		return sound.Escalated
+	case msg.IsStuck(m.Body) || state == msg.StateStuck:
+		return sound.Stuck
+	case msg.MustAnswer(m) || (msg.PersonOnly(m) && m.Kind == msg.KindTask):
+		return sound.Approval
+	case m.Kind == msg.KindTask:
+		return sound.Task
+	case m.Prio == msg.PrioUrgent:
+		return sound.Urgent
+	case state == msg.StateDone:
+		return sound.Done
+	case m.Kind == msg.KindEnd:
+		return sound.Ended
+	}
+	return sound.Received
+}
+
+// pressing ranks the events by how soon they need the person, for the one tap a read makes.
+var pressing = map[sound.Event]int{
+	sound.Approval: 8, sound.Escalated: 7, sound.Stuck: 6, sound.Urgent: 5, sound.Task: 4, sound.Done: 3, sound.Ended: 2, sound.Received: 1,
+}
+
+// outranks reports whether a is to be felt instead of b: an urgent one first (it is the one that gets
+// through quiet hours), then the more pressing event.
+func (a feeling) outranks(b feeling) bool {
+	if a.urgent != b.urgent {
+		return a.urgent
+	}
+	return pressing[a.event] > pressing[b.event]
+}
+
+// TapArrivals makes the one tap for fresh, the messages NoteHeard returned: the one of them that is most
+// pressing, in its event's pattern and in the voice of the machine it came from. A session's read does it
+// (soundReceived) and so does `aivoicebus listen` for mail it sees first, so the same message is the same tap
+// either way. A `fleet update` task that once told the person to install a release is counted by NoteHeard
+// but is no tap of its own: it waits for nobody once the machine runs that release. It does nothing for an
+// empty fresh, and like every sound it is Play's to silence (the setting, quiet hours, a Focus).
+func TapArrivals(fresh []msg.Message) {
+	var best feeling
+	for _, m := range fresh {
+		if msg.UpdateTaskRelease(m) != "" {
+			continue
+		}
+		f := feeling{event: classify(m), urgent: m.Prio == msg.PrioUrgent}
+		// A notice of the mesh itself is no machine's voice, and neither is a message whose signature does not
+		// hold (it is not what its From says); an unsigned one from an older client still is.
+		if !msg.IsSystemSender(m.From) && m.Verified != msg.VerifiedBad && m.Verified != msg.VerifiedChanged {
+			f.from = msg.HostOf(m.From)
+		}
+		if best.event == "" || f.outranks(best) {
+			best = f
+		}
+	}
+	if best.event != "" {
+		playSound(best.event, sound.Options{Urgent: best.urgent, Machine: best.from})
+	}
+}
+
 // soundReceived makes one sound for the unread messages ms that session me was just handed and
-// this machine has not made a sound for before.
+// this machine has not made a sound for before (NoteHeard), in the voice of the machine it came from
+// (TapArrivals).
 func soundReceived(me string, ms []msg.Message) {
 	if len(ms) == 0 || msg.IsProbe(me) || !soundsOn() {
 		return
 	}
-	fresh := NoteHeard(me, ms)
-	if len(fresh) > 0 {
-		playSound(sound.Received, slices.ContainsFunc(fresh, func(m msg.Message) bool { return m.Prio == msg.PrioUrgent }))
-	}
+	TapArrivals(NoteHeard(me, ms))
 }

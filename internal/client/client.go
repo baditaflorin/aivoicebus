@@ -125,6 +125,10 @@ type Client struct {
 	// what a node does (selftest asks whether it hides the lane from a read that did not ask for it),
 	// never for showing anything to anyone.
 	Raw bool
+	// Silent keeps this client's reads from making the sound of what they find. `aivoicebus listen` reads the
+	// person's mail with Peek and taps for it itself (NoteHeard counts what it taps for, TapArrivals taps), so
+	// the tap a Peek would make must not take the message first and leave the listener with nothing to count.
+	Silent bool
 
 	// Latest is the newest release number a node announced on any response so
 	// far ("" if none did). It is a hint: verify the signed manifest before acting.
@@ -776,7 +780,11 @@ func (c *Client) Peek(me string) ([]msg.Message, error) {
 	var ms []msg.Message
 	err := c.do(c.URLs, "GET", "/v1/inbox?me="+url.QueryEscape(me)+"&peek=1", nil, &ms)
 	Check(ms)
-	return c.keepLane(ms), err
+	ms = c.keepLane(ms)
+	if err == nil && !c.Lane && !c.Raw && !c.Silent && msg.IsHuman(me) {
+		soundReceived(me, ms) // what waits for the person is felt once per machine, whichever look finds it first
+	}
+	return ms, err
 }
 
 // Check sets, on messages just read, what this machine finds of each signature (Verified, against

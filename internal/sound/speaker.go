@@ -51,6 +51,7 @@ func (s Settings) output() string {
 // different on the trackpad also sound different. They are macOS's own, in /System/Library/Sounds.
 var speakerSounds = map[string]string{
 	"tick": "Pop", "tock": "Tink", "double": "Glass", "rise": "Hero", "fall": "Funk", "thud": "Basso", "buzz": "Sosumi",
+	"knock": "Morse", "settle": "Purr", "chime": "Ping", "rattle": "Frog",
 }
 
 // SpeakerSound names the system sound that stands for pattern name on the speakers ("" when there is none).
