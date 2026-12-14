@@ -143,6 +143,9 @@ Read this only when you need to message another agent.
   setting for them unless they ask. `aivoicebus listen`
   (opt-in, per Mac) taps for new mail with no session open; it only reads, and never makes you a session: do not install it for them.
   `aivoicebus after -- CMD` is theirs too (it taps when a long command ends); do not wrap your own commands in it.
+  `aivoicebus sound hooks` (opt-in, per Mac) makes the agent tools tap the person when one waits for them or ends a long turn,
+  and `aivoicebus tap EVENT` makes one tap for a script: they do that by themselves, so do not call `tap` to get attention and do not
+  install the hooks for them.
 - A session start shows a broadcast (`all`, a host, `*/tool`, a selector) that is over 600
   characters or older than 6 hours as its first line (160 characters) and `[aivoicebus thread ID
   for the rest]`; `inbox` and `thread` always show all of it. So put the point of a broadcast in

@@ -2092,6 +2092,8 @@ calls.) A Mac on a hard desk is louder than one on a lap.
     aivoicebus sound focus [follow|ignore]  # which Focus modes the Mac is in; follow (default) stays still during one
     aivoicebus sound voices [on|off]    # each sending machine's pitch: which machine has which; on by default
     aivoicebus sound voices test [MACHINE...]   # tap `received` in each machine's voice (or the named ones)
+    aivoicebus sound hooks [install|uninstall]  # make Claude Code, Codex and Gemini CLI tap when they wait for you or end a long turn (below)
+    aivoicebus tap EVENT                # one tap now, for a script or a hook (below)
     aivoicebus sound list               # the patterns (tick, tock, double, rise, fall, thud, buzz, knock, settle, chime,
                                         # rattle, pat, cheer, clunk) and when each event taps
 
@@ -2364,6 +2366,87 @@ no number it is the pull request of the branch you are on (run it from inside th
 - **^C** ends the wait with no tap and exit 130.
 - The same threshold applies: checks that were already done when you asked tap nothing unless `--always`.
 
+### Agents calling you: `tap` and the hooks
+
+The taps above are for what the bus carries. The biggest "I need you" moments are inside one agent: Claude Code stops
+to ask for a permission or a choice and waits, or finishes a long job while you are elsewhere. Two things make those felt,
+both through the same path as every other tap (the saved setting, quiet hours, a Focus and the output):
+
+    aivoicebus tap EVENT [--verbose] [--urgent]     # one tap now, for a script or a hook of your own
+    aivoicebus sound hooks [status]                 # which tools have the hooks, how long a turn must be to tap `done`
+    aivoicebus sound hooks install [--tools claude,codex,gemini] [--after 30s|every] [--dry-run]
+    aivoicebus sound hooks uninstall [--tools ...] [--dry-run]
+    aivoicebus sound hooks after DURATION|every|default   # the shortest turn whose end taps `done` (default 30s)
+
+**`aivoicebus tap EVENT`** (any event in the table above: `approval`, `done`, `stuck`...) makes that event's tap and returns
+at once. It is built to sit in a hook or a script: it **prints nothing and always exits 0**, whether sounds are off, in quiet
+hours or a Focus, the helper is not built, the Mac has no trackpad, a sandbox forbids starting the helper, or the event is
+one this release does not know. The helper runs on by itself in a session of its own, so the command takes milliseconds.
+`--verbose` says on stdout what came of it (`tap approval: tapped`, or `no tap: ` and the first reason: sounds off, the event's
+pattern is `off`, quiet hours, a Focus, no helper built, not a Mac, or `could not start the output: ...` with the system's
+own error, which is what an agent in a sandbox sees); `--urgent` gets through quiet hours as an urgent message does. Several
+taps of one event within two seconds are one tap, **across processes**: each hook is a process of its own, so the debounce
+inside one process would not stop three sessions that finish together from tapping three times (the time of the last
+tap of each event is one number in `~/.config/aivoicebus/gap-agent-EVENT`). A tap that did nothing, because sounds are off,
+records nothing. Nothing about the agent, the session or the prompt is read or kept by `tap`.
+
+**The hooks** are opt-in: `setup` never writes them, `sound hooks install` does, for each of the tools that is installed:
+
+| Tool | File | Hook (event) | Taps | Why |
+|---|---|---|---|---|
+| Claude Code | `~/.claude/settings.json` | `Notification` | `approval` | a permission, a choice or a question waits for you |
+| | | `Stop` | `done` | the turn ended, if it lasted at least the set time (below) |
+| | | `UserPromptSubmit` | nothing | the turn's start is noted for the `Stop` hook |
+| Codex | `~/.codex/hooks.json` | `PermissionRequest` | `approval` | Codex is about to ask for an approval |
+| | | `Stop` | `done` | as above |
+| | | `UserPromptSubmit` | nothing | as above |
+| Gemini CLI | `~/.gemini/settings.json` | `Notification` | `approval` | a tool needs a permission (the only notification its documentation names) |
+| | | `AfterAgent` | `done` | as above |
+| | | `BeforeAgent` | nothing | as above |
+| Grok Build | | | | has no hook for either moment, so there is none |
+
+Each runs `[ -x "$HOME/.local/bin/aivoicebus" ] && "$HOME/.local/bin/aivoicebus" sound hook --tool TOOL --event needs|done|prompt || true`.
+The ` sound hook ` in the command is the mark: it is how `sound hooks uninstall` finds exactly these entries, how `setup` knows
+not to take the extra `UserPromptSubmit` entry for a stale copy of its own prompt hook, and how `aivoicebus uninstall` (which
+removes every hook of aivoicebus's, these too, and the little records below) finds them. Installing edits the way `setup` does:
+the file is read, the entries added next to every other hook the file holds (another tool's `Stop` hook stays, in its place),
+a copy is made first (`settings.json.bak-aivoicebus-TIME`), nothing is written when the hooks are all there already, and a file
+that is not valid JSON is left alone and reported. The file is rewritten as indented JSON with its keys sorted, as `setup`
+writes it. `--dry-run` shows what would change. `sound hooks` says, per tool, `on`, `off`, `stale` (an older or hand-edited
+form: `install` makes it current) or `not installed`.
+
+- **A hook never prints anything an agent could read, never fails, never blocks.** A hook's output can become the agent's
+  context and its failure can end the agent's turn, so `sound hook` writes nothing for Claude Code, an empty JSON object `{}`
+  for Codex and Gemini CLI (which read a hook's stdout as JSON only, and an object with no fields says nothing), exits 0, and the
+  command ends in `|| true`. It reads the tool's JSON on stdin with a half-second limit, so a tool that never closes the pipe
+  cannot hold it. `--verbose` says what it decided, on stderr.
+- **`done` only after a long turn.** A chime after every short answer would be noise, and you are at the screen for those.
+  The `UserPromptSubmit` hook notes when each session's turn began, in a tiny file of its own in `~/.config/aivoicebus/turns/`
+  (named by a hash of the tool and session id, holding one number); the end of the turn takes the note and taps `done` only if
+  the turn lasted at least the set time, **30 seconds by default** (`sound hooks after 2m` or `install --after 2m`; it is
+  `turn_secs` in the `sound` file). **Tapping every turn is an explicit setting**, `sound hooks after every`, and
+  `after default` puts 30 seconds back. A turn that has no start on record is not guessed at: a session that was already
+  running when the hooks were installed has none for its first turn, and neither has a turn nobody prompted (a background task
+  or a `/loop` waking the session), which must not be measured from a prompt an hour old; the note is taken when the turn ends,
+  so each is measured once. Notes of turns that never ended (a session closed in the middle of one) are swept a week later,
+  and with sounds off no note is written at all.
+- **What does not tap.** Claude Code's `Notification` also fires for an idle reminder (after a minute of waiting; the `done`
+  tap already told you), a login that succeeded and an agent that completed: only a permission prompt, an elicitation or an
+  agent that needs input taps, and a notification type added later is silent until it is added. A **subagent** finishing is not
+  the end of your wait, and Claude Code reports it as `SubagentStop`, which is not hooked (a `Stop` that carries an `agent_id` is
+  skipped too); the agent going on because a stop hook asked it to is not counted again. An agent that a worker started
+  (`AIVOICEBUS_OFF` is set in its run) and a project that has a `.aivoicebus-off` file make no tap.
+- **Codex** runs a new hook only after you trust it, so `sound hooks install` says to run `aivoicebus trust-codex` once and
+  `sound hooks` says which of the hooks Codex does not run yet. Codex's `notify` setting is one program for everything and the
+  Computer Use plugin sets it, so it is not touched. Each of these runs next to the session hooks `setup` wrote, in a group of
+  its own.
+- **Sandboxes.** Whether a tool runs its hooks inside the sandbox that limits the agent's own commands is the tool's choice. A
+  `tap` that cannot start the helper there (or an agent that runs `aivoicebus tap` itself from a sandbox that forbids it) gets exit 0
+  and no sound, not an error; `tap --verbose` says `could not start the output` and the system's reason.
+- **Removing them.** `aivoicebus sound hooks uninstall` takes out exactly what `install` wrote and nothing else (the session
+  hooks of `setup` and every other hook stay); `aivoicebus uninstall` removes them with everything else of aivoicebus's, and
+  `turns/` and the `gap-*` records with them.
+
 ## Colour in the terminal
 
 `queue`, `inbox`, `thread`, `who`, `status`, `get`, `claim` and `wait` draw what is the program's own in colour when
@@ -2580,7 +2663,8 @@ instruction files, `~/.zshrc`); `--yes` is for scripts. `uninstall` takes out ex
 wrote (the hooks, the marked instruction blocks, the shell line, the env and state files), backs up every
 file it edits, and leaves anything it cannot vouch for alone. It does not touch an MCP server you
 registered yourself (`claude mcp remove aivoicebus`). It also stops and removes the listener's launchd agent
-(`aivoicebus listen install`, which `setup` never installs) when there is one.
+(`aivoicebus listen install`, which `setup` never installs) when there is one, and the hooks of
+`aivoicebus sound hooks install` ([agents calling you](#agents-calling-you-tap-and-the-hooks)) with the records they keep.
 
 ## Servers (several, no leader, never on a laptop)
 
