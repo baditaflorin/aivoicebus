@@ -380,7 +380,7 @@ and declares them with its labels, so the answer is in the roster:
 
 | fact | how it is found | label word |
 |---|---|---|
-| `signing-key` | `~/.config/aivoicebus/release-signing.key` is a regular file: looked at (stat), never opened | `signing-key` |
+| `signing-key` | `~/.config/aivoicebus/release-signing.key` is a regular file, sealed with a passphrase or not: looked at (stat), never opened | `signing-key` |
 | `release-key` | that, and the public half beside it, `release-signing.pub` (written by `release keygen` or `release pubkey`), is one of the signers built into this binary (`trust-key list`): the machine can sign a release every machine accepts | `release-key` |
 | `deploy-token` | `~/.config/aivoicebus/deploy-token` is a regular file: looked at, never opened | `deploy-token` |
 | `fleet-guard` | the first line of `~/.fleet-guard/VERSION`, kept only if it is a version | `fleet-guard-0.3.13` |
@@ -1223,7 +1223,14 @@ given with `--exec` is run as it is, and reports nothing.
 A sandbox around every run. An agent's own sandbox limits what it writes, not what it reads (Codex in
 its read-only sandbox lists `~/.ssh` when asked), so the worker runs each command inside one of its
 own that denies this user's secrets: `~/.ssh`, `~/.gnupg`, cloud and Kubernetes credentials, `gh`
-and git credentials, keychains, browser profiles, and aivoicebus's own token, keys and notify URL.
+and git credentials, keychains, browser profiles, and all of `~/.config/aivoicebus`: every token
+(`token`, `token.next`, `token.nodes`, `observer-token`, `machine-tokens/`, `credentials/`), every key
+(`machine.key`, `approver.key`, `release-signing.key`, `bootstrap-key`), the files that say whom to
+trust and what to run (`trusted-keys`, `worker-allow`, `owner-trust`, `auto-update`, `env`), and
+whatever a later release keeps there, with no list to fall behind. The one exception is `run.d`,
+which a run can read and not write, so a named command finds the files it ships and no run adds a
+command. A token kept elsewhere is denied too: the file a link in that directory points to, and the
+paths in `AIVOICEBUS_TOKEN_FILE` and `AIVOICEBUS_MACHINE_TOKENS_DIR`.
 On macOS that is `sandbox-exec` (it nests with Codex's), on Linux bubblewrap (`bwrap`) when it is
 installed; without either the worker warns at start. Network, the agent's own config and the rest of
 the disk are unchanged, so a run cannot use aivoicebus itself: its answer goes back through the
@@ -2095,6 +2102,8 @@ record may predate a fix). It also warns when nothing on the machine can be appr
 person (`approval`): no approver key (`aivoicebus approver init`), no notify URL for the phone
 (`aivoicebus watch notify set URL`), and no terminal (stdin `/dev/null`, as in an agent's tool
 call, is none). A token install or a write-mode worker's task would then wait for nobody.
+On a machine that signs releases it warns (`signing key`) when `release-signing.key` is plain text
+instead of sealed with a passphrase; `aivoicebus release seal-key` fixes it.
 
 `doctor --fix` runs that same `setup` (only the managed blocks and hook entries are
 rewritten; the rest of your files is kept, and an instruction file whose block cannot be
@@ -2808,6 +2817,20 @@ matches the signed hash, and which proves it runs, then swaps it in atomically (
 GitHub release over HTTPS (no `gh`, no login); with a mesh it reads the nodes (`serve --release-dir`),
 which announce the number on every response. `--from github|mesh|dir:<path>` picks a source. How to
 cut a release, who holds the signing key, rotation, trusting your own keys: [releasing.md](releasing.md).
+
+For whoever signs releases:
+
+    aivoicebus release keygen [--out PATH] [--no-passphrase]   # a new signing key, sealed with a passphrase asked twice on the terminal
+    aivoicebus release seal-key [--key PATH]                   # seal a plain key file from an older release, in place
+    aivoicebus release pubkey [--key PATH]                     # the public half and its fingerprint; writes release-signing.pub
+    aivoicebus release pack --dir DIR [--key PATH]             # manifest.json and manifest.sig for the binaries in DIR
+    aivoicebus release nodes --dir DIR [--key PATH]            # the signed node list
+    aivoicebus release verify --dir DIR                        # check a release directory against the trusted keys
+
+`pack`, `nodes` and `pubkey` ask for a sealed key's passphrase on the terminal (`/dev/tty`), never
+from the environment, a flag or a pipe, and refuse where there is none. A plain key file still works
+and prints one warning naming `release seal-key`. `--no-passphrase` writes a plain key on purpose,
+for a fork's CI or a test.
 
 A machine that is behind the release the nodes hold is told so by its own session-start hook, in one
 line for the person that the agent relays (no task on the mesh), at most once a day whatever the

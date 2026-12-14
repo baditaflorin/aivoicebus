@@ -8,6 +8,8 @@
 #
 # It works on a COPY of the directory and a scratch HOME, and needs the signing
 # key (default ~/.config/aivoicebus/release-signing.key, or $AIVOICEBUS_SIGNING_KEY).
+# Run it in a terminal: a sealed key asks for its passphrase on /dev/tty each time it
+# signs (step 1 and attacks d, e and f: four times), whatever stdout is redirected to.
 # The older binary must report a lower release than the one under test.
 # Needs bash and curl; it runs the binaries, so use the build for this OS/arch.
 set -uo pipefail
@@ -85,7 +87,7 @@ mk; sed -i.bak "s/\"version\": \"$NEWV\"/\"version\": \"9.9.9\"/" "$T/relX/manif
 out=$("$FM" update --from "dir:$T/relX" 2>&1); check "refused" "does not match any trusted key" "$out"; unchanged
 
 echo " c. signed by a different (rogue) key"
-mk; "$NEW" release keygen --out "$T/rogue.key" >/dev/null 2>&1
+mk; "$NEW" release keygen --no-passphrase --out "$T/rogue.key" >/dev/null 2>&1
 "$NEW" release pack --dir "$T/relX" --key "$T/rogue.key" >/dev/null 2>&1
 out=$("$FM" update --from "dir:$T/relX" 2>&1); check "refused" "does not match any trusted key" "$out"; unchanged
 

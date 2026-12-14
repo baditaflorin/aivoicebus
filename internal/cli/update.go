@@ -113,16 +113,18 @@ func releaseSource(from string) (release.Source, error) {
 	return nil, fmt.Errorf("unknown --from %q: run it again with --from auto, mesh, github or dir:<path>", from)
 }
 
-// releaseCmd is for whoever publishes releases: keygen, pack, verify, nodes.
+// releaseCmd is for whoever publishes releases: keygen, seal-key, pack, verify, nodes.
 func releaseCmd(args []string, s Streams) error {
 	if len(args) == 0 {
-		return errors.New("usage: release keygen|pubkey|pack|verify|nodes")
+		return errors.New("usage: release keygen|seal-key|pubkey|pack|verify|nodes")
 	}
 	switch args[0] {
 	case "nodes":
 		return releaseNodes(args[1:], s)
 	case "keygen":
 		return releaseKeygen(args[1:], s)
+	case "seal-key":
+		return releaseSealKey(args[1:], s)
 	case "pubkey":
 		return releasePubkey(args[1:], s)
 	case "pack":
@@ -130,7 +132,7 @@ func releaseCmd(args []string, s Streams) error {
 	case "verify":
 		return releaseVerify(args[1:], s)
 	}
-	return fmt.Errorf("unknown release command %q (keygen, pubkey, pack, verify or nodes): `aivoicebus release -h` lists them", args[0])
+	return fmt.Errorf("unknown release command %q (keygen, seal-key, pubkey, pack, verify or nodes): `aivoicebus release -h` lists them", args[0])
 }
 
 func defaultKeyPath() string {
@@ -141,11 +143,69 @@ func defaultKeyPath() string {
 	return filepath.Join(h, ".config", "aivoicebus", "release-signing.key")
 }
 
+// sealKeyCommand is the command that seals the key file at path, as a warning or a doctor line names it.
+func sealKeyCommand(path string) string {
+	if path == defaultKeyPath() {
+		return "aivoicebus release seal-key"
+	}
+	return "aivoicebus release seal-key --key " + path
+}
+
+// newKeyPassphrase asks twice, on the terminal, for the passphrase a signing key is sealed with.
+func newKeyPassphrase(what string) (string, error) {
+	p1, err := readPassphrase(fmt.Sprintf("New passphrase for the release signing key (at least %d characters; only you should know it): ", config.MinPassphrase))
+	if err != nil {
+		return "", fmt.Errorf("%s needs a person at a terminal: %v", what, err)
+	}
+	if len(p1) < config.MinPassphrase {
+		return "", fmt.Errorf("the passphrase is at least %d characters; nothing was changed. Run it again", config.MinPassphrase)
+	}
+	p2, err := readPassphrase("Again: ")
+	if err != nil {
+		return "", err
+	}
+	if p1 != p2 {
+		return "", errors.New("the two passphrases differ; nothing was changed. Run it again")
+	}
+	return p1, nil
+}
+
+// loadSigningKey reads the signing key at path for a command that signs. A sealed key asks for its
+// passphrase on the terminal, never from the environment, a flag or a pipe; a plain one loads with a
+// warning that names the command which seals it.
+func loadSigningKey(path string, s Streams) (ed25519.PrivateKey, error) {
+	priv, sealed, err := release.LoadPrivateKey(path, func() (string, error) {
+		pass, err := readPassphrase("Passphrase of the release signing key " + path + ": ")
+		if err != nil {
+			return "", fmt.Errorf("%s is sealed with a passphrase, which needs a person at a terminal: %v", path, err)
+		}
+		return pass, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !sealed {
+		fmt.Fprintf(s.Err, "warning: %s holds the signing key in plain text: any process running as you can read it and sign a release. Seal it with a passphrase: %s\n", path, sealKeyCommand(path))
+	}
+	return priv, nil
+}
+
 func releaseKeygen(args []string, s Streams) error {
 	fs := newFlagSet("release keygen")
 	out := fs.String("out", defaultKeyPath(), "where to write the private signing key (mode 600; never overwritten); the public key goes beside it as .pub")
+	plain := fs.Bool("no-passphrase", false, "write the key in plain text instead of sealing it with a passphrase asked on the terminal: only for a fork's CI or a test, since any process running as you can then read it and sign")
 	if err := parseFlags(fs, args, s); err != nil {
 		return err
+	}
+	if _, err := os.Lstat(*out); err == nil { // before a passphrase is asked for nothing
+		return fmt.Errorf("%s exists already, and a signing key is never overwritten: choose another file with `aivoicebus release keygen --out PATH`", *out)
+	}
+	pass := ""
+	if !*plain {
+		var err error
+		if pass, err = newKeyPassphrase("release keygen"); err != nil {
+			return err
+		}
 	}
 	priv, pub, err := release.GenerateKey()
 	if err != nil {
@@ -154,11 +214,47 @@ func releaseKeygen(args []string, s Streams) error {
 	if err := os.MkdirAll(filepath.Dir(*out), 0o700); err != nil {
 		return err
 	}
-	if err := release.SavePrivateKey(*out, priv); err != nil {
+	if *plain {
+		if err := release.SavePrivateKey(*out, priv); err != nil {
+			return err
+		}
+		fmt.Fprintf(s.Err, "warning: --no-passphrase: %s holds the signing key in plain text, so any process running as you can read it and sign a release. Seal it later with: %s\n", *out, sealKeyCommand(*out))
+		fmt.Fprintf(s.Out, "private key written to %s (mode 600, not sealed): it never leaves this machine; keep it off the repo, the nodes and every message, and back it up\n", *out)
+	} else {
+		if err := release.SaveSealedKey(*out, priv, pass); err != nil {
+			return err
+		}
+		fmt.Fprintf(s.Out, "private key written to %s (mode 600, sealed with your passphrase: signing asks for it on the terminal, and nothing can recover it if you forget it): it never leaves this machine; keep it off the repo, the nodes and every message, and back it up\n", *out)
+	}
+	return printPublicKey(s, pub, *out)
+}
+
+// releaseSealKey seals a plain signing key file with a passphrase, in place.
+func releaseSealKey(args []string, s Streams) error {
+	fs := newFlagSet("release seal-key")
+	key := fs.String("key", defaultKeyPath(), "the private signing key to seal with a passphrase, in place")
+	if err := parseFlags(fs, args, s); err != nil {
 		return err
 	}
-	fmt.Fprintf(s.Out, "private key written to %s (mode 600): it never leaves this machine; keep it off the repo, the nodes and every message, and back it up\n", *out)
-	return printPublicKey(s, pub, *out)
+	sealed, err := release.KeyFileSealed(*key)
+	if err != nil {
+		return err
+	}
+	if sealed {
+		fmt.Fprintf(s.Out, "%s is sealed already; nothing was changed\n", *key)
+		return nil
+	}
+	pass, err := newKeyPassphrase("release seal-key")
+	if err != nil {
+		return err
+	}
+	pub, err := release.SealKeyFile(*key, pass)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(s.Out, "sealed %s with your passphrase (key %s): release pack, nodes and pubkey ask for it on the terminal from now on, and nothing can recover it if you forget it.\n", *key, release.Fingerprint(pub))
+	fmt.Fprintln(s.Out, "No plain copy was kept here. A backup or copy made while the file was plain still holds the key: remove those, or retire this key and make a new one (docs/releasing.md, \"Retiring or revoking a signer\").")
+	return nil
 }
 
 // releasePubkey prints the public half of this machine's signing key and writes it beside the key as
@@ -166,11 +262,11 @@ func releaseKeygen(args []string, s Streams) error {
 // derive it and is never printed.
 func releasePubkey(args []string, s Streams) error {
 	fs := newFlagSet("release pubkey")
-	key := fs.String("key", defaultKeyPath(), "private signing key (read to derive its public half, never printed)")
+	key := fs.String("key", defaultKeyPath(), "private signing key (read to derive its public half, never printed; a sealed key asks for its passphrase on the terminal)")
 	if err := parseFlags(fs, args, s); err != nil {
 		return err
 	}
-	priv, err := release.LoadPrivateKey(*key)
+	priv, err := loadSigningKey(*key, s)
 	if err != nil {
 		return err
 	}
@@ -197,7 +293,7 @@ func printPublicKey(s Streams, pub ed25519.PublicKey, keyPath string) error {
 func releasePack(args []string, s Streams) error {
 	fs := newFlagSet("release pack")
 	dir := fs.String("dir", "", "directory holding the aivoicebus-<os>-<arch> binaries; manifest and signature are written there")
-	key := fs.String("key", defaultKeyPath(), "private signing key")
+	key := fs.String("key", defaultKeyPath(), "private signing key (a sealed key asks for its passphrase on the terminal)")
 	ver := fs.String("version", version.Release, "release number (MAJOR.MINOR.PATCH)")
 	commit := fs.String("commit", version.CommitOrBuildInfo(), "git commit the binaries were built from")
 	notes := fs.String("notes", "", "one-line release notes")
@@ -208,7 +304,7 @@ func releasePack(args []string, s Streams) error {
 	if *dir == "" {
 		return errors.New("release pack needs --dir: run it again as `aivoicebus release pack --dir DIR`")
 	}
-	priv, err := release.LoadPrivateKey(*key)
+	priv, err := loadSigningKey(*key, s)
 	if err != nil {
 		return err
 	}

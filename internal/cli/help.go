@@ -43,7 +43,7 @@ var helpTopics = []struct{ name, summary string }{
 	{"import", "load an exported log"},
 	{"update", "install a newer signed release (--from github|mesh|dir:PATH); --auto on lets the person have it done by itself"},
 	{"trust-key", "list, add or remove the public keys this machine trusts for updates"},
-	{"release", "for maintainers: keygen, pack, verify, nodes"},
+	{"release", "for maintainers: keygen (a signing key sealed with a passphrase), seal-key (seal an older plain key), pubkey, pack, verify, nodes"},
 	{"secret", "hand a credential to the agents on this machine without pasting it"},
 	{"fleet", "every machine heard from lately: its release, last heard and token, as the nodes saw them; `fleet update` lists the machines that are behind (each one's own aivoicebus tells its person; nothing is sent)"},
 	{"token", "hand a machine its own machine token (`token hand HOST`, where it was made) and install it there (`token install ID`, a person approves); the nodes confirm the switch; `token report`: which machines still use the shared token"},

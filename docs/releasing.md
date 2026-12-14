@@ -145,10 +145,13 @@ the release itself, never from what `main` or your checkout says now.
    read-only source and cache, and module proxy/sumdb disabled; no shared host cache is used.
    A preparation failure stops before building and reports the archived commit to inspect.
    Copy `dist/release` to a signing machine: any machine `aivoicebus who --has release-key` lists
-   (see [Signers](#signers)). To hand the signing to an agent there, `aivoicebus task --needs
-   release-key,repo:baditaflorin/aivoicebus "..."` picks a live session on one of them.
+   (see [Signers](#signers)). To have an agent there prepare it, `aivoicebus task --needs
+   release-key,repo:baditaflorin/aivoicebus "..."` picks a live session on one of them; the signing
+   itself needs the person, who types the key's passphrase.
 3. **Signing machine:** `scripts/release.sh sign dist/release` packs, signs, verifies and writes
-   `SHA256SUMS`. It takes the release number and the commit **from the binaries**: it runs the one
+   `SHA256SUMS`. Run it in a terminal: `release pack` asks for the signing key's passphrase once, on
+   `/dev/tty` (so it works with output piped or redirected, and fails with "needs a person at a
+   terminal" where there is none: cron, CI, an agent's tool call). It takes the release number and the commit **from the binaries**: it runs the one
    built for this machine (`aivoicebus version`) and checks every other binary carries the same
    release and commit. It never reads the checkout's `VERSION` for the manifest (it only notes a
    difference), and it refuses a dirty or unknown commit, binaries built apart, a commit your
@@ -158,7 +161,7 @@ the release itself, never from what `main` or your checkout says now.
    `compat.sh --new ... --record ...` on the build host after step 2, and copy the record with the release).
    **Rehearse it** before publishing anything:
    `scripts/e2e-update.sh dist/release <an older aivoicebus binary>`. It signs a
-   copy with the real key, serves it from a local node, updates the older client
+   copy with the real key (four signatures, so a sealed key asks for its passphrase four times), serves it from a local node, updates the older client
    over the mesh path in a scratch HOME, and then tries seven attacks (tampered
    binary or manifest, rogue key, downgrade replay, wrong-OS binary, version
    mislabel, bad token), each of which must leave the installed binary untouched.
@@ -218,6 +221,10 @@ release since 0.1.0 uses), and a client accepts it when **any one** of its built
 any signing machine can sign a release on its own, and losing or retiring one machine does not stop
 releases. The private keys never leave their machines, never go in the repo, on a node or in a message.
 
+Since any one key is enough, each one is kept **sealed with a passphrase** (see
+[The key file](#the-key-file-sealed-with-a-passphrase)): a file any process running as you can read
+must not be all it takes to sign a release every machine installs.
+
 `aivoicebus trust-key list` shows the signers this binary trusts, `aivoicebus release verify --dir DIR`
 says which one signed a release, and `aivoicebus who --has release-key` lists the machines that hold a
 key the current binaries trust (the `release-key` fact, from the public half kept beside the private
@@ -240,13 +247,49 @@ sign with a key they carry (the first key is carried by every release).
 
 On the machine, in its own terminal (never in an agent's session, never by copying a key from another machine):
 
-    aivoicebus release keygen      # writes ~/.config/aivoicebus/release-signing.key (mode 600, never overwritten)
-                                   # and release-signing.pub; prints only the public key and its fingerprint
+    aivoicebus release keygen      # asks for a new passphrase, twice; writes ~/.config/aivoicebus/release-signing.key
+                                   # (sealed with it, mode 600, never overwritten) and release-signing.pub;
+                                   # prints only the public key and its fingerprint
 
 On a machine that already has a key (made before `release-signing.pub` existed), `aivoicebus release
 pubkey` derives the public half, writes `release-signing.pub` and prints the public key, its
-fingerprint and whether this binary already trusts it; the private key is read, never printed. That
-`.pub` file is what makes the machine say `release-key`.
+fingerprint and whether this binary already trusts it; the private key is read (a sealed one asks for
+its passphrase), never printed. That `.pub` file is what makes the machine say `release-key`.
+
+### The key file: sealed with a passphrase
+
+`release keygen` encrypts the key with a passphrase of at least 10 characters that it asks for twice
+on the terminal (`/dev/tty`; never the environment, a flag or a pipe), the way `approver init` does:
+PBKDF2-SHA256 with 600000 rounds, then AES-256-GCM, stored as one line of JSON whose only readable
+field is the public key. Every command that signs asks for it the same way, once per signature:
+
+| command | asks when |
+|---|---|
+| `aivoicebus release pack` (so `scripts/release.sh sign`) | before it signs the manifest |
+| `aivoicebus release nodes` | before it signs the node list |
+| `aivoicebus release pubkey` | before it derives the public half |
+| `scripts/e2e-update.sh` | four times, once per `release pack` it runs with the real key |
+
+Without a terminal they refuse and sign nothing. A wrong passphrase is `wrong passphrase`, and nothing
+recovers a forgotten one: retire that key (below) and make a new one. The passphrase protects the
+file from whatever can read it (an agent's session talked into it, a worker's run, a backup); it
+does not protect against software that watches you type.
+
+**A key made by an older release** is plain base64. It still signs, each time with a warning that names
+the fix, and `aivoicebus doctor` has a `signing key` warning for it. Seal it where it is, in your own
+terminal on that machine:
+
+    aivoicebus release seal-key            # or --key PATH; asks for a new passphrase, twice
+
+It writes the sealed key beside the file, reads it back, checks it opens to the same key, and only then
+replaces the file; no plain copy or backup is kept, and the public key and fingerprint do not change, so
+nothing in `keys.go` does. What it cannot reach: a copy made while the file was plain (Time Machine, a
+synced folder, another disk). If such a copy may exist where others can read it, treat the key as
+leaked and retire it.
+
+`aivoicebus release keygen --no-passphrase` writes the plain format on purpose and says so. It is for
+a fork whose CI signs with no person there, and for tests (`scripts/lab.sh`, the rogue key of
+`scripts/e2e-update.sh`): never for a key that is built into official binaries.
 
 Then, to add it:
 

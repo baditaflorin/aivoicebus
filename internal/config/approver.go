@@ -1,13 +1,8 @@
 package config
 
 import (
-	"crypto/aes"
-	"crypto/cipher"
 	"crypto/ed25519"
-	"crypto/pbkdf2"
 	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,38 +12,16 @@ import (
 
 // The approver key signs approvals of write-mode worker tasks. Any process on a machine can sign
 // with the machine key, a prompt-injected agent included, so an approval signed only by the machine
-// proves nothing about a person. This key is kept encrypted with a passphrase only the person knows
-// (PBKDF2-SHA256, 600000 rounds, then AES-256-GCM), and `approve` asks for it on the terminal.
+// proves nothing about a person. This key is kept sealed with a passphrase only the person knows
+// (see SealSeed), and `approve` asks for it on the terminal.
 
 const (
-	approverFile   = "approver.key"
-	approverRounds = 600000
-	MinPassphrase  = 10
+	approverFile    = "approver.key"
+	approverPurpose = "aivoicebus approver v1"
 )
-
-type approverJSON struct {
-	V      int    `json:"v"`
-	Rounds int    `json:"rounds"`
-	Salt   string `json:"salt"`
-	Nonce  string `json:"nonce"`
-	Sealed string `json:"sealed"` // the ed25519 seed, encrypted
-	Pub    string `json:"pub"`    // the public key, readable without the passphrase
-}
 
 // ApproverPath is where the encrypted approver key lives.
 func ApproverPath() string { return filepath.Join(Dir(), approverFile) }
-
-func approverAEAD(pass string, salt []byte, rounds int) (cipher.AEAD, error) {
-	k, err := pbkdf2.Key(sha256.New, pass, salt, rounds, 32)
-	if err != nil {
-		return nil, err
-	}
-	b, err := aes.NewCipher(k)
-	if err != nil {
-		return nil, err
-	}
-	return cipher.NewGCM(b)
-}
 
 // CreateApprover makes a new approver key sealed with pass. An existing one is never replaced.
 func CreateApprover(pass string) (ed25519.PublicKey, error) {
@@ -62,15 +35,10 @@ func CreateApprover(pass string) (ed25519.PublicKey, error) {
 	if err != nil {
 		return nil, err
 	}
-	salt, nonce := make([]byte, 16), make([]byte, 12)
-	_, _ = rand.Read(salt)
-	_, _ = rand.Read(nonce)
-	aead, err := approverAEAD(pass, salt, approverRounds)
+	j, err := SealSeed(priv.Seed(), pass, approverPurpose)
 	if err != nil {
 		return nil, err
 	}
-	enc := base64.StdEncoding.EncodeToString
-	j := approverJSON{V: 1, Rounds: approverRounds, Salt: enc(salt), Nonce: enc(nonce), Sealed: enc(aead.Seal(nil, nonce, priv.Seed(), []byte("aivoicebus approver v1"))), Pub: enc(pub)}
 	b, _ := json.MarshalIndent(j, "", "  ")
 	if err := os.MkdirAll(Dir(), 0o700); err != nil {
 		return nil, err
@@ -81,8 +49,8 @@ func CreateApprover(pass string) (ed25519.PublicKey, error) {
 	return pub, nil
 }
 
-func readApprover() (approverJSON, error) {
-	var j approverJSON
+func readApprover() (SealedSeed, error) {
+	var j SealedSeed
 	b, err := os.ReadFile(ApproverPath())
 	if err != nil {
 		return j, errors.New("no approver key on this machine: aivoicebus approver init")
@@ -99,8 +67,8 @@ func ApproverPublic() (ed25519.PublicKey, error) {
 	if err != nil {
 		return nil, err
 	}
-	pub, err := base64.StdEncoding.DecodeString(j.Pub)
-	if err != nil || len(pub) != ed25519.PublicKeySize {
+	pub, err := j.Public()
+	if err != nil {
 		return nil, errors.New(ApproverPath() + ": bad public key")
 	}
 	return pub, nil
@@ -112,20 +80,9 @@ func OpenApprover(pass string) (ed25519.PrivateKey, error) {
 	if err != nil {
 		return nil, err
 	}
-	dec := base64.StdEncoding.DecodeString
-	salt, err1 := dec(j.Salt)
-	nonce, err2 := dec(j.Nonce)
-	sealed, err3 := dec(j.Sealed)
-	if err1 != nil || err2 != nil || err3 != nil || j.Rounds < 100000 {
+	priv, err := j.Open(pass, approverPurpose)
+	if errors.Is(err, ErrSealDamaged) {
 		return nil, errors.New(ApproverPath() + " is damaged")
 	}
-	aead, err := approverAEAD(pass, salt, j.Rounds)
-	if err != nil {
-		return nil, err
-	}
-	seed, err := aead.Open(nil, nonce, sealed, []byte("aivoicebus approver v1"))
-	if err != nil {
-		return nil, errors.New("wrong passphrase")
-	}
-	return ed25519.NewKeyFromSeed(seed), nil
+	return priv, err
 }

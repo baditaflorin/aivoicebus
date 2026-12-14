@@ -70,6 +70,18 @@ file by hand, which still gets nothing `update` would not install.
 
 - Current release key fingerprint: `SHA256:bA42de4EOjIOfqrjW6Gt8vvtn/L2iRY/EVPmuW0CCfE` (`aivoicebus trust-key list`
   prints it). Rotation: a release that trusts both keys is published first, signed by the old key.
+- A signing key is kept sealed on the machine that signs: `aivoicebus release keygen` encrypts it with a passphrase
+  typed twice on the terminal (PBKDF2-SHA256, 600000 rounds, AES-256-GCM, the approver key's format), and
+  `release pack`, `release nodes` and `release pubkey` ask for the passphrase on `/dev/tty`, never from the
+  environment, a flag or a pipe. So a process that can read the file (an agent talked into it by a message, a
+  worker's run) cannot sign with it. This does not stop malware that watches the keyboard, or a weak passphrase
+  guessed offline from a copied file. A key file made by an older release is plain base64: it still signs, with
+  a warning, `aivoicebus doctor` warns of it, and `aivoicebus release seal-key` seals it in place.
+  `release keygen --no-passphrase` writes the plain format on purpose (a fork's CI, a test). Any one of the
+  built-in keys is enough to sign a release every machine installs, so every one of them should be sealed.
+- The worker's sandbox denies a run all of `~/.config/aivoicebus` (every token, key and trust file there, the
+  signing key included, and files a later release adds), the file a link there points to, and a token file the
+  environment names; only `run.d` can be read. See "The worker" in docs/reference.md.
 - `aivoicebus trust-key add` lets a person trust one more key, for a mesh they run with their own signed releases and
   node lists. A trusted key can make that machine install and run a binary, so the fingerprint must be typed (or
   given with `--fingerprint`) and the key file (`~/.config/aivoicebus/trusted-keys`) is ignored unless only you can

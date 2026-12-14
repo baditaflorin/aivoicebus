@@ -161,9 +161,13 @@ func TestReleaseKeygenPackVerify(t *testing.T) {
 	dir := t.TempDir()
 	keyPath := filepath.Join(t.TempDir(), "sub", "key")
 
-	code, out, e := run(t, "", "release", "keygen", "--out", keyPath)
+	// the plain format, which a fork's CI and these tests use; the sealed default is in release_sealkey_test.go
+	code, out, e := run(t, "", "release", "keygen", "--no-passphrase", "--out", keyPath)
 	if code != 0 || !strings.Contains(out, "public key") || strings.Contains(out, "private key: ") {
 		t.Fatalf("keygen: %d\n%s\n%s", code, out, e)
+	}
+	if !strings.Contains(e, "warning: --no-passphrase") || !strings.Contains(e, "aivoicebus release seal-key --key "+keyPath) {
+		t.Errorf("a plain key is made with a warning that names the command which seals it:\n%s", e)
 	}
 	if fi, err := os.Stat(keyPath); err != nil || fi.Mode().Perm() != 0o600 {
 		t.Fatalf("key file: %v", err)
@@ -176,7 +180,7 @@ func TestReleaseKeygenPackVerify(t *testing.T) {
 		t.Errorf("keygen says the fingerprint and that the key is not trusted yet:\n%s", out)
 	}
 	seed, _ := os.ReadFile(keyPath)
-	if code, _, e = run(t, "", "release", "keygen", "--out", keyPath); code != 1 || !strings.Contains(e, "exists") {
+	if code, _, e = run(t, "", "release", "keygen", "--no-passphrase", "--out", keyPath); code != 1 || !strings.Contains(e, "exists") {
 		t.Fatalf("keygen must never overwrite a key: %d %q", code, e)
 	}
 	// pubkey derives the same public half from the private key, rewrites the .pub, and prints no secret
@@ -227,7 +231,7 @@ func publicKeyIn(t *testing.T, out string) string {
 
 func TestReleaseCommandErrors(t *testing.T) {
 	for args, want := range map[string]string{
-		"release":                  "usage: release keygen|pubkey|pack|verify",
+		"release":                  "usage: release keygen|seal-key|pubkey|pack|verify|nodes",
 		"release frob":             `unknown release command "frob"`,
 		"release pack":             "needs --dir",
 		"release verify":           "needs --dir",

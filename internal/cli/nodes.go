@@ -133,7 +133,7 @@ func releaseNodes(args []string, s Streams) error {
 	fs := newFlagSet("release nodes")
 	conf := fs.String("conf", "deploy/nodes.conf", "the node list (name:alias:ip per line)")
 	dir := fs.String("dir", "", "directory to write nodes.json and nodes.sig to")
-	key := fs.String("key", defaultKeyPath(), "private signing key")
+	key := fs.String("key", defaultKeyPath(), "private signing key (a sealed key asks for its passphrase on the terminal)")
 	port := fs.String("port", "7777", "node port")
 	serial := fs.Int64("serial", 0, "list serial (default: the current time in seconds, which always increases)")
 	valid := fs.String("valid", "90d", "how long machines trust the list (e.g. 30d, 90d, 400d; 'never' for no expiry)")
@@ -147,7 +147,7 @@ func releaseNodes(args []string, s Streams) error {
 	if err != nil {
 		return err
 	}
-	priv, err := release.LoadPrivateKey(*key)
+	priv, err := loadSigningKey(*key, s)
 	if err != nil {
 		return err
 	}

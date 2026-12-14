@@ -241,12 +241,12 @@ func TestPrivateKeyFileIsPrivateAndNeverOverwritten(t *testing.T) {
 	if err := SavePrivateKey(path, priv); err == nil {
 		t.Error("an existing key file must not be overwritten")
 	}
-	back, err := LoadPrivateKey(path)
-	if err != nil || !back.Public().(ed25519.PublicKey).Equal(pub) {
-		t.Fatalf("round trip: %v", err)
+	back, sealed, err := LoadPrivateKey(path, nil) // a plain key asks nothing
+	if err != nil || sealed || !back.Public().(ed25519.PublicKey).Equal(pub) {
+		t.Fatalf("round trip: %v (sealed %v)", err, sealed)
 	}
 	os.Chmod(path, 0o644)
-	if _, err := LoadPrivateKey(path); err == nil || !strings.Contains(err.Error(), "readable by other users") {
+	if _, _, err := LoadPrivateKey(path, nil); err == nil || !strings.Contains(err.Error(), "readable by other users") {
 		t.Errorf("a world-readable key must be refused, got %v", err)
 	}
 }

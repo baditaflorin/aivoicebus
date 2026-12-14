@@ -191,6 +191,9 @@ func doctor(args []string, s Streams) error {
 		}
 	}
 	checks := append(agentcfg.Doctor(opts), approvalCheck(isTerminal(s.In)))
+	if c, ok := signingKeyCheck(); ok {
+		checks = append(checks, c)
+	}
 	if latest != "" {
 		checks = append(checks, releaseCheck(latest))
 	}
@@ -320,6 +323,22 @@ func approvalCheck(atTerminal bool) agentcfg.Check {
 		return agentcfg.Check{Name: name, Level: agentcfg.LevelOK, Detail: "only by y/N at a terminal: a request from an agent's session waits for nobody. For those: " + fix}
 	}
 	return agentcfg.Check{Name: name, Level: agentcfg.LevelWarn, Detail: "nothing on this machine can be approved by a person (no approver key, no notify URL, no terminal): a token install or a write-mode task waits for nobody. Fix: " + fix}
+}
+
+// signingKeyCheck warns about a release signing key kept in plain text at the default path: any
+// process running as the user, a prompt-injected agent included, can read it and sign a release.
+// A machine with no key there, or a sealed one, gets no line.
+func signingKeyCheck() (agentcfg.Check, bool) {
+	path := defaultKeyPath()
+	fi, err := os.Stat(path)
+	if err != nil || !fi.Mode().IsRegular() {
+		return agentcfg.Check{}, false
+	}
+	if sealed, err := release.KeyFileSealed(path); err != nil || sealed {
+		return agentcfg.Check{}, false
+	}
+	return agentcfg.Check{Name: "signing key", Level: agentcfg.LevelWarn,
+		Detail: path + " holds the release signing key in plain text: any process running as you can read it and sign a release. Fix: " + sealKeyCommand(path)}, true
 }
 
 // tokenKindCheck says whether this machine still uses the mesh's shared token, with which anyone
