@@ -79,7 +79,7 @@ func TestSendInboxAckWhoEndToEnd(t *testing.T) {
 
 	t.Setenv("AIVOICEBUS_ME", "air/codex")
 	code, out, _ = run(t, "", "inbox", "--ack")
-	for _, want := range []string{"UNTRUSTED DATA", "hello there", "from stdin", "imac/claude -> air/codex"} {
+	for _, want := range []string{"UNTRUSTED DATA", "hello there", "from stdin", "imac/claude  now  -> air/codex"} {
 		if code != 0 || !strings.Contains(out, want) {
 			t.Fatalf("inbox missing %q (code %d):\n%s", want, code, out)
 		}
@@ -132,9 +132,15 @@ func TestVersionAndUsage(t *testing.T) {
 		t.Errorf("version: %d %q", code, out)
 	}
 	code, out, _ := run(t, "", "usage")
-	for _, want := range []string{"aivoicebus send --to", "untrusted data", "aivoicebus doctor"} {
+	for _, want := range []string{"aivoicebus send --to", "untrusted data"} {
 		if code != 0 || !strings.Contains(out, want) {
 			t.Errorf("usage missing %q:\n%s", want, out)
+		}
+	}
+	code, out, _ = run(t, "", "usage", "--full")
+	for _, want := range []string{"aivoicebus send --to", "untrusted data", "aivoicebus doctor"} {
+		if code != 0 || !strings.Contains(out, want) {
+			t.Errorf("usage --full missing %q", want)
 		}
 	}
 }

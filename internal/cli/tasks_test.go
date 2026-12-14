@@ -314,7 +314,7 @@ func TestHandoffCarriesTheRepoAndTheDiff(t *testing.T) {
 		t.Fatalf("handoff: %d %q %q", code, out, e)
 	}
 	t.Setenv("AIVOICEBUS_ME", sb)
-	_, in, _ := run(t, "", "inbox")
+	_, in, _ := run(t, "", "inbox", "--full")
 	for _, want := range []string{"[handoff] finish the two-line change", "repo: https://example.com/acme/app.git", "branch: main", "done when: tests pass", "uncommitted: 1 file(s)", "[task]"} {
 		if !strings.Contains(in, want) {
 			t.Errorf("handoff missing %q:\n%s", want, in)

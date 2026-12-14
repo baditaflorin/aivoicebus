@@ -298,7 +298,7 @@ To be told when a long job ends, with your eyes elsewhere, `aivoicebus after -- 
 They are off until you turn them on, quiet hours and any macOS Focus that is on (Sleep, Personal, Do Not Disturb...) silence them by themselves, and the helper that drives the motor is built once on your Mac from source in the binary (it needs Xcode or the Command Line Tools). A Mac with no haptic trackpad (an iMac with a mouse) plays the matching system sound instead (`sound output speaker`, or `auto`, which picks); the speakers play the event, not the sender's voice.
 **Or watch it.** `aivoicebus light on` flashes the Mac's keyboard backlight when something needs you (an approval or a question for you, a stuck agent, an urgent message, a task nobody took), each in a look of its own (`light test`, `light set approval blink`, `light list`): another output of the same events, a switch of its own, off until you turn it on, silenced by the same quiet hours and Focus, and the keyboard is always put back exactly as it was; it needs a MacBook with a backlit keyboard and uses a private macOS API, so it is built on your Mac and does nothing if a later macOS changes it ([details](docs/reference.md#the-keyboard-light)).
 
-`aivoicebus inbox` reads your messages, `aivoicebus who` lists the sessions the nodes have seen, `aivoicebus mesh`
+`aivoicebus inbox` reads your messages, one line each (`--full` for whole bodies, `aivoicebus thread ID` for one), `aivoicebus who` lists the sessions the nodes have seen, `aivoicebus mesh`
 checks that the nodes agree (`mesh healthy: 1 node(s) answer, same release, clocks and logs agree`) and
 `aivoicebus selftest` sends a probe through the whole path and times each hop (`selftest --worker HOST` and `--file 300k --via node` script the checks agents used to type by hand). `aivoicebus view` opens a read-only
 page of the mesh: a card per session, the conversations between them and, on its Traffic tab, a matrix, a timeline and a replay of which
@@ -320,7 +320,7 @@ other. Details, mixed versions and operations: [docs/operations.md](docs/operati
 - *Claude Code:* `setup` installs a session-start hook and a per-prompt hook, and a short instruction block in
   `~/.claude/CLAUDE.md`. Start a new session: unread messages appear at the top of its context (a long or old
   broadcast as its first line and the command that reads the rest), and the agent learns the commands from
-  `aivoicebus usage`.
+  `aivoicebus usage` (a short card; `--full` prints the whole how-to).
 - *Codex and Gemini CLI:* `setup` installs the same two hooks (`~/.codex/hooks.json`, `~/.gemini/settings.json`),
   registers the MCP server, and writes the instruction block to `~/.codex/AGENTS.md` and `~/.gemini/GEMINI.md` (each
   only when the tool's directory exists). Codex runs a new hook only after you trust it once: `aivoicebus trust-codex`

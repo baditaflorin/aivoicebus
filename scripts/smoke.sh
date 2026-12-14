@@ -66,6 +66,7 @@ cd "$T" # a non-git directory: the labels in the transcript must not depend on w
 norm() {
   sed -E -e "s#$BIN#<BIN>#g" -e "s#$T#<TMP>#g" -e 's/127\.0\.0\.1:[0-9]+/127.0.0.1:<PORT>/g' \
     -e 's/[0-9a-f]{10}/<ID>/g' \
+    -e 's/^<ID>  ([^ ]+)  (now|[0-9]+[mhd] ago)  -> /<ID>  \1  <AGE>  -> /' \
     -e 's/[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}/<TIME>/g' \
     -e 's/ at [0-9]{2}:[0-9]{2} UTC/ at <TIME> UTC/g' \
     -e 's/(^|[^0-9:<])[0-9]{2}:[0-9]{2}(:[0-9]{2})?([^0-9]|$)/\1<TIME>\3/g' \
@@ -109,6 +110,7 @@ step inbox
 step inbox --ack
 step inbox
 step inbox --all
+step inbox --all --full # whole bodies under their headers: what `inbox` printed before the one-line form
 step send --to imac/claude --re "$ID" "answer"
 step thread "$ID"
 step thread
@@ -203,7 +205,8 @@ step hook --tool codex
 
 echo "# version and usage"
 step version
-echo "\$ aivoicebus usage | head -4"; "$BIN" usage >"$T/usage.txt"; head -4 "$T/usage.txt" # not a pipe into head: usage is a few pages and dies of SIGPIPE under pipefail when head leaves first
+echo "\$ aivoicebus usage | head -4"; "$BIN" usage >"$T/usage.txt"; head -4 "$T/usage.txt" # not a pipe into head: usage --full is a few pages and dies of SIGPIPE under pipefail when head leaves first
+echo "\$ aivoicebus usage --full | head -4"; "$BIN" usage --full >"$T/usage-full.txt"; head -4 "$T/usage-full.txt"
 
 echo "# setup and doctor, in a scratch HOME"
 step setup --dry-run --url "$AIVOICEBUS_URL"
@@ -338,7 +341,7 @@ step send --dry-run --to owner:0mcp:vm701 --prio urgent "stop the pool" | onorm
 step task owner:0mcp:vm999 --person "restart vm999" | onorm
 step lease take owner:0mcp:vm701
 as own-a/claude.pve1
-echo "\$ aivoicebus inbox | grep -A1 'own-b/claude.b1 ->'"; "$BIN" inbox 2>&1 | norm | grep -A1 'own-b/claude.b1 ->' # the session that has the role got it
+echo "\$ aivoicebus inbox --full | grep -A1 'own-b/claude.b1 ->'"; "$BIN" inbox --full 2>&1 | norm | grep -A1 'own-b/claude.b1 ->' # the session that has the role got it
 step lease list
 as own-a/claude.fce3
 step owner rm 0mcp:vm701 | onorm

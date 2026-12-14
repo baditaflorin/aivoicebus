@@ -105,7 +105,7 @@ func TestRetractEndToEnd(t *testing.T) {
 		t.Errorf("hidden at once:\n%s", out)
 	}
 	_, out, _ = run(t, "", "inbox", "--all")
-	if !strings.Contains(out, "--- "+id) || !strings.Contains(out, "[retracted]") || !strings.Contains(out, "[withdrawn by imac at ") || strings.Contains(out, "wrong session") {
+	if !strings.Contains(out, id+"  imac/claude.1  ") || !strings.Contains(out, "[retracted]") || !strings.Contains(out, "[withdrawn by imac at ") || strings.Contains(out, "wrong session") {
 		t.Errorf("--all lists a tombstone:\n%s", out)
 	}
 	_, out, _ = run(t, "", "thread", id)

@@ -87,7 +87,7 @@ func HookID() string {
 	return shortID(HookCommand, strconv.Itoa(HookTimeout), PromptHookCommand, strconv.Itoa(PromptHookTimeout))
 }
 func SnippetID() string { return shortID(assets.Snippet()) }
-func UsageID() string   { return shortID(assets.Usage()) }
+func UsageID() string   { return shortID(assets.Usage(), assets.UsageCard()) }
 
 // State is what setup last applied; it is written to ~/.config/aivoicebus/state.json.
 type State struct {

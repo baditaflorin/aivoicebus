@@ -125,7 +125,7 @@ section "messages replicate between real processes"
 M=$(AIVOICEBUS_ME=lab/sender AIVOICEBUS_URL="$(url 1)" AIVOICEBUS_TOKEN="$(tok)" "$NEW" send --to lab/reader --queue "hello from node 1" 2>&1)
 has "send to node 1 is accepted" "^sent " "$M"
 mesh_nodes() { AIVOICEBUS_URL="$ALLURLS" AIVOICEBUS_TOKEN="$(tok)" "$NEW" mesh --json 2>/dev/null; }
-eventually "node 4 serves it to the reader" 20 bash -c "AIVOICEBUS_ME=lab/reader AIVOICEBUS_URL='$(url 4)' AIVOICEBUS_TOKEN='$(tok)' '$NEW' inbox | grep -q 'hello from node 1'"
+eventually "node 4 serves it to the reader" 20 bash -c "AIVOICEBUS_ME=lab/reader AIVOICEBUS_URL='$(url 4)' AIVOICEBUS_TOKEN='$(tok)' '$NEW' inbox --full | grep -q 'hello from node 1'"
 same_records() { [ "$(records_of 1)" = "$(records_of 2)" ] && [ "$(records_of 2)" = "$(records_of 3)" ] && [ "$(records_of 3)" = "$(records_of 4)" ]; }
 eventually "every node holds the same number of records" 20 same_records
 
@@ -133,7 +133,7 @@ section "a sender takes a message back (retraction)"
 M=$(AIVOICEBUS_ME=lab/sender AIVOICEBUS_URL="$(url 1)" AIVOICEBUS_TOKEN="$(tok)" "$NEW" send --to lab/reader --queue "to be taken back" 2>&1)
 RID=$(printf '%s\n' "$M" | awk '/^sent /{print $2; exit}')
 has "the message is sent" "^sent " "$M"
-shows() { grep -q 'to be taken back' <<<"$(AIVOICEBUS_ME=lab/reader AIVOICEBUS_URL="$(url "$1")" AIVOICEBUS_TOKEN="$(tok)" "$NEW" inbox 2>&1)"; }
+shows() { grep -q 'to be taken back' <<<"$(AIVOICEBUS_ME=lab/reader AIVOICEBUS_URL="$(url "$1")" AIVOICEBUS_TOKEN="$(tok)" "$NEW" inbox --full 2>&1)"; }
 eventually "node 3 delivers it before the retraction" 20 shows 3
 acks_before=$(health_field 1 acks)
 out=$(http "$TOKEN_FILE" "$(url 1)/v1/retract" -X POST -d '{"id":"'"$RID"'","by":"lab/other"}')
@@ -153,7 +153,7 @@ has "a session on another machine is refused" ' 403$' "$out"
 section "a sender replaces a message with a corrected one (amend)"
 M=$(AIVOICEBUS_ME=lab/sender AIVOICEBUS_URL="$(url 1)" AIVOICEBUS_TOKEN="$(tok)" "$NEW" send --to lab/reader --queue "deploy at noon" 2>&1)
 AID=$(printf '%s\n' "$M" | awk '/^sent /{print $2; exit}')
-inbox_of() { AIVOICEBUS_ME="lab/reader.$2" AIVOICEBUS_URL="$(url "$1")" AIVOICEBUS_TOKEN="$(tok)" "$NEW" inbox "${@:3}" 2>&1; }
+inbox_of() { AIVOICEBUS_ME="lab/reader.$2" AIVOICEBUS_URL="$(url "$1")" AIVOICEBUS_TOKEN="$(tok)" "$NEW" inbox --full "${@:3}" 2>&1; }
 reads() { grep -q -- "$3" <<<"$(inbox_of "$1" "$2")"; }
 eventually "node 3 delivers the original to a session that reads it" 20 reads 3 r1 "deploy at noon"
 inbox_of 3 r1 --ack >/dev/null
@@ -208,7 +208,7 @@ ms=$(( ($(date +%s%N) - start) / 1000000 ))
 has "a send still succeeds" "^sent " "$M"
 [ $ms -lt 4000 ] && pass "send took ${ms}ms" || fail "send took ${ms}ms"
 kill -CONT "$(serve_pid 2)"
-eventually "node 2 catches up after it thaws" 20 bash -c "AIVOICEBUS_ME=lab/reader AIVOICEBUS_URL='$(url 2)' AIVOICEBUS_TOKEN='$(tok)' '$NEW' inbox --all | grep -q 'frozen'"
+eventually "node 2 catches up after it thaws" 20 bash -c "AIVOICEBUS_ME=lab/reader AIVOICEBUS_URL='$(url 2)' AIVOICEBUS_TOKEN='$(tok)' '$NEW' inbox --all --full | grep -q 'frozen'"
 
 section "a node that loses its disk recovers from its peers"
 nodectl 4 stop
@@ -220,7 +220,7 @@ holds_at_least() { [ "$(records_of "$1")" -ge "$2" ]; }
 eventually "node 4 holds everything again ($want records)" 25 holds_at_least 4 "$want"
 M=$(AIVOICEBUS_ME=lab/sender AIVOICEBUS_URL="$(url 4)" AIVOICEBUS_TOKEN="$(tok)" "$NEW" send --to lab/reader --queue "written to the recovered node" 2>&1)
 has "and takes writes after recovering" "^sent " "$M"
-eventually "its new record reaches node 1" 20 bash -c "AIVOICEBUS_ME=lab/reader AIVOICEBUS_URL='$(url 1)' AIVOICEBUS_TOKEN='$(tok)' '$NEW' inbox --all | grep -q 'recovered node'"
+eventually "its new record reaches node 1" 20 bash -c "AIVOICEBUS_ME=lab/reader AIVOICEBUS_URL='$(url 1)' AIVOICEBUS_TOKEN='$(tok)' '$NEW' inbox --all --full | grep -q 'recovered node'"
 # shellcheck disable=SC2034 # the output is not inspected; the call only has to succeed against the recovered node
 s4=$(AIVOICEBUS_URL="$(url 4)" AIVOICEBUS_TOKEN="$(tok)" "$NEW" mesh --json 2>&1)
 
@@ -278,16 +278,16 @@ out=$(deploy/rotate-token.sh add --apply 2>&1); has "add: new token made, nodes 
 NEXT="$TOKEN_FILE.next"
 for i in 1 2 3 4; do [ "$(code "$LAB/old.token" "$(url $i)/v1/who")" = 200 ] && [ "$(code "$NEXT" "$(url $i)/v1/who")" = 200 ] && pass "node $i accepts both tokens" || fail "node $i does not accept both"; done
 M=$(AIVOICEBUS_ME=lab/sender AIVOICEBUS_URL="$(url 1)" AIVOICEBUS_TOKEN="$(cat "$NEXT")" "$NEW" send --to lab/reader --queue "sent with the NEW token during rotation" 2>&1); has "a send with the new token works" "^sent " "$M"
-eventually "and replicates to node 3" 20 bash -c "AIVOICEBUS_ME=lab/reader AIVOICEBUS_URL='$(url 3)' AIVOICEBUS_TOKEN='$(cat "$LAB/old.token")' '$NEW' inbox --all | grep -q 'NEW token during'"
+eventually "and replicates to node 3" 20 bash -c "AIVOICEBUS_ME=lab/reader AIVOICEBUS_URL='$(url 3)' AIVOICEBUS_TOKEN='$(cat "$LAB/old.token")' '$NEW' inbox --all --full | grep -q 'NEW token during'"
 out=$(deploy/rotate-token.sh promote --apply 2>&1); has "promote: nodes now talk with the new token" "promoted" "$out"
 M=$(AIVOICEBUS_ME=lab/sender AIVOICEBUS_URL="$(url 2)" AIVOICEBUS_TOKEN="$(cat "$LAB/old.token")" "$NEW" send --to lab/reader --queue "sent with the OLD token after promote" 2>&1); has "old-token machines still work" "^sent " "$M"
-eventually "and it replicates under the new inter-node token" 20 bash -c "AIVOICEBUS_ME=lab/reader AIVOICEBUS_URL='$(url 4)' AIVOICEBUS_TOKEN='$(cat "$NEXT")' '$NEW' inbox --all | grep -q 'OLD token after'"
+eventually "and it replicates under the new inter-node token" 20 bash -c "AIVOICEBUS_ME=lab/reader AIVOICEBUS_URL='$(url 4)' AIVOICEBUS_TOKEN='$(cat "$NEXT")' '$NEW' inbox --all --full | grep -q 'OLD token after'"
 out=$(deploy/rotate-token.sh retire --apply 2>&1); has "retire: the old token is gone" "retired. The old token is gone" "$out"
 for i in 1 2 3 4; do [ "$(code "$LAB/old.token" "$(url $i)/v1/who")" = 401 ] && pass "node $i refuses the old token" || fail "node $i still accepts the old token"; done
 [ ! -e "$NEXT" ] && pass "the staging file is gone" || fail "token.next left behind"
 [ "$(code "$TOKEN_FILE" "$(url 1)/v1/who")" = 200 ] && pass "this machine's token file is now the new token" || fail "local token file not switched"
 M=$(AIVOICEBUS_ME=lab/sender AIVOICEBUS_URL="$(url 3)" AIVOICEBUS_TOKEN="$(tok)" "$NEW" send --to lab/reader --queue "sent after the old token was retired" 2>&1); has "sending after retirement works" "^sent " "$M"
-eventually "and replication still works between nodes" 20 bash -c "AIVOICEBUS_ME=lab/reader AIVOICEBUS_URL='$(url 1)' AIVOICEBUS_TOKEN='$(tok)' '$NEW' inbox --all | grep -q 'after the old token was retired'"
+eventually "and replication still works between nodes" 20 bash -c "AIVOICEBUS_ME=lab/reader AIVOICEBUS_URL='$(url 1)' AIVOICEBUS_TOKEN='$(tok)' '$NEW' inbox --all --full | grep -q 'after the old token was retired'"
 # A peer link reconnects a moment after the rotation, longer on a loaded host: wait for it, as the
 # replication check above does, and show the table if it never comes.
 healthy() { AIVOICEBUS_URL="$ALLURLS" AIVOICEBUS_TOKEN="$(tok)" "$NEW" mesh >/dev/null 2>&1; }
@@ -312,8 +312,8 @@ out=$(AIVOICEBUS_BIN="$NEW" deploy/rotate-token.sh --check 2>&1); rc=$?
 [ $rc = 1 ] && has "rotate-token --check refuses, naming the machine on the shared token" "would cut off.*labtwo" "$out" || fail "rotate-token --check exit $rc: $out"
 [ "$before" = "$(cat "$TOKEN_FILE" "$MT" | sha256sum; ls -A "$HOME/.config/aivoicebus")" ] && pass "rotate-token --check changes no file" || fail "rotate-token --check changed a file"
 M=$(AIVOICEBUS_ME=other/agent AIVOICEBUS_URL="$(url 1)" AIVOICEBUS_TOKEN="$(cat "$MT")" "$NEW" send --to lab/reader --queue "pretending to be another machine" 2>&1); has "it cannot send as another machine" "may only act as lab" "$M"
-M=$(AIVOICEBUS_ME=other/agent AIVOICEBUS_URL="$(url 2)" AIVOICEBUS_TOKEN="$(cat "$MT")" "$NEW" inbox 2>&1); has "or read another machine's mail" "may only act as lab" "$M"
-eventually "its message replicates (nodes talk with the shared token)" 20 bash -c "AIVOICEBUS_ME=lab/reader AIVOICEBUS_URL='$(url 4)' AIVOICEBUS_TOKEN='$(tok)' '$NEW' inbox --all | grep -q 'from the machine itself'"
+M=$(AIVOICEBUS_ME=other/agent AIVOICEBUS_URL="$(url 2)" AIVOICEBUS_TOKEN="$(cat "$MT")" "$NEW" inbox --full 2>&1); has "or read another machine's mail" "may only act as lab" "$M"
+eventually "its message replicates (nodes talk with the shared token)" 20 bash -c "AIVOICEBUS_ME=lab/reader AIVOICEBUS_URL='$(url 4)' AIVOICEBUS_TOKEN='$(tok)' '$NEW' inbox --all --full | grep -q 'from the machine itself'"
 deploy/install.sh --apply --tokens-only n3 >/dev/null 2>&1
 [ "$(code "$MT" "$(url 3)/v1/who")" = 200 ] && pass "a re-install keeps the machine token" || fail "machine token lost by a re-install"
 out=$(deploy/machine-token.sh list 2>&1); has "list shows it" "lab" "$out"
@@ -377,7 +377,7 @@ has "and counts the retraction it recovered" "^aivoicebus_retracted_messages 1$"
 has "the next steps name the network rule" "Network: allow tcp:" "$out"
 for i in 1 2 3 4; do grep -q "127.0.0.15" "$LAB/nodes/lab_n$i/etc/aivoicebus/node.env" && pass "node $i lists n5 as a peer" || fail "node $i does not know n5"; done
 M=$(AIVOICEBUS_ME=lab/sender AIVOICEBUS_URL="http://127.0.0.15:$PORT" AIVOICEBUS_TOKEN="$(tok)" "$NEW" send --to lab/reader --queue "written on the new node" 2>&1); has "the new node takes writes" "^sent " "$M"
-eventually "and its record reaches node 2" 20 bash -c "AIVOICEBUS_ME=lab/reader AIVOICEBUS_URL='$(url 2)' AIVOICEBUS_TOKEN='$(tok)' '$NEW' inbox --all | grep -q 'written on the new node'"
+eventually "and its record reaches node 2" 20 bash -c "AIVOICEBUS_ME=lab/reader AIVOICEBUS_URL='$(url 2)' AIVOICEBUS_TOKEN='$(tok)' '$NEW' inbox --all --full | grep -q 'written on the new node'"
 out=$(deploy/add-node.sh n5 lab_n6 127.0.0.16 2>&1); [ $? != 0 ] && has "a duplicate name is refused" "already in" "$out" || fail "duplicate node accepted"
 
 section "a mesh that cannot be reached completely is refused, not half-changed"

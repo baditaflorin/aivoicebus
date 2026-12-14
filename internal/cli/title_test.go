@@ -21,7 +21,7 @@ func TestWhoInboxAndThreadShowTheSessionTitles(t *testing.T) {
 
 	t.Setenv("AIVOICEBUS_ME", "r/codex.q1w2")
 	t.Setenv(config.TitleEnv, "Review the parser")
-	_, out, _ = run(t, "", "inbox")
+	_, out, _ = run(t, "", "inbox", "--full") // the compact lines leave the title out: `thread` and `--full` show it
 	if !strings.Contains(out, `h/claude.a1b2 "Fix the hub login" -> r/codex.q1w2`) {
 		t.Errorf("inbox:\n%s", out)
 	}

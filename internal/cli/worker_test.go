@@ -76,7 +76,7 @@ func logEntries(t *testing.T) []worker.Entry {
 func inboxOf(t *testing.T, me string) string {
 	t.Helper()
 	t.Setenv("AIVOICEBUS_ME", me)
-	_, out, _ := run(t, "", "inbox")
+	_, out, _ := run(t, "", "inbox", "--full")
 	return out
 }
 

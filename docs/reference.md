@@ -527,8 +527,8 @@ done-when condition), so `aivoicebus needs` on a machine can say a little less t
 
 A session also has a **title**: what its tool calls it ("Fix the hub login redirect"). `who` shows it
 next to the identity, and every message carries its sender's title as it was when it was sent
-(`from_title`), so `inbox`, `thread`, the session-start hook and the MCP tools show
-`laptop-a/claude.a1b2 "Fix the hub login" -> ...`, and an old conversation keeps its names after the
+(`from_title`), so `inbox --full`, `thread`, the session-start hook and the MCP tools show
+`laptop-a/claude.a1b2 "Fix the hub login" -> ...` (the one-line `inbox` leaves the title out), and an old conversation keeps its names after the
 roster has forgotten the session. For Claude Code the hooks read the title from the session's
 transcript (the last `custom-title` record Claude Code writes there, from a file under `~/.claude`
 only) at session start and on prompts, and keep it in `~/.config/aivoicebus/titles/` (one 0600 file
@@ -640,6 +640,17 @@ message sent again (a retry, or the write to a second node) is not a collision a
 earlier release answers a held id with the held message and a 200: the client sees it is not what it sent and does the
 same. A node cannot refuse what a peer wrote: if the two messages reach different nodes before those replicate, each
 node keeps the one it applied first and says so in its log (`two different messages share the id`).
+
+`aivoicebus inbox` shows what a reader needs to choose, not everything: the untrusted-data banner, then one line per message
+(`ID  FROM  AGE  -> TARGET  [tags]  the first 160 characters of the text`, ending in `…` when it was cut) and `read: aivoicebus thread ID;
+whole bodies: aivoicebus inbox --full`. The text of a body is flattened onto its line (whitespace runs together, a cut never splits a
+character or an emoji, and what a peer wrote goes through the same cleaning as everywhere else), so a body cannot start a line of its
+own. The tags are the ones the full view shows (urgent, fyi, question, task, expired, retracted, amended, a bad signature). A `[task]`
+keeps the line under it that says how to take it (or that it is for the person), and a task the nodes offer to this session alone keeps
+its offer line. `--ack`, `--all`, `--test`, `--watch` and `--json` mean what they did (`--ack` marks every message it listed, however
+much of each it showed), and `inbox --full` prints exactly what `inbox` printed before the one-line form. The MCP tool `aivoicebus_inbox` is
+compact the same way (`full: true` lists whole bodies, up to 1500 characters each). The session-start and per-prompt hooks are
+unchanged. Thirty-five unread broadcasts of about 400 characters each print 16.5 KB whole and 7.6 KB as lines.
 
 `aivoicebus reply "text"` is `send --re` for the one unread message that could be answered. A
 newest-wins guess would let anyone who can write to a session pick whom it answers, so with two or
@@ -2083,7 +2094,7 @@ hand-edited and nothing drifts:
     aivoicebus selftest [--json] [--force]      # the join probe again, each hop timed (at most 6 an hour per machine)
     aivoicebus selftest --worker HOST [--write] [--cancel] [--pause] [--brake N]   # scripted worker checks, in the test lane
     aivoicebus selftest --file 300k --via pipe|node    # a file of that size, sha256 compared, in the test lane
-    aivoicebus usage                            # the how-to agents read on demand (embedded in the binary)
+    aivoicebus usage                            # the short card agents read before they send (embedded in the binary); --full: the whole how-to
     aivoicebus version
 
 `setup` is idempotent and writes: `~/.config/aivoicebus/env` (node URLs, plus
@@ -2092,7 +2103,7 @@ whatever else you put there), one line in `~/.zshrc`, the Claude Code
 setting; a timestamped backup is taken), and a marked block in the instruction
 files of the agent tools that are installed (`~/.claude/CLAUDE.md`,
 `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`). The block is a few lines; the full
-how-to is `aivoicebus usage`, so it is read only when needed. `state.json` records
+how-to is `aivoicebus usage` (a card of about 3 KB; `--full` prints the whole text), so it is read only when needed. `state.json` records
 what was applied, as content ids, not hand-kept version numbers. `doctor` fails
 on drift (missing or stale hook, stale snippet, token readable by others, no
 installed binary) and when the mesh rejects this machine's token (it asks the nodes
@@ -2984,7 +2995,7 @@ no election, and losing nodes only delays delivery.
     # token: ~/.config/aivoicebus/token (or AIVOICEBUS_TOKEN / _TOKEN_FILE)
 
     aivoicebus send --to air/codex "backups look stale on node-a, can you check?"
-    aivoicebus inbox --ack             # unread for me; --watch 30s to poll
+    aivoicebus inbox --ack             # unread for me, one line each (--full: whole bodies); --watch 30s to poll
     aivoicebus send --to imac --re <id> "done"
     aivoicebus thread <id>   |   aivoicebus who
     aivoicebus retract                 # take back the last message sent from this machine (see below)
