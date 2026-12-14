@@ -114,11 +114,11 @@ func TestAnArrivalTapsInItsSendersVoice(t *testing.T) {
 		t.Helper()
 		before := len(f.started)
 		Play(e, o)
-		*clock = clock.Add(time.Second)
+		*clock = clock.Add(2 * time.Second) // past every event's gap, local chatter's included
 		if len(f.started) != before+1 {
 			t.Fatalf("%s %+v: no tap: %v", e, o, f.started)
 		}
-		_, args, _ := strings.Cut(f.started[before], "--level 0.80 ")
+		_, args := levelAndArgs(f.started[before])
 		return args
 	}
 	// two machines with two different voices

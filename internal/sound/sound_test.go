@@ -73,6 +73,13 @@ func setup(t *testing.T) (*fake, *time.Time) {
 	return f, &clock
 }
 
+// levelAndArgs splits a recorded helper command line into its --level and the pattern's arguments.
+func levelAndArgs(line string) (level, args string) {
+	_, rest, _ := strings.Cut(line, "--level ")
+	level, args, _ = strings.Cut(rest, " ")
+	return level, args
+}
+
 func putHelper(t *testing.T, mode os.FileMode) string {
 	t.Helper()
 	p := helperPath()
@@ -137,12 +144,12 @@ func TestEachEventHasItsOwnPatternSoTheyAreToldApartByFeel(t *testing.T) {
 		Play(e, Options{})
 		*clock = clock.Add(time.Second)
 	}
-	if len(f.started) != len(Events) || len(Events) != 10 {
+	if len(f.started) != len(Events) || len(Events) != 11 {
 		t.Fatalf("%d events, %d taps: %v", len(Events), len(f.started), f.started)
 	}
 	seen := map[string]bool{}
 	for _, l := range f.started {
-		_, args, _ := strings.Cut(l, "--level 0.80 ")
+		_, args := levelAndArgs(l)
 		if seen[args] {
 			t.Fatalf("two events tap the same: %v", f.started)
 		}
@@ -327,7 +334,7 @@ func TestResolveFindsAPatternByNameAndSaysWhatIsAvailable(t *testing.T) {
 	if _, err := Resolve(Off, Sent); !errors.Is(err, errSilent) {
 		t.Errorf("off is silence: %v", err)
 	}
-	if _, err := Resolve("../../x", Sent); err == nil || !strings.Contains(err.Error(), "buzz, chime, double, fall, knock, rattle, rise, settle, thud, tick, tock") {
+	if _, err := Resolve("../../x", Sent); err == nil || !strings.Contains(err.Error(), "buzz, chime, double, fall, knock, pat, rattle, rise, settle, thud, tick, tock") {
 		t.Errorf("an unknown name lists the real ones: %v", err)
 	}
 }

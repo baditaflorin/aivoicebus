@@ -72,6 +72,7 @@ type rig struct {
 	enabled bool
 	taps    []bool          // one entry per tap, true when it was asked for as urgent
 	news    [][]msg.Message // what each tap was handed: the messages that were news
+	hosts   []string        // the machine name each tap was handed with
 	saves   []State
 	logs    []string
 	opens   int
@@ -87,7 +88,8 @@ func newRig(t *testing.T) *rig {
 	r.l.Now = func() time.Time { return r.now }
 	r.l.Rand = func() float64 { return 0.5 } // the middle of every jitter: exactly the nominal gap
 	r.l.Enabled = func() bool { return r.enabled }
-	r.l.Tap = func(fresh []msg.Message) {
+	r.l.Tap = func(host string, fresh []msg.Message) {
+		r.hosts = append(r.hosts, host)
 		r.news = append(r.news, fresh)
 		r.taps = append(r.taps, slices.ContainsFunc(fresh, func(m msg.Message) bool { return m.Prio == msg.PrioUrgent }))
 	}
@@ -206,7 +208,7 @@ func TestWhatIsNotNewsMakesNoTapAndIsNotNoted(t *testing.T) {
 	lease := r.mail("lease", "air/claude.a1", time.Minute)
 	lease.Kind = msg.KindLease
 	r.deliver("imac/human",
-		r.mail("own", "imac/claude.a1", time.Minute),              // this Mac wrote it: a send has its own tap
+		r.mail("own", "imac/human", time.Minute),                  // the person wrote it: no need to tell them
 		r.mail("probe", "air/"+msg.ProbeSenderAgent, time.Minute), // the bus checking itself
 		r.mail("old", "air/claude.a1", FreshFor+time.Minute),      // a Mac that slept, a backlog: not "just arrived"
 		retracted, claim, lease)
@@ -718,5 +720,71 @@ func TestTheStateRoundTripsAndAMissingOrBrokenOneIsNone(t *testing.T) {
 	ClearState()
 	if _, ok := LoadState(); ok {
 		t.Fatal("cleared")
+	}
+}
+
+// Mail from another session of this same Mac used to be left alone (a Mac does not receive what it sent). It is
+// news now: agents talking among themselves on a laptop tap `local`, the faint tick, with no session reading. The
+// listener only counts it and hands it to the tap with this machine's name, which is what lets the tap tell
+// it from mail of another machine (client.TapArrivals does that, and has the tests for it).
+func TestMailFromAnotherSessionOfThisMacIsNewsAndIsHandedOverWithThisMachinesName(t *testing.T) {
+	r := newRig(t)
+	r.src.roster = []msg.RosterEntry{{Me: "imac/claude.a1", Seen: r.now}, {Me: "imac/claude.b2", Seen: r.now}}
+	chat := msg.Message{ID: "c1", From: "imac/claude.b2", To: "imac/claude.a1", Body: "can you look at this?", At: r.now.Add(-time.Second)}
+	r.deliver("imac/claude.a1", chat)
+	r.step()
+	r.wantTaps(false)
+	if len(r.news) != 1 || len(r.news[0]) != 1 || r.news[0][0].ID != "c1" || r.hosts[0] != "imac" {
+		t.Fatalf("handed over with this machine's name: %v %v", r.news, r.hosts)
+	}
+	if !config.Told("sound-received", "c1") {
+		t.Fatal("it is counted in the record sessions share, so session a1 reading it later makes no second tap")
+	}
+	if st := r.l.State(); st.Fresh != 1 || st.Taps != 1 {
+		t.Fatalf("%+v", st)
+	}
+	// still unread: not tapped again, however often it is looked at
+	r.bump()
+	r.step()
+	r.now = r.now.Add(SweepEvery)
+	r.step()
+	r.wantTaps()
+
+	// a broadcast to the machine is in every inbox the listener reads and is one message and one tap
+	r.news, r.hosts = nil, nil
+	all := msg.Message{ID: "c2", From: "imac/claude.b2", To: "imac", Body: "everyone here", At: r.now.Add(-time.Second)}
+	r.deliver("imac/human", all)
+	r.deliver("imac/claude.a1", all)
+	r.bump()
+	r.step()
+	r.wantTaps(false)
+	if len(r.news) != 1 || len(r.news[0]) != 1 {
+		t.Fatalf("one message: %v", r.news)
+	}
+}
+
+func TestTheReadersOwnSendAndThePersonsOwnWordsAreStillNotNews(t *testing.T) {
+	r := newRig(t)
+	r.src.roster = []msg.RosterEntry{{Me: "imac/claude.a1", Seen: r.now}}
+	// a node does not deliver a message to its sender; one that did (an older node, a broadcast) is not news to that sender
+	own := msg.Message{ID: "o1", From: "imac/claude.a1", To: "imac", Body: "to all of us", At: r.now.Add(-time.Second)}
+	r.deliver("imac/claude.a1", own)
+	r.deliver("imac/human", msg.Message{ID: "h1", From: "imac/human", To: "imac/claude.a1", Body: "from the person", At: r.now.Add(-time.Second)})
+	r.deliver("imac/human", msg.Message{ID: "h2", From: "IMAC/Human", To: "imac", Body: "from the person", At: r.now.Add(-time.Second)})
+	r.step()
+	r.wantTaps()
+	for _, id := range []string{"o1", "h1", "h2"} {
+		if config.Told("sound-received", id) {
+			t.Errorf("%s was noted as heard: a session that reads it would then stay silent", id)
+		}
+	}
+	// but the same broadcast found in another session's inbox is news: it is that session's mail
+	r.src.roster = append(r.src.roster, msg.RosterEntry{Me: "imac/claude.b2", Seen: r.now})
+	r.deliver("imac/claude.b2", own)
+	r.bump()
+	r.step()
+	r.wantTaps(false)
+	if len(r.news[0]) != 1 || r.news[0][0].ID != "o1" {
+		t.Fatalf("%v", r.news)
 	}
 }

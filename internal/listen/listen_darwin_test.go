@@ -4,14 +4,17 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/baditaflorin/aivoicebus/internal/config"
 	"github.com/baditaflorin/aivoicebus/internal/msg"
+	"github.com/baditaflorin/aivoicebus/internal/sound"
 )
 
 // These go through the real sound.Play, which is what the listener asks for its tap, with a stand-in for the
@@ -194,6 +197,79 @@ func TestTheRealTapIsSilentWhileAFocusIsOnEvenForAnUrgentMessage(t *testing.T) {
 	r.bump()
 	r.step()
 	if calls := helperCalls(t, r.log, 1); len(calls) != 1 {
+		t.Fatalf("%q", calls)
+	}
+}
+
+// Two sessions of this Mac talk and nobody reads: the listener taps `local` through the real sound.Play and the real
+// client.TapArrivals: the faint tick (a third of the saved level, 0.28 of 0.80), in this machine's own voice, and
+// what matters to the person keeps its own event at the full level even from a session of this Mac.
+func TestARealTapForMailBetweenSessionsOfThisMacIsTheFaintLocalTickAndAnApprovalIsNot(t *testing.T) {
+	r := newRealRig(t)
+	r.src.roster = []msg.RosterEntry{{Me: "imac/claude.a1", Seen: r.now}, {Me: "imac/claude.b2", Seen: r.now}}
+	_, own := sound.VoiceOf("imac")
+	hz := strconv.FormatFloat(math.Round(2200*own.Pitch), 'f', 0, 64)
+
+	chat := msg.Message{ID: "c1", From: "imac/claude.b2", To: "imac/claude.a1", Body: "can you look at this?", At: r.now.Add(-time.Second)}
+	r.deliver("imac/claude.a1", chat)
+	r.step()
+	calls := helperCalls(t, r.log, 1)
+	if len(calls) != 1 || calls[0] != "--level 0.28 0.2,3:"+hz+",0.4,8" {
+		t.Fatalf("one faint tick (pat) in this Mac's own voice at a third of the level: %q (want --level 0.28 0.2,3:%s,0.4,8)", calls, hz)
+	}
+
+	// an approval from the same session is the knock, at the saved level (the person has to act on it)
+	pause()
+	ask := r.mail("a1", "imac/claude.b2", time.Second)
+	ask.Body = msg.AskPrefix + "merge it?"
+	r.deliver("imac/human", ask)
+	r.bump()
+	r.step()
+	calls = helperCalls(t, r.log, 2)
+	if len(calls) != 2 || !strings.HasPrefix(calls[1], "--level 0.80 0.4,8:") || !strings.Contains(calls[1], "wait:110") {
+		t.Fatalf("an approval from a local session is the approval knock at the full level: %q", calls)
+	}
+
+	// a plain message from that session to the person is addressed to them: received, at the full level, not chatter
+	pause()
+	r.deliver("imac/human", r.mail("p1", "imac/claude.b2", time.Second))
+	r.bump()
+	r.step()
+	calls = helperCalls(t, r.log, 3)
+	if len(calls) != 3 || !strings.HasPrefix(calls[2], "--level 0.80 0.3,6:") || !strings.Contains(calls[2], "wait:90") {
+		t.Fatalf("what an agent tells the person is not chatter: %q", calls)
+	}
+}
+
+// A conversation in which a message arrives every second is a soft patter, not a buzz: a local tap holds the next one
+// of its own kind back for about 1.5 s (a plain event, 0.4 s), while any other event goes through at once.
+func TestARealBusyLocalConversationIsASoftPatter(t *testing.T) {
+	r := newRealRig(t)
+	r.src.roster = []msg.RosterEntry{{Me: "imac/claude.a1", Seen: r.now}}
+	n := 0
+	chat := func() {
+		n++
+		r.deliver("imac/claude.a1", msg.Message{ID: "c" + strconv.Itoa(n), From: "imac/claude.b2", To: "imac/claude.a1", Body: "x", At: r.now.Add(-time.Second)})
+		r.bump()
+		r.step()
+	}
+	chat()
+	time.Sleep(450 * time.Millisecond) // past a plain event's gap, not past local's
+	chat()
+	if calls := helperCalls(t, r.log, 2); len(calls) != 1 {
+		t.Fatalf("the second one, 0.45 s later, is held back: %q", calls)
+	}
+	ask := r.mail("a1", "imac/claude.b2", time.Second) // while what needs the person goes through at once
+	ask.Body = msg.AskPrefix + "merge it?"
+	r.deliver("imac/human", ask)
+	r.bump()
+	r.step()
+	if calls := helperCalls(t, r.log, 2); len(calls) != 2 || !strings.Contains(calls[1], "wait:110") {
+		t.Fatalf("an approval in the middle of the patter is felt at once: %q", calls)
+	}
+	time.Sleep(sound.Local.Gap()) // and after the gap the patter goes on
+	chat()
+	if calls := helperCalls(t, r.log, 3); len(calls) != 3 {
 		t.Fatalf("%q", calls)
 	}
 }
