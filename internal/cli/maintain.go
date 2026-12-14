@@ -356,10 +356,13 @@ func tokenKindCheck() (agentcfg.Check, bool) {
 		return agentcfg.Check{Name: "token kind", Level: agentcfg.LevelOK, Detail: "a machine token, bound to " + host}, true
 	case kind == "observer":
 		return agentcfg.Check{Name: "token kind", Level: agentcfg.LevelWarn, Detail: "the observer token: read-only, this machine cannot send"}, true
+	case kind == msg.TokenReplication:
+		return agentcfg.Check{Name: "token kind", Level: agentcfg.LevelWarn, Detail: "the nodes' replication token: it is for the nodes only, this machine can neither send nor read mail with it. The operator gives this machine its own: deploy/machine-token.sh add " + msg.HostOf(identity.Me()) + " --apply (from the root of an aivoicebus checkout)"}, true
 	}
 	if n := deployTokens(); n > 0 {
-		// The machine you deploy from keeps the shared token (machine tokens cannot replicate or deploy);
-		// it is the one machine where that is right, and it is the one holding machine-tokens/.
+		// The machine you deploy from keeps the shared token for as long as the mesh has one (the deploy
+		// scripts push it to the nodes; deploy/node-token.sh retire-shared ends that and gives this machine
+		// its own); it is the one machine where that is right, and it is the one holding machine-tokens/.
 		return agentcfg.Check{Name: "token kind", Level: agentcfg.LevelOK, Detail: fmt.Sprintf("the mesh's shared token: right here, this machine deploys (it holds machine tokens for %d machine(s) in %s)", n, machineTokensDir())}, true
 	}
 	return agentcfg.Check{Name: "token kind", Level: agentcfg.LevelWarn, Detail: "the mesh's shared token: whoever holds it can send as this machine. Unless this is the machine you deploy from (which keeps it), the operator gives it its own: deploy/machine-token.sh add " + msg.HostOf(identity.Me()) + " --apply (from the root of an aivoicebus checkout), then aivoicebus token hand " + msg.HostOf(identity.Me())}, true

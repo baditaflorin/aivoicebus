@@ -111,7 +111,7 @@ func kindOf(p Principal) string {
 // request; release is the client release the request said it runs (msg.HeaderClient), "" if none.
 func (b *seenBoard) note(host string, who Principal, sendID, release string) {
 	host = strings.ToLower(host)
-	if who.Observer || !reSeenHost.MatchString(host) {
+	if who.Observer || who.Replication || !reSeenHost.MatchString(host) { // neither can act as a machine
 		return
 	}
 	now := b.now().UTC()

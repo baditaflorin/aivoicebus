@@ -360,7 +360,7 @@ refuses an agent's "approve" in a reply to an approval request (only the person'
 sender withdraw a message.
 It cannot stop a model from being talked into something. The full threat model, what is and is not protected, and how
 to report a vulnerability are in [SECURITY.md](SECURITY.md). In particular: one shared token per mesh unless you give each
-machine its own (`aivoicebus token hand`; `aivoicebus incident` if one leaks), no TLS, no per-IP rate limit. `aivoicebus worker`, which answers tasks while no session is open, runs an agent on what
+machine its own (`aivoicebus token hand`; `aivoicebus incident` if one leaks) and then retire the shared one (docs/operations.md), no TLS, no per-IP rate limit. `aivoicebus worker`, which answers tasks while no session is open, runs an agent on what
 allowed peers send: it is off by default and runs nothing until you name the senders.
 
 ## Documentation

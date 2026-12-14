@@ -1,11 +1,13 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -145,5 +147,143 @@ func TestTokenKindIsRightOnTheDeployMachine(t *testing.T) {
 	c, ok = tokenKindCheck()
 	if !ok || c.Level != agentcfg.LevelOK || !strings.Contains(c.Detail, "this machine deploys") || strings.Contains(c.Detail, "machine-token.sh add") {
 		t.Fatalf("the deploy machine's shared token is right: %+v", c)
+	}
+}
+
+// retireMesh is two nodes with the token files given, each replicating from the other the way a
+// node does (its replication token first, the shared token for a peer that does not take it), and
+// reporting its links in /v1/health. It waits until both links are up.
+func retireMesh(t *testing.T, fileA, fileB string) (a, b string) {
+	t.Helper()
+	type node struct {
+		s     *store.Store
+		ts    *server.TokenSet
+		board *server.PeerBoard
+		url   string
+	}
+	start := func(name, file string) *node {
+		ts, err := server.ParseTokens(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, _ := store.Open(t.TempDir(), name)
+		board := server.NewPeerBoard(nil)
+		srv := httptest.NewServer(server.NewHandler(s, "", server.WithNode(name), server.WithTokenSet(ts), server.WithObserverToken(thObs), server.WithPeerBoard(board)))
+		t.Cleanup(srv.Close)
+		return &node{s, ts, board, srv.URL}
+	}
+	na, nb := start("a", fileA), start("b", fileB)
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	for _, p := range [][2]*node{{na, nb}, {nb, na}} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			server.ReplicateAs(ctx, p[0].s, []string{p[1].url}, p[0].ts.PeerAuth(), 50*time.Millisecond, p[0].board)
+		}()
+	}
+	t.Cleanup(func() { cancel(); wg.Wait() })
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		up := 0
+		for _, n := range []*node{na, nb} {
+			if ps := n.board.Snapshot(); len(ps) == 1 && ps[0].OK {
+				up++
+			}
+		}
+		if up == 2 {
+			return na.url, nb.url
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the two nodes did not reach each other")
+		}
+	}
+}
+
+func reportEnv(t *testing.T, urls, token, me string) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("AIVOICEBUS_URL", urls)
+	t.Setenv("AIVOICEBUS_TOKEN", token)
+	t.Setenv("AIVOICEBUS_ME", me)
+	t.Setenv("AIVOICEBUS_MACHINE_TOKENS_DIR", "")
+}
+
+// Retiring the shared token needs more than rotating it: every node must reach its peers with a
+// replication token, or it would lose them the moment the shared token is gone.
+func TestTokenReportRetireNeedsEveryNodeLinkOnTheReplicationToken(t *testing.T) {
+	const thRepl = "nodes" + "-" + "rrrrrrrrrrrrrrrrrrrrrrrrrr"
+	machines := "air:" + thAir + "\nimac:" + thImac + "\n"
+
+	// One node has not been given the replication token yet: the other falls back to the shared token for it.
+	a, b := retireMesh(t, thShared+"\n+node:"+thRepl+"\n"+machines, thShared+"\n"+machines)
+	reportEnv(t, a+","+b, thShared, "deploy/claude")
+	hear(t, a, thAir, "air/claude")
+	if code, out, _ := run(t, "", "token", "report", "--check"); code != 0 || !strings.Contains(out, "rotate the shared token now? YES") {
+		t.Fatalf("a rotation cuts nobody off: %d\n%s", code, out)
+	}
+	code, out, _ := run(t, "", "token", "report", "--retire", "--check")
+	if code != 1 || !strings.Contains(out, "retire the shared token now? NO: the nodes do not all reach each other with their replication token yet (a, b)") ||
+		!strings.Contains(out, "node a: it reaches "+b+" with the shared token") || !strings.Contains(out, "deploy/node-token.sh add --apply") {
+		t.Fatalf("a link still made with the shared token blocks the retire: %d\n%s", code, out)
+	}
+	if strings.Contains(out, "rotate the shared token now?") {
+		t.Errorf("--retire asks one question:\n%s", out)
+	}
+
+	// Both have it: the retire is safe once every client is on its own token, and not before.
+	a, b = retireMesh(t, thShared+"\n+node:"+thRepl+"\n"+machines, thShared+"\n+node:"+thRepl+"\n"+machines)
+	reportEnv(t, a+","+b, thShared, "deploy/claude")
+	hear(t, a, thAir, "air/claude")
+	code, out, _ = run(t, "", "token", "report", "--retire", "--check", "--json")
+	var v tokenReportView
+	if err := json.Unmarshal([]byte(out), &v); err != nil || code != 0 || !v.RetireSafe || v.SharedRetired || !strings.Contains(v.RetireVerdict, "every node reaches its peers with the replication token") {
+		t.Fatalf("every link on the replication token, every client on its own: %d %v\n%s", code, err, out)
+	}
+	for _, n := range v.Nodes {
+		if n.SharedTokens == nil || *n.SharedTokens != 1 || n.Blocks != "" {
+			t.Errorf("node %s: %+v", n.Node, n)
+		}
+	}
+	hear(t, b, thShared, "imac/codex")
+	if code, out, _ := run(t, "", "token", "report", "--retire", "--check"); code != 1 || !strings.Contains(out, "retire the shared token now? NO: retiring the shared token now would cut off imac") {
+		t.Fatalf("a client on the shared token blocks the retire: %d\n%s", code, out)
+	}
+
+	// Retired: no node accepts a shared token, and the report (asked with a machine token) says so
+	// and does not talk of rotating one.
+	a, b = retireMesh(t, "+node:"+thRepl+"\n"+machines, "+node:"+thRepl+"\n"+machines)
+	reportEnv(t, a+","+b, thAir, "air/claude")
+	hear(t, a, thAir, "air/claude")
+	code, out, _ = run(t, "", "token", "report", "--check")
+	if code != 0 || !strings.Contains(out, "rotate the shared token now? nothing to rotate: no node accepts a shared token any more") {
+		t.Fatalf("after the retire: %d\n%s", code, out)
+	}
+	code, out, _ = run(t, "", "token", "report", "--retire", "--check", "--json")
+	v = tokenReportView{}
+	if err := json.Unmarshal([]byte(out), &v); err != nil || code != 0 || !v.SharedRetired || !strings.HasPrefix(v.RetireVerdict, "DONE") {
+		t.Fatalf("after the retire, --retire: %d %v\n%s", code, err, out)
+	}
+}
+
+// A node that holds the replication token by mistake as its client token is told what it is.
+func TestTokenKindNamesTheReplicationToken(t *testing.T) {
+	const thRepl = "nodes" + "-" + "rrrrrrrrrrrrrrrrrrrrrrrrrr"
+	s, _ := store.Open(t.TempDir(), "n1")
+	ts, err := server.ParseTokens("+node:" + thRepl + "\nair:" + thAir + "\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(server.NewHandler(s, "", server.WithNode("n1"), server.WithTokenSet(ts)))
+	t.Cleanup(srv.Close)
+	reportEnv(t, srv.URL, thRepl, "air/claude")
+	c, ok := tokenKindCheck()
+	if !ok || c.Level != agentcfg.LevelWarn || !strings.Contains(c.Detail, "the nodes' replication token") || strings.Contains(c.Detail, "shared token") {
+		t.Fatalf("the replication token on a client: %+v", c)
+	}
+	if err := checkMachineToken([]string{srv.URL}, thRepl, "air"); err == nil || !strings.Contains(err.Error(), "replication token, not a machine token") {
+		t.Errorf("token install must not take it for a machine token: %v", err)
+	}
+	if err := checkMachineToken([]string{srv.URL}, thAir, "air"); err != nil {
+		t.Errorf("the machine token beside it is fine: %v", err)
 	}
 }

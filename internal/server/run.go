@@ -55,7 +55,7 @@ func Run(o Options) (runErr error) {
 		return err
 	}
 	if observer != "" && tokens.Has(observer) {
-		return errors.New("the observer token must differ from every shared token: make a new one with `deploy/install.sh --gen-observer-token` (from the root of an aivoicebus checkout), then try again")
+		return errors.New("the observer token must differ from every token of the token file: make a new one with `deploy/install.sh --gen-observer-token` (from the root of an aivoicebus checkout), then try again")
 	}
 	st, err := store.Open(o.DataDir, o.Node, store.WithLog(out), store.WithLeaseRetention(o.LeaseRetention))
 	if err != nil {
@@ -80,30 +80,32 @@ func Run(o Options) (runErr error) {
 			peers = append(peers, p)
 		}
 	}
-	tok := tokens.Primary() // a node authenticates to its peers with the first unrestricted token
+	// What this node shows its peers: its replication token, or, when it has none or a peer does
+	// not take that one yet, the first unrestricted token (peerauth.go).
+	auth := tokens.PeerAuth()
 	// Recover our own log from peers before taking writes, so a node that
 	// lost its disk never reuses sequence numbers under its node id.
 	for _, p := range peers {
-		if n, err := PullOnce(st, p, tok); err == nil && n > 0 {
+		if n, err := pull(st, p, auth, nil); err == nil && n > 0 {
 			fmt.Fprintf(out, "recovered %d record(s) from %s\n", n, p)
 		}
 	}
 	board := NewPeerBoard(peers)
-	go Replicate(runCtx, st, peers, tok, o.SyncEvery, board)
+	go ReplicateAs(runCtx, st, peers, auth, o.SyncEvery, board)
 	sh, err := sharestore.Open(filepath.Join(o.DataDir, "share"), o.Node, sharestore.DefaultLimits(), ThreadActivity(st), sharestore.WithLog(out))
 	if err != nil {
 		return fmt.Errorf("shared spaces in %s: %v", filepath.Join(o.DataDir, "share"), err)
 	}
 	shBoard := &shareBoard{}
 	for _, p := range peers { // like the message log: take back what this node wrote before it lost its disk
-		if n, _, err := pullShares(sh, p, tok, out); err == nil {
+		if n, _, err := pullShares(sh, p, auth, out); err == nil {
 			shBoard.ok()
 			if n > 0 {
 				fmt.Fprintf(out, "recovered %d shared-space record(s) from %s\n", n, p)
 			}
 		}
 	}
-	go ReplicateShares(runCtx, sh, peers, tok, o.SyncEvery, shBoard, out)
+	go ReplicateShares(runCtx, sh, peers, auth, o.SyncEvery, shBoard, out)
 	fmt.Fprintf(out, "node %s listening on %s, %d peer(s)\n", o.Node, o.Addr, len(peers))
 	if o.BootstrapFile != "" && len(o.BootstrapKey) < 24 {
 		return errors.New("--bootstrap-key must be at least 24 chars: run it again with a longer one (`openssl rand -hex 24` makes one)")

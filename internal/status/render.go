@@ -24,6 +24,8 @@ func problems(r *Report) []Problem {
 		switch t.Kind {
 		case "rejected":
 			add("token", "the nodes refuse this machine's token: no message reaches it", "aivoicebus doctor")
+		case msg.TokenReplication:
+			add("token", "this machine holds the nodes' replication token, which can neither send nor read mail", "the operator: deploy/machine-token.sh add "+host+" --apply, then aivoicebus token hand "+host)
 		case "shared":
 			if t.Deploy == 0 { // on the machine you deploy from the shared token is right
 				add("token", "the mesh's shared token: whoever holds it can send as this machine", "the operator: deploy/machine-token.sh add "+host+" --apply (not on the machine you deploy from, which keeps it)")
@@ -198,6 +200,8 @@ func line(r Report, section string) string {
 			return "a machine token, bound to " + t.Host
 		case "observer":
 			return "the observer token: read-only, this machine cannot send"
+		case msg.TokenReplication:
+			return "" // listed as a problem
 		case "shared":
 			if t.Deploy > 0 {
 				return fmt.Sprintf("the mesh's shared token: right here, this machine deploys (it keeps machine tokens for %d machine(s))", t.Deploy)

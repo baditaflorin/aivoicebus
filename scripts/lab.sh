@@ -904,6 +904,101 @@ eventually "restored new unit again expands the preserved On value" 15 retention
 AIVOICEBUS_NODE_LEASE_RETENTION_ARGS='' AIVOICEBUS_BIN="$NEW" deploy/install.sh --apply n1 >/dev/null 2>&1
 ok "explicit empty args return to Off" retention_mode off
 
+# ---- last, because nothing above works afterwards: the shared token goes away for good
+section "the nodes' own token: every node shows its peers the replication token"
+CONFD="$HOME/.config/aivoicebus"
+NT="$CONFD/node-token"; RETIRED="$CONFD/shared-token-retired"; MDIR="$CONFD/machine-tokens"
+N1FILE="$LAB/nodes/lab_n1/etc/aivoicebus/token"
+NN=$(grep -c . "$LAB/nodes.conf"); ALLN=""; NODE_NAMES=""
+for i in $(seq 1 "$NN"); do ALLN="$ALLN,$(url "$i")"; NODE_NAMES="$NODE_NAMES,n$i,lab_n$i"; done
+ALLN="${ALLN#,}"; NODE_NAMES="${NODE_NAMES#,}"
+nt() { AIVOICEBUS_HOST=labdeploy AIVOICEBUS_BIN="$NEW" AIVOICEBUS_LINK_WAIT=60 deploy/node-token.sh "$@" 2>&1; }
+# every node: all its peer links on the replication token, and <n> shared tokens accepted
+links_all() {
+  nt status | awk -v want="$1" -v nn="$NN" '/peer links on it: /{ split($0, a, "peer links on it: "); split(a[2], b, ";"); split(b[1], c, "/"); if (c[1] == c[2] && c[2] > 0 && $NF == want) ok++ } END { exit !(ok == nn) }'
+}
+out=$(nt add); has "a dry run says what it would do" "dry run only" "$out"; [ ! -e "$NT" ] && pass "and makes no token" || fail "the dry run made a replication token"
+out=$(nt status); has "status before: the nodes reach each other with the shared token" "no replication token yet" "$out"
+out=$(nt add --apply); rc=$?
+[ $rc = 0 ] && has "add: every node shows its peers the replication token" "added. Every node shows its peers the replication token" "$out" || { fail "node-token add exit $rc"; echo "$out" | tail -30; }
+[ "$(stat -c %a "$NT")" = 600 ] && pass "the replication token's file is mode 600" || fail "node-token mode $(stat -c %a "$NT")"
+lacks "and the token is never printed" "$(cat "$NT")" "$out"
+grep -q "^+node:$(cat "$NT")\$" "$N1FILE" && grep -q "^$(tok)\$" "$N1FILE" && pass "a node's token file holds the +node line beside the shared token" || fail "node 1's token file lacks the +node line or the shared token"
+eventually "every peer link of every node is on the replication token, the shared token still accepted" 60 links_all 1
+[ "$(code "$NT" "$(url 1)/v1/sync?vv=%7B%7D")" = 200 ] && [ "$(code "$NT" "$(url 2)/v1/health")" = 200 ] && pass "the replication token reads the feed and health" || fail "the replication token is refused the feed or health"
+has "and /v1/token says what it is" '"replication":true' "$(http "$NT" "$(url 3)/v1/token")"
+[ "$(code "$NT" "$(url 1)/v1/inbox?me=lab/reader")" = 403 ] && [ "$(code "$NT" "$(url 2)/v1/who")" = 403 ] && [ "$(code "$NT" "$(url 3)/v1/thread?id=$RID")" = 403 ] && pass "it reads no inbox, roster view or thread" || fail "the replication token read mail"
+[ "$(code "$NT" "$(url 4)/v1/send" -X POST -d '{"from":"lab/sender","to":"lab/reader","body":"with the nodes token"}')" = 403 ] && pass "and cannot send" || fail "the replication token sent a message"
+
+section "retiring the shared token: refused until every machine has its own token"
+out=$(nt retire-shared elsewhere --apply); rc=$?
+[ $rc != 0 ] && has "retire-shared is for the machine it runs on" "not 'elsewhere'" "$out" || fail "retire-shared took another machine's name (exit $rc)"
+out=$(nt retire-shared labdeploy --apply); rc=$?
+[ $rc != 0 ] && has "it refuses until this machine has a machine token" "has no machine token yet" "$out" || fail "retire-shared went ahead without a machine token here (exit $rc)"
+deploy/machine-token.sh add labdeploy --apply >/dev/null 2>&1
+out=$(nt retire-shared labdeploy --apply); rc=$?
+[ $rc = 1 ] && has "it refuses while a machine still uses the shared token, naming it" "retiring the shared token now would cut off" "$out" || { fail "retire-shared exit $rc with machines on the shared token"; echo "$out" | tail -20; }
+[ ! -e "$RETIRED" ] && grep -q "^$(tok)\$" "$N1FILE" && pass "and nothing was changed" || fail "a refused retire changed something"
+# Every machine that still blocks gets its own token (one roll-out for all: install.sh gives the
+# nodes every file of machine-tokens/), and is heard from with it.
+report() { AIVOICEBUS_URL="$ALLN" AIVOICEBUS_TOKEN_FILE="$MDIR/labdeploy" "$NEW" token report --retire --deploy labdeploy --nodes "$NODE_NAMES" 2>&1; }
+BLOCKERS=$(report | awk '/<-/{print $1}')
+[ -n "$BLOCKERS" ] && pass "the report lists the machines to move: $(echo $BLOCKERS)" || fail "no machine blocks, yet the retire was refused"
+last=""
+for h in $BLOCKERS; do [ -e "$MDIR/$h" ] || ( . deploy/ops.sh; gen_token "$MDIR/$h" ); last=$h; done
+out=$(deploy/machine-token.sh add "$last" --apply 2>&1); has "their machine tokens reach every node" "has its own token" "$out"
+for h in $BLOCKERS; do AIVOICEBUS_ME="$h/agent" AIVOICEBUS_URL="$(url 1)" AIVOICEBUS_TOKEN="$(cat "$MDIR/$h")" "$NEW" send --to labdeploy/reader --queue "$h moved to its own token" >/dev/null 2>&1; done
+out=$(report); has "the report now says the shared token can go" "retire the shared token now? YES" "$out"
+out=$(nt retire-shared labdeploy); has "the dry run passes every check and says what it would do" "dry run only" "$out"
+[ ! -e "$RETIRED" ] && grep -q "^$(tok)\$" "$N1FILE" && pass "and changes nothing" || fail "the dry run changed something"
+
+section "retiring the shared token: no node accepts one, and the mesh still replicates"
+cp "$TOKEN_FILE" "$LAB/retired-shared.token"
+out=$(nt retire-shared labdeploy --apply); rc=$?
+[ $rc = 0 ] && has "retire-shared: done" "retired. No node accepts a shared token" "$out" || { fail "retire-shared exit $rc"; echo "$out" | tail -30; }
+lacks "no token is printed" "$(cat "$NT")" "$out"
+for i in $(seq 1 "$NN"); do [ "$(code "$LAB/retired-shared.token" "$(url "$i")/v1/who")" = 401 ] && pass "node $i refuses the retired shared token" || fail "node $i still accepts the shared token"; done
+if grep -v '^$' "$N1FILE" | grep -qv '^[^:]*:'; then fail "node 1's token file still holds a bare (shared) token"; else pass "a node's token file holds no unrestricted token"; fi
+cmp -s "$TOKEN_FILE" "$MDIR/labdeploy" && pass "this machine's token is now its own machine token" || fail "this machine's token file was not switched"
+has "health says the node accepts no shared token" '"shared_tokens":0' "$(http "$TOKEN_FILE" "$(url 2)/v1/health")"
+eventually "every peer link is up, on the replication token, with no shared token anywhere" 60 links_all 0
+M=$(AIVOICEBUS_ME=labdeploy/agent AIVOICEBUS_URL="$(url 1)" AIVOICEBUS_TOKEN="$(tok)" "$NEW" send --to labdeploy/reader --queue "written with no shared token anywhere" 2>&1); has "a machine sends with its own token" "^sent " "$M"
+eventually "and the record replicates to the last node" 20 bash -c "AIVOICEBUS_ME=labdeploy/reader AIVOICEBUS_URL='$(url "$NN")' AIVOICEBUS_TOKEN='$(tok)' '$NEW' inbox --all | grep -q 'no shared token anywhere'"
+nodectl 3 restart
+eventually "a restarted node comes back with only the replication token to show" 60 links_all 0
+out=$(AIVOICEBUS_URL="$ALLN" AIVOICEBUS_TOKEN="$(tok)" "$NEW" token report 2>&1); has "token report no longer talks of rotating a shared token" "nothing to rotate: no node accepts a shared token" "$out"
+
+section "the other scripts on a mesh with no shared token"
+out=$(deploy/rotate-token.sh add --apply 2>&1); rc=$?
+[ $rc != 0 ] && has "rotate-token refuses: there is no shared token to rotate" "is retired" "$out" || fail "rotate-token add went ahead (exit $rc)"
+[ ! -e "$TOKEN_FILE.next" ] && pass "and made no token" || fail "rotate-token made a new shared token"
+out=$(deploy/make-client-bundle.sh 2>&1); rc=$?
+[ $rc != 0 ] && has "a client bundle without a host is refused (it would carry this machine's own token)" "a bundle is made for one machine" "$out" || fail "make-client-bundle went ahead (exit $rc)"
+out=$(deploy/machine-token.sh add labnew --apply 2>&1); has "a new machine still gets its own token" "labnew has its own token" "$out"
+[ "$(code "$MDIR/labnew" "$(url "$NN")/v1/who")" = 200 ] && pass "and every node takes it" || fail "the new machine token is refused"
+if grep -v '^$' "$N1FILE" | grep -qv '^[^:]*:'; then fail "that roll-out gave the nodes a shared token again"; else pass "and that roll-out gave no node a shared token"; fi
+cp "$NT" "$LAB/node.token"; head -c 48 /dev/zero | tr '\0' 'y' >"$NT"
+before=$(sha256sum "$N1FILE")
+out=$(deploy/install.sh --apply --tokens-only n1 2>&1); rc=$?
+[ $rc != 0 ] && has "a replication token the node does not take is not pushed" "does not take the replication token" "$out" || fail "a stale replication token was pushed (exit $rc)"
+[ "$before" = "$(sha256sum "$N1FILE")" ] && pass "and the node's token file is untouched" || fail "node 1's token file changed"
+cp "$LAB/node.token" "$NT"
+out=$(AIVOICEBUS_URL="$ALLN" AIVOICEBUS_TOKEN="$(tok)" "$NEW" export --out "$LAB/noshared.jsonl" 2>&1); rc=$?
+[ $rc != 0 ] && has "a machine token still cannot take the whole log, and the client says which token can" "observer token" "$out" || fail "a machine token exported the board (exit $rc)"
+out=$(AIVOICEBUS_URL="$ALLN" AIVOICEBUS_TOKEN="$(cat "$OBS")" "$NEW" export --out "$LAB/noshared.jsonl" 2>&1)
+grep -q 'no shared token anywhere' "$LAB/noshared.jsonl" 2>/dev/null && pass "a backup reads the log with the observer token" || fail "export with the observer token: $out"
+
+section "rotating the replication token with no gap"
+out=$(nt rotate --apply); rc=$?
+[ $rc = 0 ] && has "rotate: every node takes the new and the old" "rotated. Every node shows its peers the new replication token" "$out" || { fail "node-token rotate exit $rc"; echo "$out" | tail -20; }
+[ "$(grep -c . "$NT")" = 2 ] && [ "$(sed -n 2p "$NT")" = "$(cat "$LAB/node.token")" ] && pass "the new token comes first, the old one second" || fail "node-token holds $(grep -c . "$NT") line(s)"
+M=$(AIVOICEBUS_ME=labdeploy/agent AIVOICEBUS_URL="$(url 2)" AIVOICEBUS_TOKEN="$(tok)" "$NEW" send --to labdeploy/reader --queue "written while the replication token rotates" 2>&1); has "a send during the rotation works" "^sent " "$M"
+eventually "and replicates" 20 bash -c "AIVOICEBUS_ME=labdeploy/reader AIVOICEBUS_URL='$(url 4)' AIVOICEBUS_TOKEN='$(tok)' '$NEW' inbox --all | grep -q 'replication token rotates'"
+out=$(nt drop-old --apply); rc=$?
+[ $rc = 0 ] && has "drop-old: only the new one is left" "dropped. Every node takes the new replication token only" "$out" || { fail "node-token drop-old exit $rc"; echo "$out" | tail -20; }
+for i in $(seq 1 "$NN"); do [ "$(code "$LAB/node.token" "$(url "$i")/v1/health")" = 401 ] && pass "node $i refuses the old replication token" || fail "node $i still accepts the old replication token"; done
+eventually "every peer link is on the new replication token" 60 links_all 0
+
 echo
 if [ "$FAILED" = 0 ]; then echo "lab passed"; else echo "LAB FAILED"; fi
 exit "$FAILED"

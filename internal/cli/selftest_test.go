@@ -293,7 +293,7 @@ func TestMeshAndDoctorShowAdvertisedFeatures(t *testing.T) {
 	a := meshNode(t, "node-a", "0.9.0", 0, server.NewPeerBoard(nil))
 	pointAt(t, a)
 	code, out, e := run(t, "", "mesh")
-	if code != 0 || !strings.Contains(out, "FEATURES") || !strings.Contains(out, "quarantine,receipts,retract,retract-dry-run") || !strings.Contains(out, "inbox-wait") {
+	if code != 0 || !strings.Contains(out, "FEATURES") || !strings.Contains(out, "quarantine,receipts,replication-token,retract,retract-dry-run") || !strings.Contains(out, "inbox-wait") {
 		t.Fatalf("%d\n%s%s", code, out, e)
 	}
 	_, out, _ = run(t, "", "doctor")
@@ -323,8 +323,8 @@ func TestFeatureListCutsWhatAHostileNodeSendsToTheTable(t *testing.T) {
 	}
 	many = append(many, "evil\x1b[2Jfeature-with-a-very-long-name-that-goes-on-and-on")
 	got := featureList(&msg.Health{Features: many})
-	if parts := strings.Split(got, ","); len(parts) != 25 || parts[24] != "+7 more" {
-		t.Errorf("at most 24 features, and the rest counted: %q", got)
+	if parts := strings.Split(got, ","); len(parts) != 26 || parts[25] != "+6 more" {
+		t.Errorf("at most 25 features, and the rest counted: %q", got)
 	}
 	if got := featureList(&msg.Health{Features: msg.NodeFeatures()}); strings.Contains(got, "more") {
 		t.Errorf("this release's own features all show: %q", got)

@@ -21,9 +21,10 @@ const (
 	incObserver = "observer-0123456789abcdefOBSERVER"
 	incSaved    = "ghp_SaVeD0123456789abcdefghijklmnopqrst"
 	incUnknown  = "sk-unknown-0123456789abcdefghijklmnop"
+	incNode     = "nodes-0123456789abcdefREPLICATION"
 )
 
-var incSecrets = []string{incShared, incMachine, incObserver, incSaved, incUnknown}
+var incSecrets = []string{incShared, incMachine, incObserver, incSaved, incUnknown, incNode}
 
 // fakeDeploy is a deploy/ directory whose scripts only write down how they were called (one
 // line each, to the returned log), print the planted secret if FAKE_ECHO says so, and fail on
@@ -39,7 +40,7 @@ echo "fake $(basename "$0") $*"
 case " $* " in *" --apply "*) [ -z "$FAKE_FAIL_APPLY" ] || exit 1 ;; esac
 exit 0
 `
-	for _, f := range []string{"rotate-token.sh", "machine-token.sh", "install.sh"} {
+	for _, f := range []string{"rotate-token.sh", "machine-token.sh", "install.sh", "node-token.sh"} {
 		if err := os.WriteFile(filepath.Join(dir, f), []byte(script), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -85,6 +86,7 @@ func incidentMesh(t *testing.T) (*store.Store, map[string]string) {
 	for f, v := range map[string]string{
 		"token":                incShared,
 		"observer-token":       incObserver,
+		"node-token":           incNode,
 		"machine-tokens/lap":   incMachine,
 		"credentials/gh/token": incSaved,
 	} {
@@ -103,6 +105,7 @@ func incidentMesh(t *testing.T) (*store.Store, map[string]string) {
 		"shared":   "use this: " + incShared,
 		"machine":  "lap's token " + incMachine,
 		"observer": "dashboard " + incObserver,
+		"node":     "the nodes talk with " + incNode,
 		"secret":   "GH=" + incSaved,
 		"unknown":  "the api key " + incUnknown,
 		"clean":    "nothing secret here",
@@ -144,6 +147,8 @@ func TestIncidentPlansEachKindAndChangesNothing(t *testing.T) {
 		{[]string{"machine", "lap"}, []string{"the machine token of lap leaked", "machine-token.sh revoke lap --apply", "machine-token.sh add lap --apply"},
 			[]string{"machine-token.sh revoke lap"}, ids["machine"]},
 		{[]string{"observer"}, []string{"the observer token leaked", "[you] mv ", "--gen-observer-token"}, nil, ids["observer"]},
+		{[]string{"node"}, []string{"the nodes' replication token leaked", "node-token.sh rotate --apply", "node-token.sh drop-old --apply", "it cannot send, acknowledge or retract"},
+			[]string{"node-token.sh rotate"}, ids["node"]},
 		{[]string{"secret", "gh"}, []string{"the saved credential gh leaked", "[you] revoke gh", "secret rm gh"}, nil, ids["secret"]},
 		{[]string{"message", ids["unknown"]}, []string{"a credential in message " + ids["unknown"], "[you] revoke or rotate", "nobody has read it"}, nil, ids["unknown"]},
 	}
@@ -362,4 +367,67 @@ func TestIncidentRunsOnlyAnAivoicebusCheckoutsDeployScripts(t *testing.T) {
 	if code, out, _ := run(t, "", "incident", "machine", "lap"); code != 0 || !strings.Contains(out, "its dry run now") || len(calls(t, log)) != 1 {
 		t.Fatalf("a checkout's deploy/: %d %q ran %q", code, out, calls(t, log))
 	}
+}
+
+// On a mesh that retired its shared token, ~/.config/aivoicebus/token is this machine's own: `incident
+// shared` must not plan to rotate it (the script would hand it to every node as a shared token).
+func TestIncidentSharedRefusesOnceTheSharedTokenIsRetired(t *testing.T) {
+	incidentMesh(t)
+	_, log := fakeDeploy(t)
+	t.Setenv("AIVOICEBUS_SHARED_RETIRED_FILE", "")
+	if err := os.WriteFile(filepath.Join(config.Dir(), "shared-token-retired"), []byte("retired\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, e := run(t, "", "incident", "shared")
+	if code == 0 || !strings.Contains(e, "retired its shared token") || !strings.Contains(e, "incident node") || strings.Contains(out, "rotate-token.sh") {
+		t.Errorf("%d %q %q", code, out, e)
+	}
+	noSecrets(t, out, e)
+	if got := calls(t, log); len(got) != 0 {
+		t.Errorf("no script may run, not even a dry run: %q", got)
+	}
+}
+
+// With the shared token retired the machine you deploy from holds a machine token, which may not
+// take the whole log: the plan still finds the messages that held the credential, reading the
+// log with the observer token kept beside it.
+func TestIncidentSearchesTheLogWithTheObserverTokenWhenItsOwnMayNot(t *testing.T) {
+	s, _ := store.Open(t.TempDir(), "n1")
+	s.SetSendLimit(1 << 20)
+	own := "imac-" + strings.Repeat("d", 27)
+	ts, err := server.ParseTokens("+node:" + incNode + "\nimac:" + own + "\nlap:" + incMachine + "\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(server.NewHandler(s, "", server.WithTokenSet(ts), server.WithObserverToken(incObserver)))
+	t.Cleanup(srv.Close)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("AIVOICEBUS_URL", srv.URL)
+	t.Setenv("AIVOICEBUS_TOKEN", own)
+	for _, k := range []string{"AIVOICEBUS_TOKEN_FILE", "AIVOICEBUS_MACHINE_TOKENS_DIR", "AIVOICEBUS_AGENT", "AIVOICEBUS_LABELS", "AIVOICEBUS_NODE_TOKEN_FILE"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("AIVOICEBUS_ME", "imac/person")
+	t.Chdir(t.TempDir())
+	conf := filepath.Join(home, ".config", "aivoicebus")
+	for f, v := range map[string]string{"token": own, "observer-token": incObserver, "node-token": incNode, "machine-tokens/lap": incMachine} {
+		p := filepath.Join(conf, f)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(v+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	held, err := s.Send(msg.Message{From: "lap/claude.a1", To: "box/codex.b2", Body: "lap's token " + incMachine})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeDeploy(t)
+	code, out, e := run(t, "", "incident", "machine", "lap")
+	if code != 0 || !strings.Contains(out, held.ID) || !strings.Contains(out, "found in the log") || strings.Contains(out, "could not search") {
+		t.Errorf("the message that held it is found with the observer token: %d\n%s\n%s", code, out, e)
+	}
+	noSecrets(t, out, e)
 }

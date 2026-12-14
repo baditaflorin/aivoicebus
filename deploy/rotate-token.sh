@@ -18,7 +18,12 @@
 # deploy/make-client-bundle.sh). A machine still on the old token stops working the moment
 # `retire` lands, so run `status` first and retire only when you are ready for that.
 #
-# Why three steps: a node authenticates to its peers with the FIRST token in its file.
+# Getting rid of the shared token altogether, not replacing it, is deploy/node-token.sh (add, then
+# retire-shared): the nodes then reach each other with a replication token of their own.
+#
+# Why three steps: a node without a replication token authenticates to its peers with the FIRST
+# unrestricted token in its file, and a node with one falls back to that for a peer that does not
+# take it.
 # `add` writes "old, new" so nothing changes yet; `promote` writes "new, old", so every node
 # speaks the new token while still accepting the old one from machines not yet moved; only
 # then does `retire` write "new" alone. At every step every node accepts what every other
@@ -47,6 +52,14 @@ APPLY=0
 for a in "$@"; do case "$a" in --apply) APPLY=1 ;; *) usage ;; esac; done
 [ "$CMD" != --check ] || [ "$APPLY" = 0 ] || usage # read-only: there is nothing to apply
 [ -s "$TOKEN_FILE" ] || { echo "no token at $TOKEN_FILE" >&2; exit 1; }
+# A mesh that retired its shared token (deploy/node-token.sh retire-shared) has none to rotate, and
+# $TOKEN_FILE is this machine's own token then: rotating it would give it to every node as a shared one.
+if shared_retired; then
+  case "$CMD" in
+    status | --check) echo "the shared token of this mesh is retired ($SHARED_RETIRED_FILE): nothing to rotate. The nodes' own token: deploy/node-token.sh status (rotate, drop-old); a machine's: deploy/machine-token.sh"; exit 0 ;;
+    add | promote | retire) echo "the shared token of this mesh is retired ($SHARED_RETIRED_FILE): there is none to rotate, and $TOKEN_FILE is this machine's own token. Nothing was changed. The nodes' own token is rotated with deploy/node-token.sh rotate, a machine's replaced with deploy/machine-token.sh revoke and add." >&2; exit 1 ;;
+  esac
+fi
 
 # status prints one line per node: which of the two tokens it accepts, and sets the counts.
 OLD_OK=0; NEW_OK=0; REACHED=0; DOWN=0
