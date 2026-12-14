@@ -44,7 +44,9 @@ func takeColour(args []string) ([]string, term.Mode, error) {
 // never for the hooks, the MCP server or a command run in an agent's session, whatever is set, because
 // a model reads those. Everything else is unchanged: a pipe, a file and a test get the plain text.
 func withColour(command string, mode term.Mode, s Streams) Streams {
-	if agentReader(command) || !term.Enabled(mode, os.Getenv, term.IsTerminal(s.Out)) {
+	// `after` hands its stdout to the command it runs as it is: a wrapper would make it a pipe, and the command would
+	// stop seeing a terminal (no colour, no progress bar)
+	if command == "after" || agentReader(command) || !term.Enabled(mode, os.Getenv, term.IsTerminal(s.Out)) {
 		return s
 	}
 	s.Out = term.Wrap(s.Out)

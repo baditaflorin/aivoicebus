@@ -25,6 +25,7 @@ var helpTopics = []struct{ name, summary string }{
 	{"owner", "who answers for a subject (a VM, a service, a database): `owner set` records it, `owner get` says who a message reaches, and `send --to owner:SUBJECT`, `task owner:SUBJECT` and `ask owner:SUBJECT` use it"},
 	{"quiet", "set quiet hours for non-urgent messages"},
 	{"sound", "tap this Mac's trackpad when a message is sent, arrives (a task, urgent, done, ended, stuck, or something that waits for you) or is taken back, in the pitch of the machine it came from, with the speakers muted, or play a system sound where there is no haptic trackpad (off until `sound on`; macOS): on, off, toggle, setup, test, set EVENT PATTERN, level, output, focus, voices, list"},
+	{"after", "run a command, or wait for a pull request's checks (`after --pr 12`), and tap the trackpad when it ends: `passed` or `failed`, so you can look away from a long job (a build, a test run, 10 to 40 minutes) and be told by feel; nothing under 10s taps; the command runs as typed and its exit code is kept: `after -- make test`"},
 	{"listen", "tap the trackpad for mail as it arrives with no session open (the `received` tap, in real time): `listen install` keeps a launchd agent running; opt-in, off until `sound on`; reads only, never acknowledges or sends"},
 	{"serve", "run a node (loopback by default; see --addr)"},
 	{"join", "connect this machine to an existing mesh"},

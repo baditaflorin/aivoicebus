@@ -58,10 +58,15 @@ const (
 	// decides, see client/sound.go). It is what lets agents talk on a laptop all day without the person feeling
 	// every word, while what matters to them keeps its own event at its own strength.
 	Local Event = "local"
+	// The end of a job the person started and looked away from (`aivoicebus after`): this machine's own, so no
+	// sender's voice and never `done` or `stuck`, which are what other sessions say and which the person may
+	// silence or hear in a pitch of their own.
+	Passed Event = "passed" // a command or a pull request's checks run by `after` ended well
+	Failed Event = "failed" // ... ended badly: a non-zero exit, a signal, a command that did not start, a failed check
 )
 
 // Events lists every event, in the order a person feels them in `sound test`.
-var Events = []Event{Sent, Received, Retracted, Task, Urgent, Escalated, Approval, Ended, Stuck, Done, Local}
+var Events = []Event{Sent, Received, Retracted, Task, Urgent, Escalated, Approval, Ended, Stuck, Done, Local, Passed, Failed}
 
 // whens says when each event taps, for `sound list`.
 var whens = map[Event]string{
@@ -76,6 +81,8 @@ var whens = map[Event]string{
 	Stuck:     "an agent says it is stuck",
 	Done:      "a conversation reached done",
 	Local:     "sessions of this Mac write to each other: a send to this Mac alone, or mail from another session here (very faint)",
+	Passed:    "a command or a pull request's checks run with `after` ended well",
+	Failed:    "a command run with `after` failed or did not start, or a pull request's checks did",
 }
 
 // When says in a few words when e taps.
@@ -83,7 +90,7 @@ func (e Event) When() string { return whens[e] }
 
 // Arrives reports whether e is something that came from another session, so it carries its sender's voice. Local
 // is both: tapped for a send it has no voice (nothing came), for an arrival it has this machine's own.
-func (e Event) Arrives() bool { return e != Sent && e != Retracted }
+func (e Event) Arrives() bool { return e != Sent && e != Retracted && e != Passed && e != Failed }
 
 // Some events are meant to be fainter or sparser than the rest. These tables are where that is said, per event,
 // so no pattern, no caller and no test hides a number of its own: an event that is not listed taps at the saved
@@ -185,6 +192,8 @@ var presets = []Pattern{
 	// The shortest and highest thing the motor does on its own: 8 ms (a tick is 12), the table's highest tone, a soft thump
 	// under it. The event it is for (Local) also taps it at a third of the saved level.
 	{"pat", "one very short, faint, high tick", []string{"0.2,3:2200,0.4,8"}},
+	{"cheer", "two quick taps on one note, then a high, longer ring", []string{"0.3,6:1500,0.5,12", "wait:55", "0.3,6:1500,0.5,12", "wait:55", "0.3,6:2200,0.5,70"}},
+	{"clunk", "a heavy low thump, a pause, then a lower, longer one", []string{"0.3,14:200,0.7,50", "wait:130", "0.3,14:110,0.7,90"}},
 }
 
 // Which pattern an event has when the person chose none: a light tap out, two rising taps in, and a
@@ -195,7 +204,7 @@ var presets = []Pattern{
 var defaults = map[Event]string{
 	Sent: "tick", Received: "double", Retracted: "fall",
 	Task: "rise", Urgent: "buzz", Escalated: "thud", Approval: "knock", Ended: "settle", Stuck: "rattle", Done: "chime",
-	Local: "pat",
+	Local: "pat", Passed: "cheer", Failed: "clunk",
 }
 
 // Presets lists the patterns a setting can name.

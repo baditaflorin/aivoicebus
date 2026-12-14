@@ -114,6 +114,7 @@ func init() {
 		"incident":    incidentCmd,
 		"state":       stateCmd,
 		"share":       shareCmd,
+		"after":       afterCmd,
 	}
 }
 
@@ -130,6 +131,7 @@ func Run(args []string, s Streams) int {
 		fmt.Fprintln(s.Err, "error:", err)
 		return exitCode(err)
 	}
+	launchEnv = os.Environ() // what `after` hands its command: the environment as typed, before the settings file adds to it
 	config.LoadEnvFile()
 	client.SetRelease(version.Release) // every request says which release this machine runs (aivoicebus fleet)
 	if len(args) < 1 {

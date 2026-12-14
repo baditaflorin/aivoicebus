@@ -35,11 +35,13 @@ type soundStatusJSON struct {
 		Voice   string  `json:"voice"`
 		Pitch   float64 `json:"pitch"`
 	} `json:"voice"`
-	Events []struct {
-		Event   string `json:"event"`
-		Pattern string `json:"pattern"`
-		Chosen  bool   `json:"chosen"`
-	} `json:"events"`
+	Events []soundEventJSON `json:"events"`
+}
+
+type soundEventJSON struct {
+	Event   string `json:"event"`
+	Pattern string `json:"pattern"`
+	Chosen  bool   `json:"chosen"`
 }
 
 func soundJSON(t *testing.T) soundStatusJSON {
@@ -50,6 +52,18 @@ func soundJSON(t *testing.T) soundStatusJSON {
 		t.Fatalf("sound --json: code %d, %q %q", code, out, e)
 	}
 	return st
+}
+
+// soundRow is the row of event name in a `sound --json` status: found by its name, never by its place in the list.
+func soundRow(t *testing.T, st soundStatusJSON, name string) soundEventJSON {
+	t.Helper()
+	for _, e := range st.Events {
+		if e.Event == name {
+			return e
+		}
+	}
+	t.Fatalf("no row for %s in %+v", name, st.Events)
+	return soundEventJSON{}
 }
 
 func TestSoundIsOffUntilTheyTurnItOnAndOffAgain(t *testing.T) {
@@ -241,7 +255,8 @@ func TestEveryEventIsInTheStatusTableAndCanBeSetSilencedAndPutBack(t *testing.T)
 	want := map[string]string{
 		"sent": "tick", "received": "double", "retracted": "fall",
 		"task": "rise", "urgent": "buzz", "escalated": "thud", "approval": "knock", "ended": "settle", "stuck": "rattle", "done": "chime",
-		"local": "pat",
+		"local":  "pat",
+		"passed": "cheer", "failed": "clunk",
 	}
 	st := soundJSON(t)
 	if len(st.Events) != len(want) {
@@ -293,7 +308,7 @@ func TestEveryEventIsInTheStatusTableAndCanBeSetSilencedAndPutBack(t *testing.T)
 			t.Errorf("%s is missing from the error %q, the usage %q or the list %q", ev, e, usage, list)
 		}
 	}
-	for _, p := range []string{"knock", "settle", "chime", "rattle", "pat"} {
+	for _, p := range []string{"knock", "settle", "chime", "rattle", "pat", "cheer", "clunk"} {
 		if !strings.Contains(list, p+" ") {
 			t.Errorf("the new pattern %s is not listed", p)
 		}
@@ -407,8 +422,8 @@ func TestLocalIsAnEventLikeTheOthersAndSaysItIsFainter(t *testing.T) {
 	if code, out, e := run(t, "", "sound", "set", "local", "tick"); code != 0 || !strings.Contains(out, "local: tick") {
 		t.Fatalf("%d %q %q", code, out, e)
 	}
-	if st := soundJSON(t); st.Events[len(st.Events)-1].Event != "local" || st.Events[len(st.Events)-1].Pattern != "tick" || !st.Events[len(st.Events)-1].Chosen {
-		t.Fatalf("%+v", st.Events)
+	if r := soundRow(t, soundJSON(t), "local"); r.Pattern != "tick" || !r.Chosen {
+		t.Fatalf("%+v", r)
 	}
 	if code, _, _ := run(t, "", "sound", "set", "LOCAL", "off"); code != 0 {
 		t.Fatal(code)
@@ -419,8 +434,8 @@ func TestLocalIsAnEventLikeTheOthersAndSaysItIsFainter(t *testing.T) {
 	if code, _, _ := run(t, "", "sound", "set", "local", "default"); code != 0 {
 		t.Fatal(code)
 	}
-	if st := soundJSON(t); st.Events[len(st.Events)-1].Pattern != "pat" || st.Events[len(st.Events)-1].Chosen {
-		t.Fatalf("default puts pat back: %+v", st.Events)
+	if r := soundRow(t, soundJSON(t), "local"); r.Pattern != "pat" || r.Chosen {
+		t.Fatalf("default puts pat back: %+v", r)
 	}
 	if runtime.GOOS != "darwin" {
 		if code, _, e := run(t, "", "sound", "test", "local"); code != exitUsage || !strings.Contains(e, "macOS only") {

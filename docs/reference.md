@@ -2093,7 +2093,7 @@ calls.) A Mac on a hard desk is louder than one on a lap.
     aivoicebus sound voices [on|off]    # each sending machine's pitch: which machine has which; on by default
     aivoicebus sound voices test [MACHINE...]   # tap `received` in each machine's voice (or the named ones)
     aivoicebus sound list               # the patterns (tick, tock, double, rise, fall, thud, buzz, knock, settle, chime,
-                                        # rattle, pat) and when each event taps
+                                        # rattle, pat, cheer, clunk) and when each event taps
 
 A person who wants to feel the bus works turns this on once, at a terminal. Nothing is on by default, and a node, a
 worker host or CI that nobody turned it on for stays still.
@@ -2111,6 +2111,10 @@ worker host or CI that nobody turned it on for stays still.
 | `stuck` | an agent said it is stuck (`aivoicebus stuck`: the copy for the person, a request for help to a peer, a thread moved to `stuck`) | `rattle`: three quick low taps on one note |
 | `done` | a conversation reached `done` (a thread moved to the `done` state by whoever took it) | `chime`: a light tap, then a higher, longer ring |
 | `local` | sessions of this machine talk among themselves: a send addressed to this machine alone, or mail from another session of this machine (see local chatter below) | `pat`: one very short (8 ms), high, faint tick, at 35% of the saved level |
+| `passed` | a command run with [`after`](#after-a-long-job-tells-you-when-it-ends) ended with exit 0, or a pull request's checks all passed | `cheer`: two quick taps on one note, then a high, longer ring |
+| `failed` | a command run with `after` ended with another exit code, was killed by a signal or did not start, or a pull request's checks failed, were cancelled or timed out | `clunk`: a heavy low thump, a pause, then a lower, longer one |
+
+The last two are not messages: they are the end of a job you started yourself (`after`, below), so they come from this machine, have no sender and no voice, and do not take part in the order that follows.
 
 A message is of the first event in this order that fits it: `escalated`, `stuck`, `approval`, `task`, `urgent`, `done`,
 `ended`, and `received` for the rest; then, if it is one of `received`, `task`, `done` and `ended` and comes from another
@@ -2171,7 +2175,7 @@ change, silence or put back with `sound set EVENT PATTERN|off|default`, and ever
 - **Audio only, for a Mac with no haptic trackpad.** An iMac or a Mac mini has no Force Touch motor (a Magic Mouse has none either: only a
   built-in Force Touch trackpad or a Magic Trackpad does). `sound output speaker` plays, for each pattern, the macOS system
   sound that stands for it (`tick` Pop, `tock` Tink, `double` Glass, `rise` Hero, `fall` Funk, `thud` Basso, `buzz` Sosumi,
-  `knock` Morse, `settle` Purr, `chime` Ping, `rattle` Frog, and `pat` Pop again, played at a third of the volume) with `afplay`, which every Mac has and which needs no developer
+  `knock` Morse, `settle` Purr, `chime` Ping, `rattle` Frog, `cheer` Bottle, `clunk` Blow, and `pat` Pop again, played at a third of the volume) with `afplay`, which every Mac has and which needs no developer
   tools and no helper. The speakers play each event's sound but not its sender's voice: a voice is a pitch moved through the
   motor's tones, and a system sound has no tones to move, so with `both` the trackpad is voiced and the speakers are not. The default, `auto`, uses the trackpad where
   the helper finds one that works and the speakers where it does not (it asks the helper, and a process that stays up asks
@@ -2292,6 +2296,73 @@ while `update --auto` is on, as the worker does.
 twice for one message; the second says so and ends. The node list and token are read where the hooks read them
 (`~/.config/aivoicebus/env` and `token`), not copied into the agent's file, so a changed node list reaches it when it restarts
 (`aivoicebus listen install` restarts it now). The state `listen status` shows is the small file `~/.config/aivoicebus/listen-state`.
+
+### `after`: a long job tells you when it ends
+
+You start a build, a test run or a pull request's checks, and look away for ten or forty minutes. `after` taps the
+trackpad when it ends (the `passed` pattern for good news, `failed` for bad), so you are told by feel, from across the
+desk, with the Mac muted. It is for the person at the Mac: nothing is sent to the mesh and no node is asked, and no
+paid API is called.
+
+    aivoicebus after -- make test                       # run it as typed; tap when it ends
+    aivoicebus after --threshold 30s -- npm run build   # make no tap for anything that ends within 30s (default 10s)
+    aivoicebus after --always -- sleep 3                # tap whatever the time
+    aivoicebus after --quiet -- ./deploy.sh             # print nothing of its own
+    aivoicebus after --pr 12                            # wait for the checks of PR 12 (of the repository the current directory is in), then tap
+    aivoicebus after --pr                               # the same for the pull request of the branch you are on
+    aivoicebus after --pr 12 --repo OWNER/NAME --timeout 90m   # another repository, and give up after 90 minutes
+
+(`run` and `watch` are other commands, for named worker commands and for notifications: `after` is a third thing.)
+
+**The command is run exactly as typed.** Everything after the first `--` is the command and its arguments, run
+directly with no shell in between (use `after -- sh -c '...'` when you want one), with this process's stdin, stdout and
+stderr handed to it as they are, so it still sees a terminal where you are at one (colour, progress bars) and no
+pseudo-terminal is made. `after`'s own exit code is the command's: 128 plus the signal number when a signal killed it, 127
+when it was not found and 126 when it was found but could not be run, as a shell says. It is run with the environment
+`after` was started with, before `~/.config/aivoicebus/env` adds its settings. The signals sent to `after` (`kill`
+and a hangup, `SIGUSR1/2`, and ^C when no terminal is there to deliver it) are passed on to the command. At a terminal, ^C
+and ^\ are not passed on, because the terminal has already given them to the command, and a second ^C is a harder stop
+than you asked for. If the command dies of ^C, `after` ends the same way, so a shell loop around it stops on ^C as it would for the command itself.
+
+**When it taps.** Both ends go through the same call as every other tap, so they are silent wherever the others are: the
+master switch, quiet hours, a macOS Focus, an event set to `off` (`sound set passed off`), the output setting and the
+level. Where sounds are off `after` is just a wrapper that runs the command. It prints one line to stderr that says
+what it did, and why not when it did not (`--quiet` for none):
+
+    aivoicebus after: exit 0 after 12m4s: tapped passed
+    aivoicebus after: exit 3 after 25s: tapped failed
+    aivoicebus after: killed by signal 9 (killed) after 3m2s: tapped failed
+    aivoicebus after: could not start nosuch (exec: "nosuch": executable file not found in $PATH): tapped failed
+    aivoicebus after: exit 0 after 2.3s: no tap, it took under 10s (--always taps anyway)
+    aivoicebus after: exit 0 after 12m4s: no tap, sounds are off (aivoicebus sound on)
+    aivoicebus after: exit 130 after 40s: no tap, it was stopped by a signal sent to this process (interrupt) (--always taps anyway)
+
+- **A quick command makes no tap** (`--threshold`, default 10 seconds): someone watching it needs none, and `after` adds nothing
+  to it but a line. A command that could not start has no time to judge by, so it taps at once.
+- **A signal that killed it taps `failed`**, like a non-zero exit, once the command has run past the threshold.
+- **One you stopped makes no tap.** If the signal that ended it (^C, `kill`) was sent to `after` itself, you are there and did it; `--always` taps anyway.
+- **`passed` and `failed` are events of their own**, not `done` and `stuck`: those say what another session reported, are felt
+  in its machine's voice, and you may have silenced them because agents finish all day. A build that passed is not an agent that is stuck.
+  `sound set passed|failed PATTERN|off|default` changes them like any event.
+
+**Pull requests: `after --pr [N] [--repo OWNER/NAME]`.** It waits with your own `gh`, already logged in
+(`gh pr checks --json name,state,bucket`): `after` reads, keeps and prints no token (`gh` says what it says; anything that
+looks like a token is left out of what is shown, and nothing is put on `gh`'s command line). It looks every 25 seconds
+(`--interval`, not under 10), waits twice as long after each error in a row, up to five minutes, and at least two minutes after a
+rate limit, then looks as before once a look works. It stops looking at the first error that retrying cannot mend (`gh` missing,
+not logged in, no such pull request, a `gh` too old to say which checks passed) and says what to do. When every check has ended it taps `passed` if all of them
+passed (a skipped one is not a failure) and `failed` if any failed or was cancelled, and exits 0 or 1 (a check that failed
+does not end the wait early: it waits for the rest, as asked). On a terminal it draws one line of progress on stderr
+(`PR 12: 3 of 7 checks finished (1 failed), 4 pending · 5m12s`); nowhere else. The number may be a pull request's URL, and with
+no number it is the pull request of the branch you are on (run it from inside the repository).
+
+- **A hard maximum** (`--timeout`, default 4 hours): then it taps `failed` and exits 6, with how many checks were still pending.
+- **Checks that never start.** This repository's Woodpecker checks can stay `pending` for ever when its queue is stuck: GitHub shows
+  them as pending whether the pipeline waits or runs, so `after` cannot tell a long build from a stuck queue. After 30 minutes in which
+  nothing changed and no check was reported as running, it says so (and again every 30 minutes), and `--timeout` is how to bound the wait.
+- **No checks at all.** Checks appear a little after a push, so none is waited for; after 3 minutes with none it taps `failed` and exits 3.
+- **^C** ends the wait with no tap and exit 130.
+- The same threshold applies: checks that were already done when you asked tap nothing unless `--always`.
 
 ## Colour in the terminal
 
