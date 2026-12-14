@@ -7,6 +7,7 @@ import (
 	"github.com/baditaflorin/aivoicebus/internal/client"
 	"github.com/baditaflorin/aivoicebus/internal/config"
 	"github.com/baditaflorin/aivoicebus/internal/msg"
+	"github.com/baditaflorin/aivoicebus/internal/needs"
 	"github.com/baditaflorin/aivoicebus/internal/release"
 	"github.com/baditaflorin/aivoicebus/internal/version"
 )
@@ -77,7 +78,4 @@ func noteTold(me string, ms []msg.Message) {
 
 // updateDone reports whether m is a `fleet update` task (msg.UpdateTaskRelease) for a release this
 // machine already runs: it asked for what is done, so it is not the person's any more.
-func updateDone(m msg.Message) bool {
-	v := msg.UpdateTaskRelease(m)
-	return v != "" && release.ValidVersion(version.Release) && !release.Newer(v, version.Release)
-}
+func updateDone(m msg.Message) bool { return needs.UpdateDone(m, version.Release) }

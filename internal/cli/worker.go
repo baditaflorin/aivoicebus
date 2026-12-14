@@ -386,6 +386,10 @@ func answerApproval(word string, args []string, s Streams) error {
 	if err := sendWith([]string{"--re", req.ID, "--ack", msg.ApprovalBody(word, sig)}, s, true); err != nil {
 		return err
 	}
+	// Decided: it no longer waits for the person. The reply above marks it read for this session; the
+	// person's own inbox is what `answer`, `status`, the hooks and `needs` read, so mark it there too
+	// (the way `answer` does).
+	_ = c.Ack(req.ID, msg.HumanOf(identity.Me()))
 	config.Audit(identity.Me(), word, "approval request "+req.ID+" from "+req.From)
 	return nil
 }

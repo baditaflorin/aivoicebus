@@ -22,7 +22,7 @@ var notifyPerson = func(n int) {
 	if runtime.GOOS != "darwin" {
 		return
 	}
-	text := fmt.Sprintf("%d new task(s) wait for you, the person on this machine. In your own terminal: aivoicebus status", n)
+	text := fmt.Sprintf("%d new task(s) wait for you, the person on this machine. In your own terminal: aivoicebus needs", n)
 	cmd := exec.Command("osascript", "-e", "on run argv", "-e", `display notification (item 1 of argv) with title "aivoicebus"`, "-e", "end run", text)
 	detach(cmd)
 	if cmd.Start() == nil {

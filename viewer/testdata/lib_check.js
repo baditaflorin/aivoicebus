@@ -78,6 +78,16 @@ const parse = [
   ["#view/traffic/window/%3Cscript%3E", { ...none, view: "traffic" }],
   ["#view/traffic/frob/1/window/7d", { ...none, view: "traffic" }], // an unknown segment ends what is understood
   ["#view", none],
+  // the needs page: its own whitelisted view, no window
+  ["#view/needs", { ...none, view: "needs" }],
+  ["#view/needs?hidden=1", { ...none, view: "needs", hidden: true }],
+  ["#session/h%2Fclaude.1/view/needs", { ...none, session: "h/claude.1", view: "needs" }],
+  ["#view/needs/view/traffic", { ...none, view: "needs" }], // first wins
+  ["#view/traffic/view/needs", { ...none, view: "traffic" }],
+  ["#view/NEEDS", none],
+  ["#view/needs%00", none],
+  ["#view/needs%2Fwindow%2F7d", none],
+  ["#view/<script>needs", none],
   [null, none],
   [undefined, none],
   [42, none],
@@ -108,6 +118,10 @@ const fmt = [
   [{ view: "board", window: "7d" }, ""],
   [{ view: "<script>" }, ""],
   [{ session: "h/claude.1", thread: "abc123", view: "traffic", window: "24h" }, "#session/h%2Fclaude.1/thread/abc123/view/traffic/window/24h"],
+  [{ view: "needs" }, "#view/needs"],
+  [{ view: "needs", window: "7d" }, "#view/needs"], // a window means nothing on the needs page
+  [{ view: "needs", hidden: true }, "#view/needs?hidden=1"],
+  [{ view: "Needs" }, ""],
 ];
 for (const [s, want] of fmt) eq(lib.formatHash(s), want, "format " + JSON.stringify(s).slice(0, 60));
 
@@ -117,7 +131,7 @@ for (const [raw] of parse) {
   eq(lib.formatHash(lib.parseHash(once)), once, "fixed point " + String(raw).slice(0, 40));
   eq(/[<>"'`\s]/.test(once), false, "no markup characters in " + once);
 }
-for (const s of [none, { ...none, thread: "abc123" }, { ...none, session: "h/claude.1", thread: "abc123", hidden: true }, { ...none, hidden: true }, { ...none, view: "traffic" }, { ...none, view: "traffic", window: "7d", hidden: true }]) {
+for (const s of [none, { ...none, thread: "abc123" }, { ...none, session: "h/claude.1", thread: "abc123", hidden: true }, { ...none, hidden: true }, { ...none, view: "traffic" }, { ...none, view: "traffic", window: "7d", hidden: true }, { ...none, view: "needs" }, { ...none, view: "needs", hidden: true }]) {
   eq(lib.parseHash(lib.formatHash(s)), s, "round trip " + JSON.stringify(s));
 }
 
@@ -235,5 +249,17 @@ for (const w of golden.windows) {
   eq(sum(t).senders, w.senders.map((r) => r.host + ":" + r.sent + "/" + (r.unread || 0) + "/" + (r.withdrawn || 0)).sort(), "golden " + w.key + " senders");
 }
 eq(golden.windows.map((w) => w.key), lib.WINDOWS, "the windows the page knows are the windows the server counts");
+
+// the needs page: the ages it keeps moving between two requests are read as `aivoicebus needs` reads
+// them (the table is internal/needs TestWithinSummaryAndAge's), and a page script publishes AVNeeds
+// without touching the DOM when it is loaded
+require("../ui/needs.js");
+const needsPage = /** @type {any} */ (globalThis).AVNeeds;
+for (const [sec, want] of [[0, "0s"], [45, "45s"], [59, "59s"], [60, "1m"], [3599, "59m"], [3600, "1h00m"], [8040, "2h14m"], [86399, "23h59m"], [86400, "1d0h"], [3 * 86400 + 4 * 3600, "3d4h"]]) {
+  eq(needsPage.age(sec), want, "needs age " + sec);
+}
+eq(needsPage.age(-5), "0s", "a negative age");
+eq(needsPage.age("x"), "0s", "a non-number age");
+eq(typeof needsPage.refresh, "function", "needs page refresh");
 
 console.log("ok " + n);

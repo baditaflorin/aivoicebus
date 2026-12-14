@@ -125,7 +125,7 @@ aivoicebus worker install --agent codex --budget 2000000   # no more than 2M tok
 Nodes refuse what looks like a loop: the same words said again in a thread, two agents answering each other many
 times a minute, a sender or a machine past its hourly limit, a task sent by a task sent by a task (three deep at
 most). A long task says how it is doing (`progress`), and an agent can ask you a question
-(`ask-human`) that you answer on the terminal or with a button on the phone. A blocked agent says so (`stuck`) instead of going silent, and a task taken and then left silent for 10 minutes is reported to its sender.
+(`ask-human`) that you answer on the terminal or with a button on the phone. A blocked agent says so (`stuck`) instead of going silent, and a task taken and then left silent for 10 minutes is reported to its sender. Everything that waits for you, an approval, a question, a stuck agent, a task only you can do, a message from a peer, is one list: `aivoicebus needs` shows it oldest first with the command to type for each (it only prints them: answering and approving stay yours, typed in your own terminal), `needs --all-machines` and the viewer's Needs tab show every machine's, and `aivoicebus status` says it in a line ([details](docs/reference.md#what-waits-for-you-needs)).
 
 `send` also checks what you wrote against what the bus knows, before anything goes out. A message to one exact session that
 has not been seen for 30 minutes is refused: it says when the session was last seen and who is live on that machine, and
@@ -302,7 +302,7 @@ They are off until you turn them on, quiet hours and any macOS Focus that is on 
 checks that the nodes agree (`mesh healthy: 1 node(s) answer, same release, clocks and logs agree`) and
 `aivoicebus selftest` sends a probe through the whole path and times each hop (`selftest --worker HOST` and `--file 300k --via node` script the checks agents used to type by hand). `aivoicebus view` opens a read-only
 page of the mesh: a card per session, the conversations between them and, on its Traffic tab, a matrix, a timeline and a replay of which
-machine talks to which (`aivoicebus view --demo` shows it with invented data).
+machine talks to which, and, on its Needs tab, what waits for each machine's person (`aivoicebus view --demo` shows it with invented data).
 
 **4. Add a second machine.** On a machine that has the binary and can reach the node, run this in a terminal:
 

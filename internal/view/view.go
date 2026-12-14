@@ -90,6 +90,26 @@ func Subject(ms []msg.Message) string {
 	return ""
 }
 
+// Shown is the text a reader is given of m in place of its body, and whether it is one: the body
+// itself, or the sentence that says it is held from agents (when the screen holds it back) or
+// sealed for another machine. It is the one place that decides, so every display agrees.
+func Shown(m msg.Message) (text string, replaced bool) {
+	text = sealedText(m)
+	return text, text != m.Body
+}
+
+// Gist is the first line of what a reader is shown of m (Shown, an attachment link rendered
+// away, sanitised): on one line, cut to at most n runes. "" for a body with no text.
+func Gist(m msg.Message, n int) string {
+	text, _ := Shown(m)
+	for _, line := range strings.Split(sanitise(attach.Render(m.ID, text)), "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			return OneLine(line, n)
+		}
+	}
+	return ""
+}
+
 // Brief is Messages with every body cut to at most maxBody runes, for places
 // where each token counts (an agent's session start). A cut body says how to
 // read the rest.
@@ -463,7 +483,7 @@ const (
 
 // PersonWaiting is what the hooks print when messages meant for the person on this machine wait (ms,
 // each msg.PersonOnly, the one to name first): a line for each of the first PersonLinesShown, then
-// "+N more". "" when ms is empty. See PersonLine.
+// "+N more" that points at `aivoicebus needs`, which lists them all. "" when ms is empty. See PersonLine.
 func PersonWaiting(ms []msg.Message) string {
 	if len(ms) == 0 {
 		return ""
@@ -471,7 +491,7 @@ func PersonWaiting(ms []msg.Message) string {
 	var lines []string
 	for i, m := range ms {
 		if i == PersonLinesShown {
-			lines = append(lines, fmt.Sprintf("[aivoicebus] +%d more for the user: aivoicebus status", len(ms)-PersonLinesShown))
+			lines = append(lines, fmt.Sprintf("[aivoicebus] +%d more for the user: aivoicebus needs", len(ms)-PersonLinesShown))
 			break
 		}
 		lines = append(lines, PersonLine(m))

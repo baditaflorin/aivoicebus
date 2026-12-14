@@ -26,6 +26,7 @@ const (
 	exitTimeout     = 6 // `wait` (or --wait): nothing arrived in the time given
 	exitLeaseHeld   = 7 // `lease run`: the lease is someone else's, so the command did not run
 	exitUnseen      = 8 // `send --reply-by`: the deadline passed and nobody had read the message: silence is not consent
+	exitWaiting     = 9 // `needs --check`: something waits for the person; a script acts on it without parsing, and it is no failure
 )
 
 // exitReplaced is `worker`'s code when its binary was replaced: a service restarts it (EX_TEMPFAIL).

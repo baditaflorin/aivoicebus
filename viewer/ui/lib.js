@@ -10,6 +10,7 @@
 //   #session/<me>/thread/<id>         both
 //   #view/traffic                     the machine-by-machine traffic page instead of the board
 //   #view/traffic/window/<1h|24h|7d>  and the span its matrix and replay cover
+//   #view/needs                       what waits for a person, on every machine
 //   <any of the above>?hidden=1       the probe and test sessions shown
 //
 // This is the same grammar as the hub's route.ts (#messages/thread/<id>, #messages/session/<me>), minus
@@ -68,7 +69,7 @@
       const val = decode(segs[i + 1]);
       if (key === "thread" && !out.thread && validThread(val)) out.thread = /** @type {string} */ (val);
       else if (key === "session" && !out.session && validMe(val)) out.session = /** @type {string} */ (val);
-      else if (key === "view" && !out.view && val === "traffic") out.view = "traffic";
+      else if (key === "view" && !out.view && (val === "traffic" || val === "needs")) out.view = /** @type {string} */ (val);
       else if (key === "window" && !out.window && WINDOWS.includes(/** @type {string} */ (val))) out.window = /** @type {string} */ (val);
       else if (key !== "thread" && key !== "session" && key !== "view" && key !== "window") break; // an unknown segment ends what we understand
     }
@@ -86,6 +87,8 @@
     if (s.view === "traffic") {
       parts.push("view", "traffic");
       if (WINDOWS.includes(/** @type {string} */ (s.window))) parts.push("window", /** @type {string} */ (s.window));
+    } else if (s.view === "needs") {
+      parts.push("view", "needs");
     }
     const query = s.hidden ? "?hidden=1" : "";
     const path = parts.join("/");
