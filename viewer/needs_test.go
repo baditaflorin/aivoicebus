@@ -327,3 +327,28 @@ func TestTheNeedsPageCannotAnswerApproveOrDeny(t *testing.T) {
 		t.Errorf("the needs panel of index.html has a control:\n%s", view)
 	}
 }
+
+// A list kept for the minute is aged to the moment it is asked for: what waited 10 seconds waited
+// 40 when asked 30 seconds later, and the summary says so.
+func TestAKeptNeedsListIsAgedToNow(t *testing.T) {
+	s, url := mesh(t)
+	if _, err := s.Send(msg.Message{From: "desk/claude.z9", To: "lap/human", Body: "first"}); err != nil {
+		t.Fatal(err)
+	}
+	v, _ := follow(t, url)
+	t0 := time.Now().Truncate(time.Minute).Add(time.Minute + 5*time.Second) // a minute that has not begun: the two asks share it
+	a := v.needsView(t0)
+	b := v.needsView(t0.Add(30 * time.Second))
+	if len(a.Items) != 1 || len(b.Items) != 1 {
+		t.Fatalf("%+v %+v", a, b)
+	}
+	if got := b.Items[0].AgeSec - a.Items[0].AgeSec; got != 30 || b.Oldest != a.Oldest+30 {
+		t.Errorf("30 s later the wait is %d s longer (oldest %d then %d)", got, a.Oldest, b.Oldest)
+	}
+	if b.Summary == a.Summary && a.Oldest/60 != b.Oldest/60 {
+		t.Errorf("the summary does not move: %q", b.Summary)
+	}
+	if again := v.needsView(t0); again.Items[0].AgeSec != a.Items[0].AgeSec {
+		t.Errorf("aging the kept list changed it for the next ask: %d then %d", a.Items[0].AgeSec, again.Items[0].AgeSec)
+	}
+}

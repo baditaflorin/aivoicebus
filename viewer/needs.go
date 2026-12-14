@@ -91,20 +91,36 @@ func (v *Viewer) Needs(o needs.Options) NeedsView {
 
 // needsView is what the Needs tab shows, kept while the replica, the roster and the minute stay the
 // same (a lifetime ends on the node's clock, so the list is looked at again every minute): the page
-// asks every few seconds, and every machine's person is a look at the whole replica.
+// asks every few seconds, and every machine's person is a look at the whole replica. A list kept from
+// earlier is aged to now, so what has waited does not read shorter than it has.
 func (v *Viewer) needsView(now time.Time) NeedsView {
 	roster, rev, _, _ := v.snapshot()
 	key := fmt.Sprintf("%d/%d", rev, now.Unix()/60)
 	v.mu.Lock()
 	if v.needsKey == key {
-		n := v.needsVal
+		n, at := v.needsVal, v.needsAt
 		v.mu.Unlock()
-		return n
+		return aged(n, now.Sub(at))
 	}
 	v.mu.Unlock()
 	n := BuildNeeds(v.st, roster, v.st.Messages(), needs.Options{Now: now})
 	v.mu.Lock()
-	v.needsKey, v.needsVal = key, n
+	v.needsKey, v.needsVal, v.needsAt = key, n, now
 	v.mu.Unlock()
+	return n
+}
+
+// aged is n as it reads d later: every wait is d longer, and the summary says so.
+func aged(n NeedsView, d time.Duration) NeedsView {
+	secs := int64(d / time.Second)
+	if secs <= 0 || len(n.Items) == 0 {
+		return n
+	}
+	items := make([]needs.Item, len(n.Items)) // the kept list is shared with the next request: not changed in place
+	copy(items, n.Items)
+	for i := range items {
+		items[i].AgeSec += secs
+	}
+	n.Items, n.Oldest, n.Summary = items, needs.Oldest(items), needs.Summary(items)
 	return n
 }

@@ -41,6 +41,12 @@ func TestCompletionOffersCommandsSubcommandsAndFlags(t *testing.T) {
 	if got := completions(t, "help", "sta"); !contains(got, "start") || !contains(got, "status") {
 		t.Errorf("help completes commands: %q", got)
 	}
+	if got := completions(t, "nee"); strings.Join(got, " ") != "needs" {
+		t.Errorf("needs is a command: %q", got)
+	}
+	if got := completions(t, "needs", "--"); !contains(got, "--all-machines") || !contains(got, "--within") || !contains(got, "--count") || !contains(got, "--check") || !contains(got, "--json") {
+		t.Errorf("needs' flags, from its own -h: %q", got)
+	}
 }
 
 func TestCompletionScriptsForEachShell(t *testing.T) {

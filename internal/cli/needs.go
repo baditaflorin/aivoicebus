@@ -40,7 +40,7 @@ func needsCmd(args []string, s Streams) error {
 	fs := newFlagSet("needs")
 	asJSON := fs.Bool("json", false, "print the list as JSON")
 	count := fs.Bool("count", false, "print only how many wait (for a status line or a script)")
-	all := fs.Bool("all-machines", false, "every machine's person, not only this one's: reads the whole board with the observer token, as `view` does, so it needs that token")
+	all := fs.Bool("all-machines", false, "every machine's person, not only this one's: reads the whole board with the observer token, as view does, so it needs that token")
 	within := fs.Duration("within", 0, "only what arrived this recently (90m, 24h); older ones are counted, not listed")
 	check := fs.Bool("check", false, fmt.Sprintf("exit %d when something waits (0 when nothing does), for scripts", exitWaiting))
 	nodes := fs.String("node", "", "with --all-machines: node URLs, comma-separated (default: AIVOICEBUS_URL)")
