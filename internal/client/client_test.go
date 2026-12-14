@@ -179,6 +179,34 @@ func TestARefusedTokenIsToldApartFromNodesNobodyCanReach(t *testing.T) {
 	}
 }
 
+// The nodes' own token says what it is, so a client that holds it by mistake can be told, and a
+// refusal of it names the tokens that can do the thing instead of pointing at a shared token the
+// mesh may not have.
+func TestTheReplicationTokenIsToldApart(t *testing.T) {
+	s, _ := store.Open(t.TempDir(), "a")
+	repl := "nodes" + "-" + strings.Repeat("r", 26)
+	ts, err := server.ParseTokens("+node:" + repl + "\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(server.NewHandler(s, "", server.WithTokenSet(ts)))
+	defer srv.Close()
+	c := &client.Client{URLs: []string{srv.URL}, Token: repl}
+	info, err := c.TokenInfo()
+	if err != nil || !info.Replication || info.Host != "" || info.Observer {
+		t.Fatalf("the replication token: %+v %v", info, err)
+	}
+	if kind, host, err := c.TokenKind(); err != nil || kind != msg.TokenReplication || host != "" {
+		t.Errorf("its kind: %q %q %v", kind, host, err)
+	}
+	_, err = c.Who()
+	var se *client.StatusError
+	if !errors.As(err, &se) || se.Code != 403 || se.Refused() != msg.RefusedReadOnly ||
+		!strings.Contains(err.Error(), "replication token") || !strings.Contains(err.Error(), "observer token") {
+		t.Errorf("a refusal of the replication token: %v", err)
+	}
+}
+
 func TestTokenInfoOnANodeFromBeforeTheEndpointIsNotFound(t *testing.T) {
 	old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) }))
 	defer old.Close()

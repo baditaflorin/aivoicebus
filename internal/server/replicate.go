@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/baditaflorin/aivoicebus/internal/client"
+	"github.com/baditaflorin/aivoicebus/internal/msg"
 	"github.com/baditaflorin/aivoicebus/internal/store"
 )
 
@@ -15,6 +16,11 @@ import (
 // own origin and every node serves what it holds. board, which may be nil,
 // records how each peer is doing.
 func Replicate(ctx context.Context, st *store.Store, peers []string, token string, every time.Duration, board *PeerBoard) {
+	ReplicateAs(ctx, st, peers, NewPeerAuth(token), every, board)
+}
+
+// ReplicateAs is Replicate for a node that may show its peers more than one token (see PeerAuth).
+func ReplicateAs(ctx context.Context, st *store.Store, peers []string, auth *PeerAuth, every time.Duration, board *PeerBoard) {
 	var wg sync.WaitGroup
 	for _, peer := range peers {
 		wg.Add(1)
@@ -25,10 +31,10 @@ func Replicate(ctx context.Context, st *store.Store, peers []string, token strin
 			var presenceAt time.Time // the newest sighting taken from this peer
 			lastGossip := time.Time{}
 			for {
-				pull(st, peer, token, board)
+				pull(st, peer, auth, board)
 				if time.Since(lastGossip) >= 5*every { // sessions change slowly: look at them every few pulls
 					lastGossip = time.Now()
-					presenceAt = gossip(st, peer, token, presenceAt)
+					presenceAt = gossip(st, peer, auth, presenceAt)
 				}
 				select {
 				case <-ctx.Done():
@@ -49,44 +55,49 @@ func SyncLoop(st *store.Store, peer, token string, every time.Duration) {
 // PullOnce fetches from peer until this store has everything the peer has,
 // and returns how many records were new.
 func PullOnce(st *store.Store, peer, token string) (int, error) {
-	return pull(st, peer, token, nil)
+	return pull(st, peer, NewPeerAuth(token), nil)
 }
 
 // pull is PullOnce that also tells board what it saw: whether the peer answered,
-// how far behind this node still was, the peer's clock against ours, and its release.
-func pull(st *store.Store, peer, token string, board *PeerBoard) (int, error) {
-	c := &client.Client{URLs: []string{peer}, Token: token}
+// how far behind this node still was, the peer's clock against ours, its release, and
+// which kind of token it took.
+func pull(st *store.Store, peer string, auth *PeerAuth, board *PeerBoard) (int, error) {
 	total := 0
-	fail := func(err error) (int, error) {
+	var lag, skewMs int64
+	var ver string
+	kind, err := auth.do(peer, func(token string) error {
+		c := &client.Client{URLs: []string{peer}, Token: token}
+		for {
+			recs, err := c.Sync(st.VV())
+			if err != nil {
+				return err
+			}
+			n, err := st.Merge(recs)
+			total += n
+			if err != nil {
+				return err
+			}
+			if n == 0 {
+				break
+			}
+		}
+		ver = c.Server.Version
+		t0 := time.Now()
+		if h, err := c.Health(); err == nil { // a node without /v1/health leaves lag and skew unknown (0)
+			t1 := time.Now()
+			lag = lagOf(h.Log, st.VV())
+			skewMs = h.Now.Sub(t0.Add(t1.Sub(t0) / 2)).Milliseconds()
+			if h.Version != "" {
+				ver = h.Version
+			}
+		}
+		return nil
+	})
+	if err != nil {
 		board.Update(peer, func(p *peerHealth) { failPeer(p, err) })
 		return total, err
 	}
-	for {
-		recs, err := c.Sync(st.VV())
-		if err != nil {
-			return fail(err)
-		}
-		n, err := st.Merge(recs)
-		total += n
-		if err != nil {
-			return fail(err)
-		}
-		if n == 0 {
-			break
-		}
-	}
-	var lag, skewMs int64
-	ver := c.Server.Version
-	t0 := time.Now()
-	if h, err := c.Health(); err == nil { // a node without /v1/health leaves lag and skew unknown (0)
-		t1 := time.Now()
-		lag = lagOf(h.Log, st.VV())
-		skewMs = h.Now.Sub(t0.Add(t1.Sub(t0) / 2)).Milliseconds()
-		if h.Version != "" {
-			ver = h.Version
-		}
-	}
-	board.Update(peer, func(p *peerHealth) { okPeer(p, time.Now(), total, lag, skewMs, ver) })
+	board.Update(peer, func(p *peerHealth) { okPeer(p, time.Now(), total, lag, skewMs, ver, kind) })
 	return total, nil
 }
 
@@ -103,9 +114,12 @@ func lagOf(peer, ours map[string]uint64) int64 {
 
 // gossip takes the sessions the peer has seen after since into this node's roster
 // and returns the newest sighting it was given, to ask for only what is newer next time.
-func gossip(st *store.Store, peer, token string, since time.Time) time.Time {
-	c := &client.Client{URLs: []string{peer}, Token: token}
-	entries, err := c.RosterSince(since)
+func gossip(st *store.Store, peer string, auth *PeerAuth, since time.Time) time.Time {
+	var entries []msg.RosterEntry
+	_, err := auth.do(peer, func(token string) (err error) {
+		entries, err = (&client.Client{URLs: []string{peer}, Token: token}).RosterSince(since)
+		return err
+	})
 	if err != nil { // a peer without ?since= or a down one is retried next time
 		return since
 	}

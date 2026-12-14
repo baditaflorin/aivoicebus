@@ -102,7 +102,7 @@ func IsRejected(err error) bool {
 // Client calls a set of equivalent nodes.
 type Client struct {
 	URLs    []string      // nodes to try, in order
-	Token   string        // shared bearer token
+	Token   string        // bearer token: a machine's own, the shared one, the observer's, or (node to node) the replication token
 	Timeout time.Duration // per request; 0 means 8s
 	// Deadline, when set, bounds the whole call across every node and request, on top of Timeout.
 	Deadline time.Time
@@ -1053,6 +1053,9 @@ type TokenInfo struct {
 	Name     string `json:"name"`
 	Host     string `json:"host"`     // the one machine a machine token may act as ("" for a shared token)
 	Observer bool   `json:"observer"` // read-only
+	// Replication: the nodes' own token (msg.FeatureReplToken), good only for what one node asks of
+	// another. Never a client's token; false from a node that predates it.
+	Replication bool `json:"replication"`
 }
 
 // TokenInfo asks a node what kind of token this client holds. It is the cheapest call that
@@ -1081,11 +1084,12 @@ func (c *Client) Unsigned(days int) (msg.UnsignedReport, error) {
 
 // Health is a node's own account of itself: see msg.Health.
 // TokenKind asks a node what kind of token this client holds: "shared" (anyone holding it can send
-// as any machine), "machine" (bound to host), or "observer"; "" from a node too old to say.
+// as any machine), "machine" (bound to host), "observer", or "replication" (the nodes' own, which no
+// client can work with); "" from a node too old to say.
 func (c *Client) TokenKind() (kind, host string, err error) {
 	var r struct {
-		Name, Host string
-		Observer   bool
+		Name, Host            string
+		Observer, Replication bool
 	}
 	if err := c.do(c.URLs, "GET", "/v1/token", nil, &r); err != nil {
 		return "", "", err
@@ -1093,6 +1097,8 @@ func (c *Client) TokenKind() (kind, host string, err error) {
 	switch {
 	case r.Observer:
 		return "observer", "", nil
+	case r.Replication:
+		return msg.TokenReplication, "", nil
 	case r.Host != "":
 		return "machine", r.Host, nil
 	case r.Name != "":
@@ -1159,7 +1165,7 @@ func cleanHealth(h *msg.Health) {
 	}
 	for i := range h.Peers {
 		p := &h.Peers[i]
-		p.URL, p.Error, p.Version = view.OneLine(p.URL, 120), view.OneLine(p.Error, 200), view.OneLine(p.Version, 40)
+		p.URL, p.Error, p.Version, p.Auth = view.OneLine(p.URL, 120), view.OneLine(p.Error, 200), view.OneLine(p.Version, 40), view.OneLine(p.Auth, 20)
 	}
 }
 

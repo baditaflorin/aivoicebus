@@ -2767,7 +2767,7 @@ deploy from, to `~/.config/aivoicebus/machine-tokens/HOST`, and has to get to HO
 
 Which machines still use the shared token, from the nodes' own record:
 
-    aivoicebus token report [--days 7] [--deploy HOST] [--nodes NAME,...] [--check] [--json]
+    aivoicebus token report [--days 7] [--deploy HOST] [--nodes NAME,...] [--retire] [--check] [--json]
 
 lists every machine heard from in the last `--days` (the roster of every node), its role (`node` for
 a node's own name or one in `--nodes`, `deploy` for this machine or `--deploy`, else `client`), the
@@ -2776,6 +2776,30 @@ since it started; the newest answer of any node wins), and whether a machine tok
 `machine-tokens/`. Its last line says whether rotating the shared token now would cut a machine off:
 any client on the shared token or unknown, or a node that did not answer, makes it NO. `--check` exits 1
 then; `deploy/rotate-token.sh --check` runs it against the nodes in deploy/nodes.conf.
+
+`--retire` asks the harder question, whether the shared token can go for good
+([operations.md](operations.md#retiring-the-shared-token)). Besides every client on its own
+token, that needs every node to reach its peers with a replication token: a node that does not
+advertise the `replication-token` feature, has a peer link down, or has one made with the shared
+token (`"auth":"shared"` in its `/v1/health`) is named, and makes it NO. With `--retire`, `--check`
+exits 1 on that answer. Once every node reports `"shared_tokens":0` the report says the shared
+token is retired and there is nothing to rotate.
+
+**The kinds of token a node knows** (its `--token-file`, one per line; `/v1/token` tells a caller
+which kind it holds: `{"name":"…","host":"…","observer":false,"replication":false}`, a machine
+token by its `host`, a shared one by neither flag and no host):
+
+| Line | Kind | May |
+|---|---|---|
+| `TOKEN` or `~name:TOKEN` | shared (unrestricted) | everything, as any machine |
+| `host:TOKEN` | machine | send, acknowledge and read mail as `host/...`; any thread by id, the roster, health; not the replication feed |
+| `+name:TOKEN` | replication | `GET` `/v1/sync`, `/v1/share/sync`, `/v1/share/chunk`, `/v1/health`, `/v1/roster`, `/v1/token`, and nothing else |
+| (`--observer-token-file`) | observer | read-only: [observer.md](observer.md) |
+
+A node shows its peers its replication token, and falls back to its first unrestricted token for
+a peer that refuses that (trying the replication token again every 30 seconds). The file must hold
+one or the other; with a replication token it needs no unrestricted token, and `serve` runs a mesh
+on which no token can act for another machine.
 
 `install` also takes the id of a message that carries such a link, or the link itself, for a
 hand-over done by hand (a pipe link made with `p -e -f`, say). A link pasted through zsh gets a
@@ -2921,10 +2945,14 @@ no election, and losing nodes only delays delivery.
 - `--node` must be unique and stable. A node that lost its disk re-fetches its
   own log from peers before serving (needs >=1 live peer) and takes no writes until
   one has answered, so it can never number new records over ones its peers still hold.
-- A node listens on loopback unless told otherwise. It speaks plain HTTP with a shared bearer
-  token, so give `--addr` a private-network address (a VPN, a LAN) and it starts with a reminder; all
+- A node listens on loopback unless told otherwise. It speaks plain HTTP with bearer
+  tokens, so give `--addr` a private-network address (a VPN, a LAN) and it starts with a reminder; all
   interfaces (`0.0.0.0`), a public address or a host name are refused unless you pass `--allow-public`,
-  which you do only when a TLS proxy or a firewall protects it. Shared bearer token, min 24 chars.
+  which you do only when a TLS proxy or a firewall protects it. Every token is at least 24 characters.
+- Between themselves the nodes use a replication token (a `+node:TOKEN` line, the same in every
+  node's token file), good only for what one node asks of another, or, on a mesh without one, the
+  shared token. `/v1/health` says which per peer link (`"auth":"replication"` or `"shared"`) and how
+  many unrestricted tokens the node accepts (`"shared_tokens"`); see "Machine tokens" above for the kinds.
 - Peers may list all other nodes (full mesh) so one failure can't partition it.
 - Machines learn the node list themselves: a node list signed with the release key (and with
   its own expiry) is served by the nodes (`aivoicebus nodes`, refreshed once a day at session

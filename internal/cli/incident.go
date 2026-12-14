@@ -26,6 +26,7 @@ const incidentUsage = `usage: aivoicebus incident WHAT [--msg ID]... [--apply] [
 
 WHAT is the credential that leaked:
   shared          the mesh's shared token (run this on the machine you deploy from)
+  node            the nodes' replication token (deploy/node-token.sh made it; run this where you deploy from)
   machine HOST    the machine token of HOST (deploy/machine-token.sh made it)
   observer        the read-only observer token of the dashboard
   secret NAME     a credential saved with 'aivoicebus secret save NAME'
@@ -83,7 +84,7 @@ func incidentCmd(args []string, s Streams) error {
 			return outbox.Usagef("%s", incidentUsage)
 		}
 		name, rest = rest[0], rest[1:]
-	case "shared", "observer":
+	case "shared", "observer", "node":
 	default:
 		return outbox.Usagef("%s", incidentUsage)
 	}
@@ -163,11 +164,16 @@ func planIncident(what, name string, ids []string, deploy string, retire bool) (
 		}
 		return filepath.Join(p.deployDir, file)
 	}
-	if p.deployDir == "" && (what == "shared" || what == "machine") {
+	if p.deployDir == "" && (what == "shared" || what == "machine" || what == "node") {
 		p.notes = append(p.notes, "the deploy scripts were not looked for here (not an aivoicebus checkout): run this in one, or pass --deploy DIR")
 	}
 	switch what {
 	case "shared":
+		if _, err := os.Stat(sharedRetiredFile()); err == nil {
+			// ~/.config/aivoicebus/token is this machine's own token then: rotating it as "the shared
+			// token" would hand it to every node as one.
+			return nil, errors.New("this mesh has retired its shared token (deploy/node-token.sh retire-shared): there is none to rotate, and nothing was done. For the nodes' replication token run `aivoicebus incident node`, for a machine's `aivoicebus incident machine HOST`")
+		}
 		p.label = "the shared token"
 		f := os.Getenv("AIVOICEBUS_TOKEN_FILE")
 		if f == "" {
@@ -200,6 +206,19 @@ func planIncident(what, name string, ids []string, deploy string, retire bool) (
 		}
 		p.steps = []incidentStep{{script("machine-token.sh"), []string{"revoke", host}, "no node accepts " + host + "'s token any more"}}
 		p.notes = append(p.notes, host+" cannot reach the mesh until it has a new token: deploy/machine-token.sh add "+host+" --apply, then install it there by hand or with a client bundle ('token hand' needs "+host+" to read its mail)")
+	case "node":
+		p.label = "the nodes' replication token"
+		f := nodeTokenFile()
+		p.values = config.SecretFileLines(f)
+		if len(p.values) == 0 {
+			p.notes = append(p.notes, "there is no replication token at "+f+": run this on the machine you deploy from, or messages that held it cannot be found by their text")
+		}
+		nt := script("node-token.sh")
+		p.steps = []incidentStep{
+			{nt, []string{"rotate"}, "every node takes a new replication token beside the leaked one, and shows its peers the new one"},
+			{nt, []string{"drop-old"}, "no node accepts the leaked one any more"},
+		}
+		p.notes = append(p.notes, "with it someone who reaches a node can read the whole log (every message to everyone) until the second step lands; it cannot send, acknowledge or retract")
 	case "observer":
 		p.label = "the observer token"
 		f := filepath.Join(config.Dir(), "observer-token")
@@ -250,6 +269,23 @@ func planIncident(what, name string, ids []string, deploy string, retire bool) (
 	return p, nil
 }
 
+// sharedRetiredFile is the mark deploy/node-token.sh retire-shared leaves on the machine it ran on:
+// the nodes get no shared token from here any more, and this machine's token is its own.
+func sharedRetiredFile() string {
+	if f := os.Getenv("AIVOICEBUS_SHARED_RETIRED_FILE"); f != "" {
+		return f
+	}
+	return filepath.Join(config.Dir(), "shared-token-retired")
+}
+
+// nodeTokenFile is where deploy/node-token.sh keeps the nodes' replication token.
+func nodeTokenFile() string {
+	if f := os.Getenv("AIVOICEBUS_NODE_TOKEN_FILE"); f != "" {
+		return f
+	}
+	return filepath.Join(config.Dir(), "node-token")
+}
+
 // deployDir is where the deploy scripts are: --deploy, else $AIVOICEBUS_DEPLOY_DIR, else ./deploy
 // when this directory is an aivoicebus checkout. Even a plan runs a script's dry run, so a deploy/
 // that merely happens to be here (some other repository's) is never run unasked: "" then.
@@ -282,8 +318,15 @@ func (p *incidentPlan) gather(c *client.Client) {
 	}
 	if len(p.values) > 0 {
 		recs, err := c.SyncAll(map[string]uint64{})
+		if client.IsRejected(err) {
+			// A machine token may not take the whole log, and on a mesh that retired its shared token
+			// that is all the machine you deploy from has: the observer token kept here reads it.
+			if obs := config.SecretFileLines(filepath.Join(config.Dir(), "observer-token")); len(obs) == 1 {
+				recs, err = (&client.Client{URLs: c.URLs, Token: obs[0], Timeout: c.Timeout}).SyncAll(map[string]uint64{})
+			}
+		}
 		if err != nil {
-			p.notes = append(p.notes, "could not search the messages on the nodes for it (that needs the shared or observer token): name them with --msg ID")
+			p.notes = append(p.notes, "could not search the messages on the nodes for it (that needs the observer token, or the shared token on a mesh that still has one): name them with --msg ID")
 		}
 		for _, r := range recs {
 			if r.Msg == nil || r.Msg.Retracted != nil {
@@ -365,7 +408,7 @@ func (p *incidentPlan) print(w io.Writer, apply bool) {
 		}
 		fmt.Fprintf(w, "   %s  from %s to %s, sent %s UTC (%s)%s\n", l.m.ID, view.Name(l.m.From, 60), view.Name(l.m.To, 60), l.m.At.UTC().Format("2006-01-02 15:04"), l.how, state)
 		if msg.HostOf(l.m.From) != msg.HostOf(me) {
-			fmt.Fprintf(w, "      sent from another machine: retracted as %s, which needs the shared token here\n", view.Name(l.m.From, 60))
+			fmt.Fprintf(w, "      sent from another machine: retracted as %s, which needs the shared token here (on a mesh without one, ask that machine: aivoicebus retract --leak %s)\n", view.Name(l.m.From, 60), l.m.ID)
 		}
 	}
 

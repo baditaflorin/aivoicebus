@@ -124,7 +124,7 @@ func TestShareRoutesHoldVersionsAndReplicate(t *testing.T) {
 	}
 
 	// the other node takes everything, chunks included, and a restart loses nothing
-	if _, _, err := pullShares(b.sh, a.srv.URL, shTokA, io.Discard); err != nil {
+	if _, _, err := pullShares(b.sh, a.srv.URL, NewPeerAuth(shTokA), io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	cb := b.client(shTokA)
@@ -143,7 +143,7 @@ func TestShareRoutesHoldVersionsAndReplicate(t *testing.T) {
 	if idx, _ := b.client(shTokA).ShareIndex(th); len(idx.Records) != 4 {
 		t.Fatalf("after a restart: %d records", len(idx.Records))
 	}
-	if n, _, _ := pullShares(b.sh, a.srv.URL, shTokA, io.Discard); n != 0 {
+	if n, _, _ := pullShares(b.sh, a.srv.URL, NewPeerAuth(shTokA), io.Discard); n != 0 {
 		t.Fatalf("a restarted node took %d records again", n)
 	}
 	h, _ := health(t, a.srv.URL)
@@ -203,7 +203,7 @@ func TestSharesWithAnOldPeer(t *testing.T) {
 	old := httptest.NewServer(NewHandler(st, shTokA)) // no WithShares: the routes are not there
 	defer old.Close()
 	a := newShareNode(t, t.TempDir(), "na")
-	n, isOld, err := pullShares(a.sh, old.URL, shTokA, io.Discard)
+	n, isOld, err := pullShares(a.sh, old.URL, NewPeerAuth(shTokA), io.Discard)
 	if err != nil || !isOld || n != 0 {
 		t.Fatalf("pull from an old peer: %d %v %v", n, isOld, err)
 	}

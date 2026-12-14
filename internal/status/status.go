@@ -49,7 +49,8 @@ type Options struct {
 	Held   func() int     // messages held back from agents and not released by the person
 	Worker func() *Worker // this machine's worker, from the service manager and the worker's lock
 	// Deploy counts the machine tokens kept here: the machine you deploy from, which keeps the
-	// shared token (machine tokens cannot replicate or deploy). nil or 0: not the deploy machine.
+	// shared token while the mesh has one (the deploy scripts push it to the nodes). nil or 0: not
+	// the deploy machine.
 	Deploy func() int
 	// Auto is this machine's automatic update (`aivoicebus update --auto`): the setting and the last run.
 	Auto func() *Auto

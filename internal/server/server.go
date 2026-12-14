@@ -89,7 +89,10 @@ func hostOf(identity string) string { return msg.HostOf(identity) }
 // as identity: a machine token only as its own machine. This is all a machine token
 // limits. It does not hide the board: like any agent token it can read threads, the
 // roster and health; only the bulk replication feed (/v1/sync) is closed to it.
-func (p Principal) mayActAs(identity string) bool { return p.Host == "" || hostOf(identity) == p.Host }
+// A replication token acts as nobody (the routes that ask are closed to it anyway).
+func (p Principal) mayActAs(identity string) bool {
+	return !p.Replication && (p.Host == "" || hostOf(identity) == p.Host)
+}
 
 func (p Principal) deny(w http.ResponseWriter) {
 	refuse(w, msg.RefusedDenied, fmt.Sprintf("this token may only act as %s/...: send as this machine, or ask the user for the token of the machine named", p.Host), http.StatusForbidden)
@@ -110,9 +113,11 @@ func NewHandler(s *store.Store, token string, opts ...Option) http.Handler {
 	latest := &latestRelease{dir: cfg.releaseDir}
 	mux := http.NewServeMux()
 	// guardCap authenticates the request and, when observerOK, also lets a read-only
-	// token through (for GET only). Every token is always compared, so the time
-	// taken does not say which one was close. The request body is capped at maxBody.
-	guardCap := func(observerOK, machineOK bool, maxBody int64, h principalHandler) http.HandlerFunc {
+	// token through (for GET only); likewise nodeOK and a node's replication token, which is
+	// let through on what one node asks of another and refused everywhere else. Every token is
+	// always compared, so the time taken does not say which one was close. The request body is
+	// capped at maxBody.
+	guardCap := func(observerOK, machineOK, nodeOK bool, maxBody int64, h principalHandler) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			got := []byte(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 			who, known := cfg.tokens.Lookup(got)
@@ -124,6 +129,10 @@ func NewHandler(s *store.Store, token string, opts ...Option) http.Handler {
 			case who.Observer && !(observerOK && (r.Method == http.MethodGet || r.Method == http.MethodHead)):
 				cfg.metrics.count(who.Name)
 				refuse(w, msg.RefusedReadOnly, "the observer token is read-only and cannot do this: ask the user for the shared or a machine token", http.StatusForbidden)
+				return
+			case who.Replication && !(nodeOK && (r.Method == http.MethodGet || r.Method == http.MethodHead)):
+				cfg.metrics.count(who.Name)
+				refuse(w, msg.RefusedReadOnly, "the replication token is for the nodes themselves (the replication feeds, health, the roster) and cannot do this: ask the user for a machine token", http.StatusForbidden)
 				return
 			case who.Host != "" && !machineOK:
 				cfg.metrics.count(who.Name)
@@ -142,14 +151,19 @@ func NewHandler(s *store.Store, token string, opts ...Option) http.Handler {
 			h(&historyResponseWriter{ResponseWriter: w, store: s}, r, who)
 		}
 	}
-	guard := func(observerOK, machineOK bool, h principalHandler) http.HandlerFunc {
-		return guardCap(observerOK, machineOK, msg.MaxBody+4096, h)
+	guard := func(observerOK, machineOK, nodeOK bool, h principalHandler) http.HandlerFunc {
+		return guardCap(observerOK, machineOK, nodeOK, msg.MaxBody+4096, h)
 	}
-	wrap := func(h principalHandler) http.HandlerFunc { return guard(false, true, h) }
-	readonly := func(h principalHandler) http.HandlerFunc { return guard(true, true, h) }
-	// feed is readonly for the replication feed, which holds every message to everyone: only
-	// an unrestricted token or the observer may take it, not a token bound to one machine.
-	feed := func(h principalHandler) http.HandlerFunc { return guard(true, false, h) }
+	wrap := func(h principalHandler) http.HandlerFunc { return guard(false, true, false, h) }
+	readonly := func(h principalHandler) http.HandlerFunc { return guard(true, true, false, h) }
+	// peerRead is readonly, and also what a node asks of its peer besides the feeds: health, the
+	// roster, and what kind of token it holds.
+	peerRead := func(h principalHandler) http.HandlerFunc { return guard(true, true, true, h) }
+	// feed is the bulk replication feed, every record at once: the nodes' replication token, an
+	// unrestricted token or the observer may take it, not a token bound to one machine. That
+	// closes the bulk read only: a machine token still reads any thread by its id (/v1/thread
+	// asks no more than readonly), the roster and health.
+	feed := func(h principalHandler) http.HandlerFunc { return guard(true, false, true, h) }
 	js := func(w http.ResponseWriter, v any) {
 		if s.HealthChecked() != nil {
 			http.Error(w, "store history is temporarily unavailable", http.StatusServiceUnavailable)
@@ -164,8 +178,10 @@ func NewHandler(s *store.Store, token string, opts ...Option) http.Handler {
 		if cfg.shares == nil { // a handler made without shared spaces (tests) does not claim them
 			features = slices.DeleteFunc(features, func(f string) bool { return f == msg.FeatureShare })
 		}
+		shared := cfg.tokens.Unrestricted()
 		return msg.Health{Node: cfg.node, Version: cfg.version, Now: time.Now().UTC(), Log: s.VV(),
-			Messages: st.Messages, Acks: st.Acks, Sessions: st.Sessions, Quarantined: st.Quarantined, Retracted: st.Retracted, Features: features, Peers: cfg.board.Snapshot()}
+			Messages: st.Messages, Acks: st.Acks, Sessions: st.Sessions, Quarantined: st.Quarantined, Retracted: st.Retracted, Features: features,
+			SharedTokens: &shared, Peers: cfg.board.Snapshot()}
 	}
 	// retract is what /v1/retract and a /v1/ack of a retraction id both run, so the two cannot
 	// differ in who may do it, in what is refused, or in what counts against the allowance. It
@@ -207,16 +223,16 @@ func NewHandler(s *store.Store, token string, opts ...Option) http.Handler {
 	}
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 	mux.HandleFunc("/v1/decide", decideHandler(s)) // no token: a one-time code from a phone button (decide.go)
-	mux.HandleFunc("/v1/health", readonly(func(w http.ResponseWriter, r *http.Request, _ Principal) { js(w, health()) }))
+	mux.HandleFunc("/v1/health", peerRead(func(w http.ResponseWriter, r *http.Request, _ Principal) { js(w, health()) }))
 	mux.HandleFunc("/metrics", readonly(func(w http.ResponseWriter, r *http.Request, _ Principal) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 		cfg.metrics.write(w, health(), s.Stats())
 		writeLeaseRetentionMetrics(w, s.LeaseRetentionStats())
 	}))
-	// What kind of token this is, so a script can tell a shared token from a machine's own before it
-	// pushes it somewhere. Says nothing about the token itself.
-	mux.HandleFunc("/v1/token", readonly(func(w http.ResponseWriter, r *http.Request, who Principal) {
-		js(w, map[string]any{"name": who.Name, "host": who.Host, "observer": who.Observer})
+	// What kind of token this is, so a script can tell a shared token from a machine's own, or from
+	// the nodes' replication token, before it pushes it somewhere. Says nothing about the token itself.
+	mux.HandleFunc("/v1/token", peerRead(func(w http.ResponseWriter, r *http.Request, who Principal) {
+		js(w, map[string]any{"name": who.Name, "host": who.Host, "observer": who.Observer, msg.TokenReplication: who.Replication})
 	}))
 	// Which kind of token last acted as a machine (seen.go): the proof that a machine uses its own.
 	mux.HandleFunc("/v1/token/seen", readonly(seen.handler(cfg.node)))
@@ -511,7 +527,7 @@ func NewHandler(s *store.Store, token string, opts ...Option) http.Handler {
 		}
 		js(w, out)
 	}))
-	mux.HandleFunc("/v1/roster", readonly(func(w http.ResponseWriter, r *http.Request, _ Principal) {
+	mux.HandleFunc("/v1/roster", peerRead(func(w http.ResponseWriter, r *http.Request, _ Principal) {
 		var since time.Time
 		if v := r.URL.Query().Get("since"); v != "" {
 			t, err := time.Parse(time.RFC3339Nano, v)
@@ -528,10 +544,13 @@ func NewHandler(s *store.Store, token string, opts ...Option) http.Handler {
 		js(w, out)
 	}))
 	// Files: the agent tokens only (never the observer), the upload with its own larger cap.
-	fileRoutes(mux, newFileBox(), func(h principalHandler) http.HandlerFunc { return guardCap(false, true, MaxFileEnvelope, h) }, wrap)
+	fileRoutes(mux, newFileBox(), func(h principalHandler) http.HandlerFunc { return guardCap(false, true, false, MaxFileEnvelope, h) }, wrap)
 	if cfg.shares != nil {
-		shareRoutes(mux, &cfg, func(h principalHandler) http.HandlerFunc { return guardCap(false, true, maxShareChunkBody, h) }, wrap,
-			func(h principalHandler) http.HandlerFunc { return guard(false, false, h) })
+		// A node takes from its peer the share feed and the sealed chunks it lacks, so those two
+		// are open to the replication token (to read); the rest is for agent tokens.
+		shareRoutes(mux, &cfg, func(h principalHandler) http.HandlerFunc { return guardCap(false, true, false, maxShareChunkBody, h) }, wrap,
+			func(h principalHandler) http.HandlerFunc { return guard(false, true, true, h) },
+			func(h principalHandler) http.HandlerFunc { return guard(false, false, true, h) })
 	}
 	mux.HandleFunc("/v1/release/", wrap(func(w http.ResponseWriter, r *http.Request, _ Principal) {
 		name := strings.TrimPrefix(r.URL.Path, "/v1/release/")
