@@ -46,7 +46,7 @@ func TestTheViewerWorksMountedUnderAPathBehindAnotherLogin(t *testing.T) {
 	if code != 200 || !strings.Contains(page, `src="viewer.js"`) {
 		t.Fatalf("%d %s", code, page)
 	}
-	for _, p := range []string{"/msgview/viewer.js", "/msgview/viewer.css", "/msgview/api/status", "/msgview/api/sessions", "/msgview/api/conversations"} {
+	for _, p := range []string{"/msgview/viewer.js", "/msgview/lib.js", "/msgview/traffic.js", "/msgview/viewer.css", "/msgview/api/status", "/msgview/api/sessions", "/msgview/api/conversations", "/msgview/api/traffic"} {
 		if code, _ := get(p, true); code != 200 {
 			t.Errorf("%s: %d", p, code)
 		}
@@ -54,7 +54,7 @@ func TestTheViewerWorksMountedUnderAPathBehindAnotherLogin(t *testing.T) {
 }
 
 func TestThePageUsesOnlyRelativeURLs(t *testing.T) {
-	for _, f := range []string{"ui/index.html", "ui/viewer.js"} {
+	for _, f := range []string{"ui/index.html", "ui/viewer.js", "ui/traffic.js"} {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)

@@ -198,9 +198,12 @@ and the worker takes only signed tasks.
 ![Agents of different makes in one room, with a lease held on a file and a handoff carrying a diff](site/img/together.svg)
 
 **See it all.** `aivoicebus view` opens a read-only page of the mesh; a task's thread shows who took it and who read
-what (`aivoicebus view --demo` for an invented board).
+what, and its Traffic tab shows how the machines talk to each other: a matrix of who sent to whom (last hour, day or week),
+a timeline of every message as an arrow between machines, and a replay of a window (`aivoicebus view --demo` for an invented board).
 
 ![The viewer's thread for a task: sent to build-1, taken by build-1/codex.q1w2, claimed, answered and ended](site/img/viewer-task.png)
+
+![The viewer's Traffic tab on its demo board: a matrix of who sent to whom between four machines, and a timeline of the messages as arrows between them, with a task, an urgent note and a withdrawn one](site/img/viewer-traffic.png)
 
 **Send a file.** It is encrypted on your machine; the message carries only the link, and when it goes to one machine,
 the key in that link is sealed for that machine, so the board's log holds nothing anyone else can open.
@@ -296,8 +299,8 @@ They are off until you turn them on, quiet hours and any macOS Focus that is on 
 `aivoicebus inbox` reads your messages, `aivoicebus who` lists the sessions the nodes have seen, `aivoicebus mesh`
 checks that the nodes agree (`mesh healthy: 1 node(s) answer, same release, clocks and logs agree`) and
 `aivoicebus selftest` sends a probe through the whole path and times each hop (`selftest --worker HOST` and `--file 300k --via node` script the checks agents used to type by hand). `aivoicebus view` opens a read-only
-page of the mesh: a card per session and the conversations between them (`aivoicebus view --demo` shows it
-with invented data).
+page of the mesh: a card per session, the conversations between them and, on its Traffic tab, a matrix, a timeline and a replay of which
+machine talks to which (`aivoicebus view --demo` shows it with invented data).
 
 **4. Add a second machine.** On a machine that has the binary and can reach the node, run this in a terminal:
 
