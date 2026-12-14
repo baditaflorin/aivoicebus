@@ -843,3 +843,24 @@ func TestTheReadersOwnSendAndThePersonsOwnWordsAreStillNotNews(t *testing.T) {
 		t.Fatalf("%v", r.news)
 	}
 }
+
+// The listener reads the mesh while anything is on to announce mail: the taps or the keyboard light. With only
+// the light on it must not sit idle, or a Mac with no session open would never flash.
+func TestTheDefaultGateLooksAtEveryOutput(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("AIVOICEBUS_SOUND", "")
+	t.Setenv("AIVOICEBUS_LIGHT", "")
+	l := New("imac", func() (Source, error) { return nil, errors.New("not used") })
+	if l.Enabled() {
+		t.Fatal("nothing is on: the listener asks the mesh nothing")
+	}
+	t.Setenv("AIVOICEBUS_LIGHT", "1")
+	if !l.Enabled() {
+		t.Fatal("the keyboard light is on")
+	}
+	t.Setenv("AIVOICEBUS_LIGHT", "0")
+	t.Setenv("AIVOICEBUS_SOUND", "1")
+	if !l.Enabled() {
+		t.Fatal("the taps are on")
+	}
+}
