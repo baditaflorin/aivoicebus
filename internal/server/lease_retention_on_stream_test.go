@@ -83,7 +83,9 @@ func retentionStreamClient(t *testing.T, handler http.Handler) *client.Client {
 	t.Helper()
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
-	return &client.Client{URLs: []string{srv.URL}, Token: "synthetic-stream-token", Timeout: 5 * time.Second, NoSign: true}
+	// The lists hold 5003 leases and the packages of the suite run side by side: a host under load (a CI build, several
+	// at once) needed more than 5 seconds for one of them and failed with a timeout, so the wait is generous. A real hang still fails.
+	return &client.Client{URLs: []string{srv.URL}, Token: "synthetic-stream-token", Timeout: 60 * time.Second, NoSign: true}
 }
 
 func TestLeaseRetentionOnHTTPListsBeyondCacheBudgetAndRenews(t *testing.T) {
