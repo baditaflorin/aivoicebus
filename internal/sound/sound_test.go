@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -144,7 +145,7 @@ func TestEachEventHasItsOwnPatternSoTheyAreToldApartByFeel(t *testing.T) {
 		Play(e, Options{})
 		*clock = clock.Add(time.Second)
 	}
-	if len(f.started) != len(Events) || len(Events) != 13 {
+	if len(f.started) != len(Events) || len(Events) != 15 {
 		t.Fatalf("%d events, %d taps: %v", len(Events), len(f.started), f.started)
 	}
 	seen := map[string]bool{}
@@ -334,11 +335,14 @@ func TestResolveFindsAPatternByNameAndSaysWhatIsAvailable(t *testing.T) {
 	if _, err := Resolve(Off, Sent); !errors.Is(err, errSilent) {
 		t.Errorf("off is silence: %v", err)
 	}
-	_, err := Resolve("../../x", Sent)
+	// the real names, sorted, as a person reads them: taken from the table, so a pattern added later is held to it too
+	var names []string
 	for _, p := range presets {
-		if err == nil || !strings.Contains(err.Error(), p.Name) {
-			t.Errorf("an unknown name lists the real ones, %s among them: %v", p.Name, err)
-		}
+		names = append(names, p.Name)
+	}
+	sort.Strings(names)
+	if _, err := Resolve("../../x", Sent); err == nil || !strings.Contains(err.Error(), strings.Join(names, ", ")+", or off") {
+		t.Errorf("an unknown name lists the real ones: %v", err)
 	}
 }
 

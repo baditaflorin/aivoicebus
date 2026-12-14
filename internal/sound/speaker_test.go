@@ -51,9 +51,14 @@ func TestAutoFallsBackToTheSpeakersOnAMacWithNoHapticTrackpad(t *testing.T) {
 		t.Fatalf("%v", f.started)
 	}
 	// each event's own sound: the pattern it taps by default has a system sound of its own
-	for i, want := range []string{"Pop.aiff", "Glass.aiff", "Funk.aiff", "Hero.aiff", "Sosumi.aiff", "Basso.aiff", "Morse.aiff", "Purr.aiff", "Frog.aiff", "Ping.aiff"} {
-		if !strings.HasPrefix(f.started[i], "afplay -v 0.80 ") || filepath.Base(f.started[i]) != want {
-			t.Errorf("event %d: %s, want afplay ... %s", i, f.started[i], want)
+	// (Local is the faint one: Pop again, at 35% of the volume; the rest are at the saved level)
+	for i, want := range []string{"Pop.aiff", "Glass.aiff", "Funk.aiff", "Hero.aiff", "Sosumi.aiff", "Basso.aiff", "Morse.aiff", "Purr.aiff", "Frog.aiff", "Ping.aiff", "Pop.aiff", "Bottle.aiff", "Blow.aiff", "Tink.aiff", "Submarine.aiff"} {
+		level := "afplay -v 0.80 "
+		if Events[i] == Local {
+			level = "afplay -v 0.28 "
+		}
+		if !strings.HasPrefix(f.started[i], level) || filepath.Base(f.started[i]) != want {
+			t.Errorf("event %d (%s): %s, want %s... %s", i, Events[i], f.started[i], level, want)
 		}
 	}
 	if len(f.probes) != 1 {
@@ -205,7 +210,9 @@ func TestEveryPatternHasItsOwnSystemSound(t *testing.T) {
 			t.Errorf("%s has no system sound", p.Name)
 			continue
 		}
-		if other, dup := seen[name]; dup && !(p.Name == "pat" && other == "tick") { // pat is tick made fainter (Local taps it at a third of the volume): the same sound
+		// pat is tick made fainter (Local taps it at a third of the volume): the same sound. macOS has fourteen sounds and
+		// the program more patterns than that, so latch (two light clicks) shares tock's Tink: the one pair left to share.
+		if other, dup := seen[name]; dup && !(p.Name == "pat" && other == "tick") && !(p.Name == "latch" && other == "tock") {
 			t.Errorf("%s and %s share %s: two patterns that feel different must sound different", p.Name, other, name)
 		}
 		seen[name] = p.Name

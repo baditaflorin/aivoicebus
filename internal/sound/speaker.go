@@ -56,6 +56,8 @@ var speakerSounds = map[string]string{
 	// fourteen), and the event it is for plays it at a third of the saved volume (Event.Strength).
 	"pat":   "Pop",
 	"cheer": "Bottle", "clunk": "Blow",
+	// macOS has fourteen sounds and there are more patterns than that: latch is the light two-click one and shares tock's Tink.
+	"latch": "Tink", "arc": "Submarine",
 }
 
 // SpeakerSound names the system sound that stands for pattern name on the speakers ("" when there is none).

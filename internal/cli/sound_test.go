@@ -257,6 +257,7 @@ func TestEveryEventIsInTheStatusTableAndCanBeSetSilencedAndPutBack(t *testing.T)
 		"task": "rise", "urgent": "buzz", "escalated": "thud", "approval": "knock", "ended": "settle", "stuck": "rattle", "done": "chime",
 		"local":  "pat",
 		"passed": "cheer", "failed": "clunk",
+		"claimed": "latch", "answered": "arc",
 	}
 	st := soundJSON(t)
 	if len(st.Events) != len(want) {
@@ -308,7 +309,7 @@ func TestEveryEventIsInTheStatusTableAndCanBeSetSilencedAndPutBack(t *testing.T)
 			t.Errorf("%s is missing from the error %q, the usage %q or the list %q", ev, e, usage, list)
 		}
 	}
-	for _, p := range []string{"knock", "settle", "chime", "rattle", "pat", "cheer", "clunk"} {
+	for _, p := range []string{"knock", "settle", "chime", "rattle", "pat", "cheer", "clunk", "latch", "arc"} {
 		if !strings.Contains(list, p+" ") {
 			t.Errorf("the new pattern %s is not listed", p)
 		}

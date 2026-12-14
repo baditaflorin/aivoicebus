@@ -63,11 +63,13 @@ func soundRetracted(by string) {
 // every session shares (config.Told under heardAs), and returns them: the ones that are news. It makes no
 // sound itself: soundReceived does for a session's read, and `aivoicebus listen` for mail it sees before any
 // session reads it, so that whoever gets there second finds it already counted. A message of me's own, one
-// taken back and the bus's own protocol are not news. They are marked as they are counted, in quiet hours
+// taken back and the bus's own protocol are not news, except a claim of a message this machine sent (the
+// task was taken: sound_mine.go). They are marked as they are counted, in quiet hours
 // too, so one that arrived then does not sound when they end.
 func NoteHeard(me string, ms []msg.Message) (fresh []msg.Message) {
+	sent := newSentOf(msg.HostOf(me))
 	for _, m := range ms {
-		if m.From == me || m.Retracted != nil || protocol(m) || config.Told(heardAs, m.ID) {
+		if m.From == me || m.Retracted != nil || (protocol(m) && !sent.claimOfMine(m)) || config.Told(heardAs, m.ID) {
 			continue
 		}
 		config.NoteTold(heardAs, m.ID)
@@ -86,7 +88,9 @@ type feeling struct {
 
 // What arriving mail is, first match wins: what needs the person (an escalated task, a stuck agent, an
 // approval or question), a task, what the sender called urgent, then what happened to a thread (a done, an
-// end). A task comes before urgent because every task is urgent unless its sender said otherwise (it is
+// end); what none of those fits is `received`, unless it comes back to something this machine sent (a task
+// taken, an answer: `claimed` and `answered`, a step of their own in sound_mine.go that only ever replaces
+// `received`, so no stronger event is lost to it). A task comes before urgent because every task is urgent unless its sender said otherwise (it is
 // shown on the next prompt, outbox.Prepare), so urgent first would make every task sound urgent and leave
 // `task` unheard. The message's own fields and the tags this program writes decide, never the rest of its
 // text, and whatever is decided only picks a row of the program's table of patterns.
@@ -112,8 +116,9 @@ func classify(m msg.Message) sound.Event {
 }
 
 // chatter is what becomes the faint `local` tick when it comes from another session of the same machine: the
-// plain message, and the three things that happen between two agents in the course of their work, which the
-// person learns of from the screen, or from the agents, when it matters:
+// plain message, a claim or an answer to something this machine sent (what comes back to a sender, sound_mine.go:
+// felt in full from another machine, faintly from a session of the same one), and the things that happen between
+// two agents in the course of their work, which the person learns of from the screen, or from the agents, when it matters:
 //   - a task: agents delegating to each other on one laptop is their plumbing, and a task nobody takes still
 //     escalates to the person (`escalated`, at its own strength) while one only the person can do is an `approval`;
 //   - a done or an end: one agent reporting to another. What is reported to the person is addressed to the
@@ -121,7 +126,7 @@ func classify(m msg.Message) sound.Event {
 //
 // Everything else keeps its own event at its own strength whoever sent it: escalated, stuck, approval and
 // urgent are things the person has to act on or has been told to be woken for. This table is the one place that says so.
-var chatter = map[sound.Event]bool{sound.Received: true, sound.Task: true, sound.Done: true, sound.Ended: true}
+var chatter = map[sound.Event]bool{sound.Received: true, sound.Task: true, sound.Done: true, sound.Ended: true, sound.Claimed: true, sound.Answered: true}
 
 // isChatter reports whether m, as a session of machine host reads it, is one session of host writing to another:
 // the sender is on host, is neither the person nor the mesh nor a probe, and the message is not for the person
@@ -134,8 +139,13 @@ func isChatter(host string, m msg.Message) bool {
 }
 
 // feel is what m is to the person reading it on machine host.
-func feel(host string, m msg.Message) feeling {
+func feel(host string, m msg.Message, sent *sentOf) feeling {
 	f := feeling{event: classify(m), urgent: m.Prio == msg.PrioUrgent}
+	if f.event == sound.Received {
+		if e := sent.back(m); e != "" {
+			f.event = e // nothing stronger fits it, and it comes back to something this machine sent
+		}
+	}
 	// A notice of the mesh itself is no machine's voice, and neither is a message whose signature does not
 	// hold (it is not what its From says); an unsigned one from an older client still is.
 	if !msg.IsSystemSender(m.From) && m.Verified != msg.VerifiedBad && m.Verified != msg.VerifiedChanged {
@@ -148,10 +158,12 @@ func feel(host string, m msg.Message) feeling {
 	return f
 }
 
-// pressing ranks the events by how soon they need the person, for the one tap a read makes. Local is the
+// pressing ranks the events by how soon they need the person, for the one tap a read makes. What comes back to
+// a sender sits low: a done above an answer (the work is over), an answer above a task taken. Local is the
 // least: a read that has mail from another machine in it taps that.
 var pressing = map[sound.Event]int{
-	sound.Approval: 8, sound.Escalated: 7, sound.Stuck: 6, sound.Urgent: 5, sound.Task: 4, sound.Done: 3, sound.Ended: 2, sound.Received: 1, sound.Local: 0,
+	sound.Approval: 10, sound.Escalated: 9, sound.Stuck: 8, sound.Urgent: 7, sound.Task: 6, sound.Done: 5,
+	sound.Answered: 4, sound.Claimed: 3, sound.Ended: 2, sound.Received: 1, sound.Local: 0,
 }
 
 // outranks reports whether a is to be felt instead of b: an urgent one first (it is the one that gets
@@ -166,19 +178,25 @@ func (a feeling) outranks(b feeling) bool {
 // TapArrivals makes the one tap for fresh, the messages NoteHeard returned: the one of them that is most
 // pressing, in its event's pattern and in the voice of the machine it came from. host is the machine the reader
 // is on (the host part of its identity): mail from another session of that machine is `local`, the faint
-// tick of agents talking among themselves, in this machine's own voice (see chatter). A session's read does it
+// tick of agents talking among themselves, in this machine's own voice (see chatter); a claim or an answer to a
+// message this machine sent, from another machine, is `claimed` or `answered` (sound_mine.go), in the voice of
+// the machine that took it or answered. A session's read does it
 // (soundReceived) and so does `aivoicebus listen` for mail it sees first, so the same message is the same tap
 // either way. A `fleet update` task that once told the person to install a release is counted by NoteHeard
 // but is no tap of its own: it waits for nobody once the machine runs that release. It does nothing for an
 // empty fresh, and like every sound it is Play's to silence (the setting, quiet hours, a Focus).
 func TapArrivals(host string, fresh []msg.Message) {
 	host = strings.ToLower(host)
+	sent := newSentOf(host)
 	var best feeling
 	for _, m := range fresh {
 		if msg.UpdateTaskRelease(m) != "" {
 			continue
 		}
-		if f := feel(host, m); best.event == "" || f.outranks(best) {
+		if protocol(m) && !sent.claimOfMine(m) {
+			continue // the bus talking to itself, and a claim of a task that is not this machine's
+		}
+		if f := feel(host, m, sent); best.event == "" || f.outranks(best) {
 			best = f
 		}
 	}
