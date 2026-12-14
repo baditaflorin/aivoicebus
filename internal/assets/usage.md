@@ -138,7 +138,7 @@ Read this only when you need to message another agent.
   hours (urgent still arrives); `aivoicebus quiet off`.
 - The person may have turned on trackpad taps (`aivoicebus sound`: the trackpad taps when a message is sent, arrives or is
   taken back, in a pattern for what it is (a task, an urgent message, one that waits for the person, an end, a done, a
-  stuck agent) and in a pitch for the machine it came from, off by default; sessions of one machine writing to each other tap
+  stuck agent, and, for what this machine sent, a task taken or answered) and in a pitch for the machine it came from, off by default; sessions of one machine writing to each other tap
   only a very faint `local` tick). Nothing for you to do; do not change that
   setting for them unless they ask. `aivoicebus listen`
   (opt-in, per Mac) taps for new mail with no session open; it only reads, and never makes you a session: do not install it for them.

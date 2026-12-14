@@ -63,10 +63,14 @@ const (
 	// silence or hear in a pitch of their own.
 	Passed Event = "passed" // a command or a pull request's checks run by `after` ended well
 	Failed Event = "failed" // ... ended badly: a non-zero exit, a signal, a command that did not start, a failed check
+	// What comes back to the sender: the person who delegated something feels it move, not only the one who
+	// receives it. The client decides these too (client/sound_mine.go), from what this machine remembers sending.
+	Claimed  Event = "claimed"  // a session took a task or offer this machine sent
+	Answered Event = "answered" // an answer or a reply to a message this machine sent arrived
 )
 
 // Events lists every event, in the order a person feels them in `sound test`.
-var Events = []Event{Sent, Received, Retracted, Task, Urgent, Escalated, Approval, Ended, Stuck, Done, Local, Passed, Failed}
+var Events = []Event{Sent, Received, Retracted, Task, Urgent, Escalated, Approval, Ended, Stuck, Done, Local, Passed, Failed, Claimed, Answered}
 
 // whens says when each event taps, for `sound list`.
 var whens = map[Event]string{
@@ -83,6 +87,8 @@ var whens = map[Event]string{
 	Local:     "sessions of this Mac write to each other: a send to this Mac alone, or mail from another session here (very faint)",
 	Passed:    "a command or a pull request's checks run with `after` ended well",
 	Failed:    "a command run with `after` failed or did not start, or a pull request's checks did",
+	Claimed:   "a session took a task this machine sent",
+	Answered:  "a reply or an answer to a message this machine sent arrived",
 }
 
 // When says in a few words when e taps.
@@ -198,17 +204,20 @@ var presets = []Pattern{
 	{"pat", "one very short, faint, high tick", []string{"0.2,3:2200,0.4,8"}},
 	{"cheer", "two quick taps on one note, then a high, longer ring", []string{"0.3,6:1500,0.5,12", "wait:55", "0.3,6:1500,0.5,12", "wait:55", "0.3,6:2200,0.5,70"}},
 	{"clunk", "a heavy low thump, a pause, then a lower, longer one", []string{"0.3,14:200,0.7,50", "wait:130", "0.3,14:110,0.7,90"}},
+	{"latch", "two light, high clicks close together on one note", []string{"0.3,6:1800,0.5,10", "wait:45", "0.3,6:1800,0.5,10"}},
+	{"arc", "three taps that rise and come back", []string{"0.3,6:1300,0.5,14", "wait:70", "0.3,6:2000,0.5,14", "wait:70", "0.3,6:1300,0.5,16"}},
 }
 
 // Which pattern an event has when the person chose none: a light tap out, two rising taps in, and a
 // drop for taking it back; then, for what arrives, a rhythm or contour of its own for each (three steps up
 // for a task, a double buzz for urgent, one heavy thump for a task nobody took, a knock for the person,
-// two falling taps for an end, a chime for done, a rattle for stuck), so each is told apart by feel. They
+// two falling taps for an end, a chime for done, a rattle for stuck, and for what comes back to a sender two
+// light clicks for a task taken and an arc for an answer), so each is told apart by feel. They
 // differ in rhythm and shape, never only in pitch: a sender's voice moves the pitch (voice.go).
 var defaults = map[Event]string{
 	Sent: "tick", Received: "double", Retracted: "fall",
 	Task: "rise", Urgent: "buzz", Escalated: "thud", Approval: "knock", Ended: "settle", Stuck: "rattle", Done: "chime",
-	Local: "pat", Passed: "cheer", Failed: "clunk",
+	Local: "pat", Passed: "cheer", Failed: "clunk", Claimed: "latch", Answered: "arc",
 }
 
 // Presets lists the patterns a setting can name.

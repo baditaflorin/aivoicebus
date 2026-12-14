@@ -28,8 +28,8 @@ var soundEventNames = func() string {
 
 // soundCmd shows or changes the one setting for what a message does to the trackpad of this Mac: it
 // taps when a message is sent, when one arrives (a task, an urgent one, one that needs the person, an
-// end, a done, a stuck agent), when one is taken back, and in the pitch of the machine an arrival came
-// from. The sound comes from the
+// end, a done, a stuck agent, a task of this machine's taken or answered), when one is taken back, and in the
+// pitch of the machine an arrival came from. The sound comes from the
 // Force Touch trackpad's motor, so the Mac can stay muted. Off until the person turns it on (see
 // internal/sound).
 func soundCmd(args []string, s Streams) error {

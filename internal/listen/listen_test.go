@@ -153,6 +153,61 @@ func TestTheTapIsHandedWhatIsNewSoItCanTellItApartAndGiveItsSendersVoice(t *test
 	}
 }
 
+// What comes back to a task this Mac sent is news to the listener too, with no session reading it: the claim of a task of
+// this machine's (the one protocol message that is told), an answer, and nothing for a claim of someone else's task. The
+// tap is given this machine's name, which is whose record of what it sent says what a reply is a reply to.
+func TestWhatComesBackToATaskThisMacSentIsNewsToTheListenerToo(t *testing.T) {
+	r := newRig(t)
+	old := client.SentRecord
+	client.SentRecord = func(host string) map[string]string {
+		if host == "imac" {
+			return map[string]string{"mine000001": "imac/claude.a1"}
+		}
+		return nil
+	}
+	t.Cleanup(func() { client.SentRecord = old })
+	var hosts []string
+	tap := r.l.Tap
+	r.l.Tap = func(host string, fresh []msg.Message) { hosts = append(hosts, host); tap(host, fresh) }
+	r.src.roster = []msg.RosterEntry{{Me: "imac/claude.a1", Seen: r.now}}
+
+	back := func(id, from, re, kind string, age time.Duration) msg.Message {
+		return msg.Message{ID: id, From: from, To: "imac/claude.a1", Re: re, Thread: re, Kind: kind, Body: "BODY-" + id, At: r.now.Add(-age), Prio: msg.PrioAsk}
+	}
+	// a claim of a task of someone else's, and one of mine that is a day old: nothing is news, nothing is noted
+	r.deliver("imac/claude.a1", back("theirclaim", "mac14/claude.b2", "theirs0001", msg.KindClaim, time.Second), back("oldclaim", "mac14/claude.b2", "mine000001", msg.KindClaim, 24*time.Hour))
+	r.step()
+	r.wantTaps()
+	for _, id := range []string{"theirclaim", "oldclaim"} {
+		if config.Told("sound-received", id) {
+			t.Errorf("%s was noted as heard", id)
+		}
+	}
+	// the claim of mine is news, with this machine's name for the tap, and noted once
+	claim := back("claim", "mac14/claude.b2", "mine000001", msg.KindClaim, time.Second)
+	r.deliver("imac/claude.a1", claim)
+	r.bump()
+	r.step()
+	r.wantTaps(false)
+	if len(r.news) != 1 || len(r.news[0]) != 1 || r.news[0][0].ID != "claim" || !slices.Equal(hosts, []string{"imac"}) {
+		t.Fatalf("the claim is handed to the tap, with this machine's name: %v %v", r.news, hosts)
+	}
+	if !config.Told("sound-received", "claim") {
+		t.Fatal("the claim is noted in the record sessions share, so a session that reads it stays silent")
+	}
+	r.bump()
+	r.step()
+	r.wantTaps() // still unread, not tapped again
+	// then the answer
+	r.deliver("imac/claude.a1", back("answer", "mac14/claude.b2", "mine000001", msg.KindAnswer, time.Second))
+	r.bump()
+	r.step()
+	r.wantTaps(false)
+	if len(r.news) != 2 || r.news[1][0].ID != "answer" {
+		t.Fatalf("%v", r.news)
+	}
+}
+
 func TestANewMessageTapsOnceAndNotAgainWhileItStaysUnread(t *testing.T) {
 	r := newRig(t)
 	r.deliver("imac/human", r.mail("m1", "air/claude.a1", time.Minute))
