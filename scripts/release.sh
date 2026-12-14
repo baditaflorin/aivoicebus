@@ -307,6 +307,7 @@ case "$STAGE" in
     work=$(tr -d '[:space:]' <VERSION 2>/dev/null || true)
     [ "$work" = "$VER" ] || echo "note: this checkout's VERSION says ${work:-nothing}; signing what the binaries are: $VER" >&2
     echo "signing release $VER, commit $SHORT"
+    # a sealed key asks for its passphrase here, on /dev/tty: a person types it, once
     "$TOOL" release pack --dir "$OUT" --version "$VER" --commit "$SHORT" ${NOTES_LINE:+--notes "$NOTES_LINE"}
     "$TOOL" release verify --dir "$OUT"
     write_sums

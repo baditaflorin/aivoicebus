@@ -9,7 +9,7 @@ import (
 
 // secretFiles are the files in Dir() that hold a credential: the shared token and the one a
 // rotation is moving to, the per-node token list, the dashboard's observer token, the key that
-// guards the bootstrap link and the release signing key (a base64 seed). The tokens of single
+// guards the bootstrap link and the release signing key (a base64 seed, or sealed: one line of JSON). The tokens of single
 // machines are the files in the machine-tokens directory.
 var secretFiles = []string{"token", "token.next", "token.nodes", "observer-token", "bootstrap-key", "release-signing.key", WebhookURLFile, WebhookKeyFile}
 

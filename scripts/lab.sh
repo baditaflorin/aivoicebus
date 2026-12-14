@@ -470,7 +470,7 @@ relset() { # relset <dir> <binary for linux-amd64> [binary for darwin-amd64]
 rel() { "$G/scripts/release.sh" "$@" 2>&1; }
 relset "$LAB/s-ok" "$LAB/bins/r123"
 has "stamp reads the release and the full commit from the binaries" "^1.2.3 $C1$" "$(rel stamp "$LAB/s-ok")"
-"$LAB/bins/r123" release keygen >/dev/null 2>&1   # a throwaway key in the lab's HOME
+"$LAB/bins/r123" release keygen --no-passphrase >/dev/null 2>&1   # a throwaway key in the lab's HOME (plain: nobody is here to type a passphrase)
 T1=$(git -C "$G" rev-parse "$C1^{tree}")
 SHA1=$(scripts/compat-record.sh sha "$LAB/s-ok/aivoicebus-linux-amd64")
 # mkrec <file> [key=value overrides...]: a record that passes for s-ok, with some fields changed
