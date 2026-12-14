@@ -15,7 +15,7 @@ import (
 	"github.com/baditaflorin/aivoicebus/internal/sound"
 )
 
-var soundUsage = "usage: aivoicebus sound [on | off | toggle | setup | test [EVENT|PATTERN] | set EVENT PATTERN|off|default | level 0.1-1 | output [auto|trackpad|speaker|both] | focus [follow|ignore] | voices [on|off | test [MACHINE...] | MACHINE...] | list]   (EVENT: " + soundEventNames + ")"
+var soundUsage = "usage: aivoicebus sound [on | off | toggle | setup | test [EVENT|PATTERN] | set EVENT PATTERN|off|default | level 0.1-1 | output [auto|trackpad|speaker|both] | focus [follow|ignore] | voices [on|off | test [MACHINE...] | MACHINE...] | hooks [status|install|uninstall|after] | list]   (EVENT: " + soundEventNames + ")"
 
 // soundEventNames is the events as an error or the usage line names them.
 var soundEventNames = func() string {
@@ -71,6 +71,10 @@ func soundCmd(args []string, s Streams) error {
 		return soundFocus(rest, s)
 	case "voices":
 		return soundVoices(rest, *asJSON, s)
+	case "hooks":
+		return soundHooks(rest, *asJSON, s)
+	case "hook":
+		return soundHookCmd(rest, s) // internal: what the hooks of `sound hooks install` run
 	}
 	return outbox.Usagef("sound: %q is not a command here\n%s", word, soundUsage)
 }

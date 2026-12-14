@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/baditaflorin/aivoicebus/internal/config"
 )
 
 // RemoveOptions configure Uninstall.
@@ -58,9 +60,13 @@ func Uninstall(o RemoveOptions) ([]Step, error) {
 	return in.steps, nil
 }
 
-// removeHook takes every aivoicebus hook out of doc and leaves the rest. It reports whether
-// doc changed.
-func removeHook(doc map[string]any) (bool, error) {
+// removeHook takes every aivoicebus hook out of doc, the session hooks and the taps of `sound hooks install`
+// alike, and leaves the rest. It reports whether doc changed.
+func removeHook(doc map[string]any) (bool, error) { return removeHooksWhere(doc, isAiVoiceBus) }
+
+// removeHooksWhere takes the hooks of doc that drop says are ours out of it, an entry that held nothing else
+// with them, an event left with no entry, and "hooks" when it is left empty; everything else stays as it was.
+func removeHooksWhere(doc map[string]any, drop func(any) bool) (bool, error) {
 	hooks, ok := doc["hooks"].(map[string]any)
 	if !ok {
 		return false, nil
@@ -82,7 +88,7 @@ func removeHook(doc map[string]any) (bool, error) {
 			}
 			var rest []any
 			for _, h := range hs {
-				if !isAiVoiceBus(h) {
+				if !drop(h) {
 					rest = append(rest, h)
 				}
 			}
@@ -283,15 +289,27 @@ func (in *installer) removeConfigFiles(purge bool) {
 		}
 		gone = append(gone, filepath.Base(f))
 	}
-	titles := filepath.Join(in.p.ConfigDir(), "titles") // the session titles the hook saved, a cache like hook-status.json
-	if _, err := os.Stat(titles); err == nil {
+	// caches the hooks made: the session titles they saved (like hook-status.json), and the start of each agent
+	// turn that `sound hooks` measures
+	for _, name := range []string{"titles", config.TurnsDir} {
+		dir := filepath.Join(in.p.ConfigDir(), name)
+		if _, err := os.Stat(dir); err == nil {
+			if !in.o.DryRun {
+				if err := os.RemoveAll(dir); err != nil {
+					in.add("config files", Failed, err.Error())
+					return
+				}
+			}
+			gone = append(gone, name+"/")
+		}
+	}
+	if gaps, _ := filepath.Glob(filepath.Join(in.p.ConfigDir(), config.GapPrefix+"*")); len(gaps) > 0 { // when each tap last sounded
 		if !in.o.DryRun {
-			if err := os.RemoveAll(titles); err != nil {
-				in.add("config files", Failed, err.Error())
-				return
+			for _, g := range gaps {
+				_ = os.Remove(g)
 			}
 		}
-		gone = append(gone, "titles/")
+		gone = append(gone, config.GapPrefix+"*")
 	}
 	if len(gone) == 0 {
 		in.add("config files", OK, "none in "+in.p.ConfigDir())

@@ -163,6 +163,10 @@ type Settings struct {
 	// strength is the share of the level one tap is made at (Event.Strength): set by Play and Test for the event
 	// they tap, never saved; 0 is all of it.
 	strength float64
+
+	// TurnSecs is how long, in seconds, an agent's turn must last for its end to tap `done` (agent.go): 0 is
+	// DefaultTurn, EveryTurn is every turn, however short.
+	TurnSecs int `json:"turn_secs,omitempty"`
 }
 
 // Voices reports whether an arrival is tapped in its sender's voice.
