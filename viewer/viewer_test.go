@@ -236,7 +236,7 @@ func TestTheGuardKeepsThePageToItsKeyItsHostAndReadOnly(t *testing.T) {
 	if r.StatusCode != 200 || !strings.Contains(r.Header.Get("Content-Security-Policy"), "script-src 'self'") || r.Header.Get("X-Frame-Options") != "DENY" || r.Header.Get("X-Content-Type-Options") != "nosniff" {
 		t.Errorf("%d %v", r.StatusCode, r.Header)
 	}
-	for _, p := range []string{"/viewer.js", "/lib.js", "/viewer.css"} {
+	for _, p := range []string{"/viewer.js", "/lib.js", "/traffic.js", "/viewer.css"} {
 		if r := do("GET", p, "viewer.test:1", true); r.StatusCode != 200 {
 			t.Errorf("%s: %d", p, r.StatusCode)
 		}
@@ -249,7 +249,7 @@ func TestTheGuardKeepsThePageToItsKeyItsHostAndReadOnly(t *testing.T) {
 // Everything the page shows was written by agents: it must never turn data into markup.
 func TestThePageScriptNeverWritesMarkup(t *testing.T) {
 	scripts, _ := filepath.Glob("ui/*.js")
-	if len(scripts) < 2 { // viewer.js and lib.js
+	if len(scripts) < 3 { // viewer.js, traffic.js and lib.js
 		t.Fatalf("scripts found: %v", scripts)
 	}
 	for _, f := range scripts {

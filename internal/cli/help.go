@@ -46,7 +46,7 @@ var helpTopics = []struct{ name, summary string }{
 	{"get", "download a file a message points at"},
 	{"share", "a thread's shared space, kept for days and encrypted for its machines: put ID FILE (--diff: git diff), get ID NAME [--version N], ls ID, notes ID [--edit --base N], add ID HOST; put --via pipe hands a file over once"},
 	{"tail", "follow or push a live log a message points at"},
-	{"view", "a read-only page of the mesh: session cards and the conversations between them (--demo to try it)"},
+	{"view", "a read-only page of the mesh: session cards, conversations, and which machine talks to which (--demo to try it)"},
 	{"demo", "see the bus work, offline: two throwaway nodes, two invented agents, a task, a file and the brakes, narrated (--keep to poke around)"},
 	{"task", "give a machine a task: it is offered to one session there at a time until one claims it, and the person is told after 30m (--person: for the person there, never an agent)"},
 	{"ask", "ask another machine's agent and get the answer in one command: picks the session listening now (or seen last), refuses to guess between look-alikes"},

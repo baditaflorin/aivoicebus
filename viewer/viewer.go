@@ -9,6 +9,7 @@ package viewer
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"sync"
 	"time"
@@ -47,6 +48,9 @@ type Viewer struct {
 	lastPull time.Time // when the nodes last answered
 	lastErr  string
 	roster   []msg.RosterEntry
+
+	trafficKey string // what trafficVal was built for: the revision, the hidden switch and the minute
+	trafficVal Traffic
 }
 
 // Open makes a viewer over the replica in o.Dir. It does not contact the nodes; Run (or Pull) does.
@@ -149,6 +153,25 @@ func (v *Viewer) snapshot() (roster []msg.RosterEntry, rev int64, last time.Time
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	return append([]msg.RosterEntry(nil), v.roster...), v.rev, v.lastPull, v.lastErr
+}
+
+// traffic is the machine-by-machine view, kept while the replica, the roster, the hidden switch and the
+// minute stay the same: the page asks again every few seconds, and a week of receipts is not free to read.
+func (v *Viewer) traffic(showHidden bool, now time.Time) Traffic {
+	roster, rev, _, _ := v.snapshot()
+	key := fmt.Sprintf("%d/%t/%d", rev, showHidden, now.Unix()/60)
+	v.mu.Lock()
+	if v.trafficKey == key {
+		t := v.trafficVal
+		v.mu.Unlock()
+		return t
+	}
+	v.mu.Unlock()
+	t := BuildTraffic(v.st.Messages(), roster, v.st.Receipts, now, showHidden)
+	v.mu.Lock()
+	v.trafficKey, v.trafficVal = key, t
+	v.mu.Unlock()
+	return t
 }
 
 // titles maps each identity to the title the roster has for it.

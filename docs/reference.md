@@ -432,7 +432,7 @@ keeps it; it holds every message in clear text). The page listens on loopback on
 `127.0.0.1:7788`; reach it from elsewhere through an ssh tunnel), answers only the one-time URL it
 prints (the key becomes a strict, HttpOnly cookie), refuses other Host names, writes nothing, and builds
 its page from text only, never from markup. The JSON it reads (`/api/sessions`, `/api/conversations`,
-`/api/thread?id=`, `/api/orphaned`, `/api/status`) is the same a dashboard can mount from the `viewer` package.
+`/api/thread?id=`, `/api/orphaned`, `/api/traffic`, `/api/status`) is the same a dashboard can mount from the `viewer` package.
 
 What is open lives in the address **hash**, so you can bookmark it, paste it, and use the back button: `#thread/<id>`
 (one conversation), `#session/<identity>` (the identity percent-encoded, `host%2Fclaude.3b89`), both as
@@ -442,6 +442,59 @@ log, and carries no message text and no key. The thread and the session each hav
 (`thr:<first 8 characters of the id>`, `ses:<identity>`); a link or id this archive does not hold yet shows
 "Not found; the archive may still be syncing" and is looked for again on every poll. Each session is named
 by an identity chip: product badge (letter, colour and name), bold title, then the short id and host.
+
+#### The Traffic tab: how the machines talk to each other
+
+The page has two tabs, **Board** (the cards and conversations above) and **Traffic** (`#view/traffic`, optionally
+`#view/traffic/window/1h|24h|7d`). Traffic is machine by machine, not session by session, and has three parts, all
+drawn from the replica the viewer already holds: it asks the viewer for one JSON document (`/api/traffic`, with
+`?hidden=1` to include probes and tests, as on the board) and makes no request of its own to a node. Switching the
+window, filtering and replaying all work on that document in the page, with no request at all (the board's heartbeat
+carries on, and a replay keeps the snapshot it started with).
+
+- **Who sent to whom**: a matrix, one row per sending machine and one column per receiving machine, for the last
+  hour, 24 hours or 7 days (switch on the page). The diagonal is traffic between sessions of one machine. Click a cell
+  to list just those messages in the timeline. A second switch shows the **median time to first read** in each cell
+  instead of the count.
+- **Timeline**: every message of the window as an arrow between the machines' lanes, oldest first and scrollable,
+  with its kind (task, question, answer, claim, progress, end, or a plain note), its priority (urgent is thick and marked
+  `!`, fyi is thin and dotted) and whether it was withdrawn (red, dashed, with the time it was withdrawn). Filter by
+  machine (a message passes when that machine sent it or was reached by it), by kind, or by clicking a matrix cell.
+  The copies of one message sent to several sessions (the same sender, kind, priority and text within two minutes, as the
+  thread view collapses them) are one arrow. A row opens its conversation on the Board.
+- **Replay**: steps through the messages shown, in time order, entirely in the page: Start, Back, Play or Pause (1, 2, 5 or
+  10 steps a second), Next, End, and a slider. A message is one step and its withdrawal a later one. The matrix counts up
+  as the replay goes, and at the last step shows what the matrix shows without it (with a filter on, only the messages the
+  filter lets through). A replay asks for nothing new until you leave it.
+
+**How it is counted.** The rule is the same in the Go aggregation (`viewer/traffic.go`) and in the page's replay
+(`tally` in `ui/lib.js`; a test feeds the page's counting the Go output and requires the same matrix):
+
+- A message counts once for the machine its address names: `host/tool.session`, `host/tool`, `host/*` or `host`.
+- A **broadcast** (`all`, `*/tool`, a selector `@key=value`) names no machine, and today's roster says nothing about who it
+  reached last week, so nothing is guessed from it. A broadcast counts once for every machine where a session has **read** it
+  (the read receipts the replica holds; a session answering counts as reading) and, while no session has, once under
+  **broadcasts nobody has read**. Several sessions of one machine reading it count once for that machine. So a row can add up to more
+  than the messages that machine sent, which is why each row also says **messages sent**, counting every message once. A broadcast
+  that is read later moves out of the unread column on the next refresh.
+- A withdrawn message was sent, so it counts, and the cell notes how many were withdrawn. Leases (notes to the mesh, left out of
+  the conversation list as well) and the mesh's own notices are not counted. Probes and tests only with `?hidden=1`.
+- Only the last seven days are listed and replayed, newest 4000 events at most (older ones still count in the matrix, and the
+  page says so).
+
+**Time to first read** is the first read receipt of a session on the receiving machine minus the message's own time. Both
+times are stamped by nodes, so clocks that disagree can make it negative: such a sample is dropped, not clamped. It is how long
+until a session *looked* at the message, which for an idle session is hours: it is not network latency, and the cell says how many
+reads the median rests on. A message nobody on that machine has read has no sample.
+
+What an event carries is addressing, kind, priority and times, never message text, titles or models, so the page shows no more
+than the conversation list already does; the text stays in the thread view. Names are drawn as text only, like the rest of
+the page. The nodes and the wire format are untouched: everything comes from `/v1/sync`, as before.
+
+`/api/traffic` is the same JSON a dashboard can mount from the `viewer` package: `{now, hosts, windows: [{key, label, since,
+messages, cells: [{from, to, n, withdrawn, reads, median_read_ms}], senders: [{host, sent, unread, withdrawn}]}], events: [{id,
+thread, at, from, sender, to, kind, prio, reply, copies, hops: [{host, n, read_ms}], audience, unread, withdrawn}], omitted}`.
+Experimental until 1.0, like the rest of the viewer's JSON.
 
 ### Session titles
 
@@ -2395,7 +2448,7 @@ concern per package, the Go standard library plus one small colour library (impo
 | `agentcfg` | a machine's footprint: env file, shell line, Claude hooks, instruction blocks, `setup` and `doctor` logic; no network | assets, config, version |
 | `updater` | installs a newer release: verify, stage, prove it runs, swap atomically, run `setup` | client, release |
 | `cli` | argument parsing, command wiring, output wording, exit codes | all of the above |
-| `viewer` (outside `internal/`) | the read-only page and JSON of `aivoicebus view`: a replica fed by `/v1/sync`, session cards, conversations | client, msg, store, view |
+| `viewer` (outside `internal/`) | the read-only page and JSON of `aivoicebus view`: a replica fed by `/v1/sync`, session cards, conversations, and the machine-by-machine traffic matrix, timeline and replay | client, msg, store, view |
 
 Only `client` and `server` know the `/v1/...` URL layout. Tests sit next to the
 code they cover. `scripts/smoke.sh <binary>` drives a built binary end to end

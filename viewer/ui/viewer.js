@@ -27,12 +27,25 @@ const lib = /** @type {any} */ (globalThis).AVLib;
 const ONLINE_MS = 10 * 60 * 1000;
 const POLL_MS = 4000;
 
-/** @type {{rev: number, session: string, thread: string, sessions: Session[], showHidden: boolean, missing: {thread: boolean, session: boolean}}} */
-const state = { rev: -1, session: "", thread: "", sessions: [], showHidden: false, missing: { thread: false, session: false } };
+/** @type {{rev: number, session: string, thread: string, view: string, window: string, sessions: Session[], showHidden: boolean, missing: {thread: boolean, session: boolean}}} */
+const state = { rev: -1, session: "", thread: "", view: "", window: "", sessions: [], showHidden: false, missing: { thread: false, session: false } };
 
 /** The address the state asks for, and the hash as the page found it. */
 function currentHash() {
-  return lib.formatHash({ session: state.session, thread: state.thread, hidden: state.showHidden });
+  return lib.formatHash({ session: state.session, thread: state.thread, hidden: state.showHidden, view: state.view, window: state.window });
+}
+
+/** Shows the board or the traffic page, as the address says, and leaves a replay when the page is left. */
+function showView() {
+  const traffic = state.view === "traffic";
+  byId("main-layout").hidden = traffic;
+  byId("view-traffic").hidden = !traffic;
+  for (const [id, on] of [["tab-board", !traffic], ["tab-traffic", traffic]]) {
+    const t = byId(/** @type {string} */ (id));
+    t.setAttribute("aria-selected", String(on));
+    t.tabIndex = on ? 0 : -1;
+  }
+  if (!traffic) /** @type {any} */ (globalThis).AVTraffic.leave();
 }
 
 /**
@@ -40,24 +53,30 @@ function currentHash() {
  * rewrites it in canonical form, and redraws what changed.
  * @param {boolean} first
  */
-function sync(first) {
+async function sync(first) {
   const r = lib.parseHash(location.hash);
   const reload = first || r.session !== state.session || r.hidden !== state.showHidden;
+  const visit = first || r.view !== state.view;
   state.session = r.session;
   state.thread = r.thread;
   state.showHidden = r.hidden;
+  state.view = r.view;
+  state.window = r.window;
   const canon = currentHash();
   if (canon !== location.hash) history.replaceState(null, "", location.pathname + location.search + canon);
-  return reload ? load(true) : loadThread();
+  showView();
+  if (reload) return load(true);
+  if (state.view === "traffic") await /** @type {any} */ (globalThis).AVTraffic.refresh(state.rev, { redraw: true, force: visit });
+  return loadThread();
 }
 
 /**
  * Selections add a history entry (back undoes them); a toggle only rewrites the current one.
- * @param {{session?: string, thread?: string, hidden?: boolean}} patch
+ * @param {{session?: string, thread?: string, hidden?: boolean, view?: string, window?: string}} patch
  * @param {boolean} push
  */
 function navigate(patch, push) {
-  const next = lib.formatHash({ session: state.session, thread: state.thread, hidden: state.showHidden, ...patch });
+  const next = lib.formatHash({ session: state.session, thread: state.thread, hidden: state.showHidden, view: state.view, window: state.window, ...patch });
   if (next !== lib.formatHash(lib.parseHash(location.hash))) {
     history[push ? "pushState" : "replaceState"](null, "", location.pathname + location.search + next);
   }
@@ -378,6 +397,8 @@ async function load(force) {
     st.demo ? "demo data, nothing real" : st.error ? "nodes not answering: " + st.error : "live · updated " + ago(st.last_pull)));
   byId("title").textContent = st.title;
   document.title = st.title;
+  // The traffic page asks again when the board moved, the hidden switch changed or a minute passed.
+  if (state.view === "traffic") await /** @type {any} */ (globalThis).AVTraffic.refresh(st.rev, { force });
   // A target that was not there yet is looked for again on every poll: the archive may be syncing.
   if (!force && st.rev === state.rev && !state.missing.thread && !state.missing.session) return;
   state.rev = st.rev;
@@ -438,7 +459,27 @@ async function load(force) {
   await loadThread();
 }
 
+/** The two pages are tabs: arrow keys move between them, as in any tab list. */
+function wireTabs() {
+  const tabs = [byId("tab-board"), byId("tab-traffic")];
+  /** @param {number} i */
+  const go = (i) => navigate(i === 1 ? { view: "traffic", window: /** @type {any} */ (globalThis).AVTraffic.window() } : { view: "" }, true).catch(showError);
+  tabs.forEach((t, i) => {
+    t.addEventListener("click", () => go(i));
+    t.addEventListener("keydown", (ev) => {
+      const k = /** @type {KeyboardEvent} */ (ev).key;
+      if (k !== "ArrowLeft" && k !== "ArrowRight" && k !== "Home" && k !== "End") return;
+      ev.preventDefault();
+      const to = k === "Home" ? 0 : k === "End" ? tabs.length - 1 : (i + (k === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length;
+      tabs[to].focus();
+      go(to);
+    });
+  });
+}
+
 function start() {
+  /** @type {any} */ (globalThis).AVTraffic.init({ state: () => state, navigate });
+  wireTabs();
   byId("close-thread").addEventListener("click", () => navigate({ thread: "" }, true));
   byId("clear-session").addEventListener("click", () => navigate({ session: "" }, true));
   wireCopy("copy-thread-link", "copy-thread-ref", () =>

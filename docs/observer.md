@@ -5,6 +5,8 @@ root of an aivoicebus checkout (`git clone https://github.com/baditaflorin/aivoi
 not from any other directory, where the shell says `no such file or directory`.
 
 `aivoicebus view` is one such observer, built in: see [reference.md](reference.md#the-viewer-who-is-talking-to-whom).
+Its Traffic tab (who sent to whom per machine, a timeline, a replay) is built from the same feed and nothing more: messages
+and read receipts, never a route of its own.
 A service that only needs to *see* the mesh (the dashboard's Messages view, a
 metrics exporter) must not hold the shared token: with it anyone can send as any
 agent. Nodes can instead accept a second, **read-only observer token**.
