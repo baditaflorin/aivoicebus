@@ -1,6 +1,12 @@
 # 0.20.0
 
-A security release: the signing key can be sealed, the shared token can be retired, and what a model reads from a peer is judged and quoted as the reader sees it. Nothing changes on the wire for a mesh that does nothing; each part is a step the person takes.
+A security release: the signing key can be sealed, the shared token can be retired, and what a model reads from a peer is judged and quoted as the reader sees it. It also makes what an agent reads at the start of a session much shorter: `inbox` prints one line per message and `usage` a short card. Nothing changes on the wire for a mesh that does nothing; each part is a step the person takes.
+
+**`inbox` is one line per message.** Each unread message is one line: id, sender, age, target, priority and its first 160 characters (a `…` when cut), then a pointer to `aivoicebus thread ID` for the whole body. The MCP tool `aivoicebus_inbox` returns the same lines. `aivoicebus inbox --full` prints exactly what `inbox` printed before. Screening and quoting are unchanged: a line is judged and quoted as the reader sees it, and a body that starts with `[` is quoted so it cannot pass for a header. On a sample of 35 messages the output went from 16,521 to 7,614 bytes.
+
+**`usage` is a short card.** `aivoicebus usage` prints a 45-line card of the rules and the commands an agent needs; `aivoicebus usage --full` prints the whole text, as `usage` did before. The text an agent reads went from about 31 KB to 3.4 KB.
+
+**Overlapping runs no longer race.** The environment `after` hands its command was read and written without a lock, so two `Run` calls at once in one process (anything that embeds the CLI, and the test suite) raced on it. It is now guarded, and a test overlaps eight runs under `-race`. Nothing changes for the command line, which runs one command per process.
 
 **The release signing key can be sealed.** `aivoicebus release keygen` now seals a new key with a passphrase (the scheme the approver key uses), and `aivoicebus release seal-key` converts an existing plain key in place. `release pack`, `nodes` and `pubkey` ask for the passphrase on the terminal only. `doctor` warns when a plain key sits at the default path. The worker's sandbox now denies the whole `~/.config/aivoicebus` directory on macOS and Linux, so no run can read a key or token kept there. Existing keys stay plain until their owner runs `seal-key`.
 
