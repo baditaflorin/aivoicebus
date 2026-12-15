@@ -646,6 +646,7 @@ func inbox(args []string, s Streams) error {
 	fs := newFlagSet("inbox")
 	all := fs.Bool("all", false, "include already-acked")
 	ack := fs.Bool("ack", false, "mark shown messages as read")
+	full := fs.Bool("full", false, "show each message whole (the default is one line each: id, sender, age, target, tags and the first 160 characters; `thread ID` reads one in full)")
 	watch := fs.Duration("watch", 0, "poll interval (e.g. 20s); 0 = once")
 	asJSON := fs.Bool("json", false, "print the messages as a JSON array (with --watch: one compact array per poll that has any)")
 	test := fs.Bool("test", false, "also read the test lane (needs AIVOICEBUS_TEST=1): the test messages sent to this session, which no other read shows")
@@ -675,7 +676,11 @@ func inbox(args []string, s Streams) error {
 		}
 		if len(ms) > 0 {
 			if !*asJSON {
-				view.ForAgent(s.Out, ms, 0)
+				if *full {
+					view.ForAgent(s.Out, ms, 0)
+				} else {
+					view.Compact(s.Out, ms, view.CompactBody, "read: aivoicebus thread ID", "whole bodies: aivoicebus inbox --full")
+				}
 				view.OfferLines(s.Out, ms)
 			}
 			if *ack {

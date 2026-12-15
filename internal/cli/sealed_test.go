@@ -101,7 +101,7 @@ func TestSendFileSealsTheKeyForTheRecipientMachine(t *testing.T) {
 
 			// The reader's view says who can open it and shows neither the seal nor the note.
 			machine(t, air, "air/codex")
-			_, inbox, _ := run(t, "", "inbox")
+			_, inbox, _ := run(t, "", "inbox", "--full")
 			if !strings.Contains(inbox, "its key is sealed for air: only that machine opens it") || strings.Contains(inbox, "sealed=") ||
 				strings.Contains(inbox, attach.SealedNote) {
 				t.Fatalf("inbox:\n%s", inbox)

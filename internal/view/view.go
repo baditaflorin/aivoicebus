@@ -268,13 +268,21 @@ func Messages(w io.Writer, ms []msg.Message) {
 		}
 		fmt.Fprintf(w, "%s %s  %s%s %s %s  %s  %s%s\n%s\n", st.Dim("---"), st.ID(HeaderRef(m.ID)), st.From(HeaderName(m.From)), st.Dim(TitleSuffix(m.FromTitle)),
 			st.Dim("->"), HeaderName(msg.ShortTarget(m.To)), st.Dim("thread="+HeaderRef(m.Thread)), st.Dim(When(m.At, now())), tags(m, st), body)
-		switch {
-		case m.Kind == msg.KindTask && m.Retracted == nil && msg.PersonOnly(m):
-			fmt.Fprintf(w, "%s %s %s\n", st.Task("[task]"), st.Dim("for the person, not an agent (an agent's claim is refused): tell the user it is waiting; they run, in their own terminal:"), st.Cmd(OneLine(msg.PersonStep(m), 200)))
-		case m.Kind == msg.KindTask && m.Retracted == nil:
-			fmt.Fprintf(w, "%s %s `%s` %s\n", st.Task("[task]"), st.Dim("for one session: take it with"), st.Cmd("aivoicebus claim "+OneLine(m.ID, msg.MaxRef)), st.Dim("(the first claim wins), then ask the user before doing what it asks"))
-		}
+		fmt.Fprint(w, taskLine(m, st))
 	}
+}
+
+// taskLine is the line under a task that says what to do with it ("" for a message that is not a
+// live task): a task for the person is never an agent's to claim, any other is taken with `claim`.
+// Messages and Compact both print it, so the two views cannot tell an agent different things.
+func taskLine(m msg.Message, st Style) string {
+	switch {
+	case m.Kind == msg.KindTask && m.Retracted == nil && msg.PersonOnly(m):
+		return fmt.Sprintf("%s %s %s\n", st.Task("[task]"), st.Dim("for the person, not an agent (an agent's claim is refused): tell the user it is waiting; they run, in their own terminal:"), st.Cmd(OneLine(msg.PersonStep(m), 200)))
+	case m.Kind == msg.KindTask && m.Retracted == nil:
+		return fmt.Sprintf("%s %s `%s` %s\n", st.Task("[task]"), st.Dim("for one session: take it with"), st.Cmd("aivoicebus claim "+OneLine(m.ID, msg.MaxRef)), st.Dim("(the first claim wins), then ask the user before doing what it asks"))
+	}
+	return ""
 }
 
 // Screen, when set, says why a message's text must not be shown here ("" to show it): the CLI sets
@@ -284,15 +292,23 @@ var Screen func(m msg.Message) string
 // sealedText is a body as shown: a message sealed for another machine says so instead of showing
 // its ciphertext.
 func sealedText(m msg.Message) string {
+	text, _ := sealedOrText(m)
+	return text
+}
+
+// sealedOrText is sealedText and whether what it returns is the program's own notice (a held or
+// a sealed message) rather than what a peer wrote: a notice is never cut, because what it says
+// to do is in its last words.
+func sealedOrText(m msg.Message) (text string, notice bool) {
 	if Screen != nil {
 		if why := Screen(m); why != "" {
-			return heldNotice(why)
+			return heldNotice(why), true
 		}
 	}
 	if msg.IsSealed(m.Body) {
-		return "[a private message sealed for " + OneLine(msg.HostOf(m.To), msg.MaxIdentity) + ": only that machine can read it]"
+		return "[a private message sealed for " + OneLine(msg.HostOf(m.To), msg.MaxIdentity) + ": only that machine can read it]", true
 	}
-	return m.Body
+	return m.Body, false
 }
 
 // heldNotice is what an agent is shown in place of a held message's text.

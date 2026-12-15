@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -38,8 +39,19 @@ func versionCmd(args []string, s Streams) error {
 	return nil
 }
 
-func usageCmd(_ []string, s Streams) error {
-	fmt.Fprint(s.Out, assets.Usage())
+// usageCmd prints the card an agent reads before it sends; --full prints the whole how-to (what
+// this command printed before the one-line form).
+func usageCmd(args []string, s Streams) error {
+	fs := newFlagSet("usage")
+	full := fs.Bool("full", false, "print the whole how-to (about 30 KB) instead of the short card")
+	if err := parseFlags(fs, args, s); err != nil {
+		return err
+	}
+	if *full || slices.Contains(fs.Args(), "--full") { // `usage send --full`: a word before the flag stops flag parsing
+		fmt.Fprint(s.Out, assets.Usage())
+		return nil
+	}
+	fmt.Fprint(s.Out, assets.UsageCard())
 	return nil
 }
 
