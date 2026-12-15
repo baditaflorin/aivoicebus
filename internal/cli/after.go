@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"regexp"
 	"slices"
+	"sync"
 	"syscall"
 	"time"
 
@@ -65,12 +66,26 @@ var (
 )
 
 // launchEnv is the environment this process started with, before ~/.config/aivoicebus/env filled anything in: a
-// command run under `after` gets exactly what it would have got typed alone.
-var launchEnv []string
+// command run under `after` gets exactly what it would have got typed alone. Every Run takes it afresh, and Run
+// may be called from several goroutines at once (a test that overlaps two commands, a program that embeds the
+// CLI), so it is only read and written through launchEnvMu.
+var (
+	launchEnvMu sync.Mutex
+	launchEnv   []string
+)
+
+func setLaunchEnv(env []string) {
+	launchEnvMu.Lock()
+	launchEnv = env
+	launchEnvMu.Unlock()
+}
 
 func commandEnv() []string {
-	if launchEnv != nil {
-		return launchEnv
+	launchEnvMu.Lock()
+	env := launchEnv
+	launchEnvMu.Unlock()
+	if env != nil {
+		return env
 	}
 	return os.Environ()
 }
