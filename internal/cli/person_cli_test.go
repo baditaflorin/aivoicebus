@@ -53,12 +53,17 @@ func TestSayCarriesThePersonsMarkAndAReaderSeesItOnTheHeader(t *testing.T) {
 	}
 
 	t.Setenv("AIVOICEBUS_ME", "air/codex")
-	code, out, e = run(t, "", "inbox")
+	code, out, e = run(t, "", "inbox", "--full") // plain `inbox` is one line per message
 	if code != 0 || !strings.Contains(out, "[FROM THE PERSON: verified by fingerprint, mba-m4]") || !strings.Contains(out, "\nrestart the build agents\n") {
-		t.Fatalf("inbox: %d\n%s\n%s", code, out, e)
+		t.Fatalf("inbox --full: %d\n%s\n%s", code, out, e)
 	}
 	if strings.Contains(out, "[person v1") {
 		t.Errorf("the raw mark line reached the reader:\n%s", out)
+	}
+	// the one-line view every reader gets by default carries the tag and the clean text too
+	code, line, e := run(t, "", "inbox")
+	if code != 0 || !strings.Contains(line, "[FROM THE PERSON: verified by fingerprint, mba-m4]") || !strings.Contains(line, "restart the build agents") || strings.Contains(line, "[person v1") {
+		t.Fatalf("inbox: %d\n%s\n%s", code, line, e)
 	}
 }
 
@@ -74,7 +79,7 @@ func TestAReaderThatDoesNotKnowTheKeyIsToldTheMarkIsNotValid(t *testing.T) {
 		t.Fatal(ok, err)
 	}
 	t.Setenv("AIVOICEBUS_ME", "air/codex")
-	_, out, _ := run(t, "", "inbox")
+	_, out, _ := run(t, "", "inbox", "--full")
 	if !strings.Contains(out, "[PERSON MARK NOT VALID: the key ") || strings.Contains(out, "FROM THE PERSON") || !strings.Contains(out, "\ndeploy prod\n") {
 		t.Fatalf("inbox:\n%s", out)
 	}
