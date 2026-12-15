@@ -11,6 +11,9 @@ import (
 	"github.com/baditaflorin/aivoicebus/internal/sound"
 )
 
+// lightProbe asks the helper which keyboard it finds and how it is: a seam for the tests, which have no keyboard.
+var lightProbe = sound.LightProbe
+
 var lightUsage = "usage: aivoicebus light [status | on | off | toggle | setup | test [EVENT [MACHINE]|PATTERN] | set EVENT PATTERN|off|default | signature [on|off|list|test|set MACHINE LETTER|reset MACHINE] | list]   (EVENT: " + soundEventNames + ")"
 
 // lightCmd shows or changes the keyboard light: the backlight of this Mac's keyboard flashes when something needs
@@ -185,14 +188,14 @@ func lightTest(rest []string, s Streams) error {
 		if err := lightFlashEvents(s, []sound.Event{event}, from); err != nil {
 			return err
 		}
-		lightFocusNote(s)
+		lightTestDone(s)
 		return nil
 	case pattern.Name != "":
 		fmt.Fprintf(s.Out, "%-8s %s\n", pattern.Name, pattern.Desc)
 		if err := sound.LightTestPattern(pattern); err != nil {
 			return fmt.Errorf("light test: %v", err)
 		}
-		lightFocusNote(s)
+		lightTestDone(s)
 		return nil
 	}
 	var flashing []sound.Event // every event that has a pattern
@@ -208,7 +211,7 @@ func lightTest(rest []string, s Streams) error {
 	if err := lightFlashEvents(s, flashing, ""); err != nil {
 		return err
 	}
-	lightFocusNote(s)
+	lightTestDone(s)
 	return nil
 }
 
@@ -238,6 +241,15 @@ func lightFlashEvents(s Streams, events []sound.Event, from string) error {
 		}
 	}
 	return nil
+}
+
+// lightTestDone is what a test that flashed says at the end: how the flash went when that is not the plain case, and
+// whether a Focus keeps the real ones dark.
+func lightTestDone(s Streams) {
+	if o, ok := sound.LightLastFlash(); ok && time.Since(o.At) < time.Minute && o.Result == sound.LightShownAuto {
+		fmt.Fprintf(s.Out, "note: %s; the real flashes do the same, and always put auto-brightness back\n", o.Describe())
+	}
+	lightFocusNote(s)
 }
 
 // lightFocusNote says, after a test, that the real flashes are dark right now because a Focus is on: a test flashes
@@ -324,6 +336,15 @@ func lightStatus(s Streams, asJSON bool) error {
 		Error   string `json:"error,omitempty"`
 		Never   bool   `json:"never,omitempty"` // an event that cannot flash (sound.LightRefusal), whatever is saved
 	}
+	type flash struct {
+		At        string  `json:"at"`
+		Result    string  `json:"result"` // shown, shown-auto-off, ignored or unchecked
+		Level     float64 `json:"level"`  // what the keyboard held when it began
+		Auto      int     `json:"auto"`   // auto-brightness then: 1 on, 0 off, -1 not said
+		Saturated int     `json:"saturated"`
+		Problem   bool    `json:"problem,omitempty"` // it did not show
+		Says      string  `json:"says"`
+	}
 	var rows []row
 	for _, e := range sound.Events {
 		name, desc, err := sound.DescribeLight(st, e)
@@ -336,7 +357,12 @@ func lightStatus(s Streams, asJSON bool) error {
 		}
 		rows = append(rows, r)
 	}
-	keyboard, probeErr := sound.LightProbe() // no flash: only which keyboard the helper finds
+	keyboard, probeErr := lightProbe() // no flash: only which keyboard the helper finds
+	held := ""
+	if probeErr == nil {
+		held = sound.LightHeld(keyboard)
+	}
+	last, haveLast := sound.LightLastFlash()
 	focus, focusErr := sound.ActiveFocus()
 	quiet := config.LoadQuiet().Active(time.Now())
 	ignore := sound.Load().IgnoreFocus
@@ -351,10 +377,16 @@ func lightStatus(s Streams, asJSON bool) error {
 			FollowFocus  bool     `json:"follow_focus"`
 			Focus        []string `json:"focus"`
 			FocusProblem string   `json:"focus_problem,omitempty"`
-			Signature    bool     `json:"signature"`        // a flash from another machine ends with its letter in Morse
-			Letter       string   `json:"letter,omitempty"` // this machine's own letter
+			Signature    bool     `json:"signature"`            // a flash from another machine ends with its letter in Morse
+			Letter       string   `json:"letter,omitempty"`     // this machine's own letter
+			Held         string   `json:"held,omitempty"`       // what to expect while auto-brightness holds the keyboard at 0
+			LastFlash    *flash   `json:"last_flash,omitempty"` // how the last flash on this Mac went, as the helper wrote it down
 			Events       []row    `json:"events"`
 		}{On: on, Saved: st.On, Keyboard: keyboard, Quiet: quiet, FollowFocus: !ignore, Focus: focus, Signature: st.Signs(), Letter: st.Letter(thisMachine()), Events: rows}
+		v.Held = held
+		if haveLast {
+			v.LastFlash = &flash{At: last.At.Format(time.RFC3339), Result: last.Result, Level: last.Level, Auto: last.Auto, Saturated: last.Saturated, Problem: last.Problem(), Says: last.Describe()}
+		}
 		if probeErr != nil {
 			v.Problem = probeErr.Error()
 		}
@@ -397,6 +429,20 @@ func lightStatus(s Streams, asJSON bool) error {
 		fmt.Fprintf(s.Out, "!! keyboard: %v\n", probeErr)
 	} else {
 		fmt.Fprintf(s.Out, "keyboard: %s\n", keyboard)
+	}
+	if held != "" {
+		fmt.Fprintf(s.Out, "note: %s\n", held)
+	}
+	if haveLast {
+		at := last.At.Local().Format("15:04:05")
+		if time.Since(last.At) > 20*time.Hour {
+			at = last.At.Local().Format("Jan 2 15:04")
+		}
+		mark := ""
+		if last.Problem() {
+			mark = "!! "
+		}
+		fmt.Fprintf(s.Out, "%slast flash: %s %s\n", mark, at, last.Describe())
 	}
 	if quiet {
 		fmt.Fprintln(s.Out, "quiet hours are active now: only an urgent message arriving makes a flash")

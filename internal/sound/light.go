@@ -8,10 +8,11 @@ package sound
 // By default only what needs the person flashes (approval, escalated, stuck, urgent); a person can give any event a
 // pattern or silence one (`light set`). The brightness is reached through a private macOS framework that a static Go
 // binary cannot call, so a second small helper (helper/kblight.m, embedded here, built once on the Mac like the
-// trackpad's) is run for each flash. It changes the brightness and nothing else, always puts it back exactly as it
-// found it (even when killed: see the helper's header for how), and never runs more than a few seconds. Playing
-// never fails the caller: a Mac with no backlit keyboard, a macOS that changed the private API or no helper makes a
-// flash silently not happen; `light test` and `light` say what is wrong.
+// trackpad's) is run for each flash. It changes the brightness, and auto-brightness only when macOS will not take a
+// level with it on (it holds the keyboard at 0 in a bright room), always puts both back exactly as it found them (even
+// when killed: see the helper's header for how), and never runs more than a few seconds. Playing never fails the
+// caller: a Mac with no backlit keyboard, a macOS that changed the private API or no helper makes a flash silently not
+// happen; `light test` and `light` say what is wrong, and how the last flash went (the helper keeps a line about it).
 
 import (
 	"context"
@@ -25,6 +26,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -33,10 +35,11 @@ import (
 )
 
 const (
-	lightFile     = "light"            // the settings, in the config directory
-	lightStamp    = "light-last"       // when each event last flashed, for the gap between flashes of one event
-	lightLockFile = "light.lock"       // the helper's lock and journal (it keeps two flashes from running at once)
-	lightEnv      = "AIVOICEBUS_LIGHT" // 0/off or 1/on for this process, over the saved setting
+	lightFile       = "light"            // the settings, in the config directory
+	lightStamp      = "light-last"       // when each event last flashed, for the gap between flashes of one event
+	lightLockFile   = "light.lock"       // the helper's lock and journal (it keeps two flashes from running at once)
+	lightResultFile = "light.result"     // one line the helper writes about how the last flash went
+	lightEnv        = "AIVOICEBUS_LIGHT" // 0/off or 1/on for this process, over the saved setting
 
 	// LightGap is the least time between two flashes of one event, across every process of this Mac: a burst of
 	// urgent mail is one flash, not a strobe. A flash lasts up to two seconds, so this leaves a pause after it.
@@ -300,7 +303,8 @@ func lightCommand(p LightPattern) (*exec.Cmd, error) {
 	if err := os.MkdirAll(d, 0o700); err != nil {
 		return nil, err
 	}
-	return exec.Command(path, append([]string{"--lock", filepath.Join(d, lightLockFile)}, p.Args...)...), nil
+	args := []string{"--lock", filepath.Join(d, lightLockFile), "--result", filepath.Join(d, lightResultFile)}
+	return exec.Command(path, append(args, p.Args...)...), nil
 }
 
 // ---- the helper ----
@@ -411,4 +415,151 @@ func LightProbe() (string, error) {
 		return "", errors.New(strings.TrimPrefix(msg, lightHelperName+": "))
 	}
 	return msg, nil
+}
+
+// ---- how the last flash went ----
+
+// What the helper wrote down about the last flash (`--result`, see helper/kblight.m).
+const (
+	LightShown     = "shown"          // a level that should change what the keyboard shows was read back
+	LightShownAuto = "shown-auto-off" // macOS ignored the level until auto-brightness was switched off for the flash (and on again after it)
+	LightIgnored   = "ignored"        // macOS took no level, with auto-brightness on or off: nothing showed
+	LightUnchecked = "unchecked"      // no level of the pattern changed what the keyboard shows, so none could be read back
+)
+
+// LightOutcome is how the last flash on this Mac went. It is what the keyboard said when asked, not what an eye
+// saw: "shown" means the level read back, which is the best a program can know.
+type LightOutcome struct {
+	At        time.Time
+	Result    string  // one of the Light constants above
+	Level     float64 // what the keyboard held when the flash began
+	Auto      int     // auto-brightness then: 1 on, 0 off, -1 not said
+	Saturated int     // macOS's "saturated" flag then (it judged the room too bright for the backlight): 1, 0, -1
+}
+
+// Problem reports whether the flash did not show.
+func (o LightOutcome) Problem() bool { return o.Result == LightIgnored }
+
+// Describe says what happened, in a sentence that stands alone.
+func (o LightOutcome) Describe() string {
+	held := fmt.Sprintf("macOS held the keyboard at %.3f", o.Level)
+	switch o.Result {
+	case LightShown:
+		return "showed: the keyboard took the level"
+	case LightShownAuto:
+		return held + " with auto-brightness on and ignored the level, so auto-brightness was switched off for the flash and on again: it showed"
+	case LightIgnored:
+		how := ""
+		switch o.Auto {
+		case 1:
+			how = " with auto-brightness on and with it switched off for the flash"
+		case 0:
+			how = " with auto-brightness off"
+		}
+		return "did not show: " + held + " and took no level" + how
+	case LightUnchecked:
+		return "ran, but none of its levels changed what the keyboard shows, so none could be read back"
+	}
+	return "ended as " + o.Result
+}
+
+// LightLastFlash reads what the helper wrote about the last flash; false when there is none (no flash yet, or a file
+// that is not one).
+func LightLastFlash() (LightOutcome, bool) {
+	d := config.Dir()
+	if d == "" {
+		return LightOutcome{}, false
+	}
+	text, err := config.ReadSmall(filepath.Join(d, lightResultFile))
+	if err != nil {
+		return LightOutcome{}, false
+	}
+	return parseLightOutcome(text)
+}
+
+func parseLightOutcome(text string) (LightOutcome, bool) {
+	line := strings.TrimSpace(text)
+	if line == "" || strings.ContainsAny(line, "\n\r") {
+		return LightOutcome{}, false
+	}
+	o := LightOutcome{Auto: -1, Saturated: -1}
+	var haveAt bool
+	for _, f := range strings.Fields(line) {
+		k, v, ok := strings.Cut(f, "=")
+		if !ok {
+			return LightOutcome{}, false
+		}
+		switch k {
+		case "at":
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil || n <= 0 {
+				return LightOutcome{}, false
+			}
+			o.At, haveAt = time.Unix(n, 0), true
+		case "result":
+			switch v {
+			case LightShown, LightShownAuto, LightIgnored, LightUnchecked:
+				o.Result = v
+			default:
+				return LightOutcome{}, false
+			}
+		case "level":
+			x, err := strconv.ParseFloat(v, 64)
+			if err != nil || x < 0 || x > 1 {
+				return LightOutcome{}, false
+			}
+			o.Level = x
+		case "auto":
+			o.Auto = flagValue(v)
+		case "saturated":
+			o.Saturated = flagValue(v)
+		}
+	}
+	return o, haveAt && o.Result != ""
+}
+
+// flagValue reads a 1, 0 or -1 the helper wrote.
+func flagValue(v string) int {
+	switch v {
+	case "1":
+		return 1
+	case "0":
+		return 0
+	}
+	return -1
+}
+
+// probeField is the value of key in a probe line ("keyboard id=1 level=0.000 auto=1 ..."), "" when it is not there.
+func probeField(line, key string) string {
+	for _, f := range strings.Fields(line) {
+		if v, ok := strings.CutPrefix(f, key+"="); ok {
+			return v
+		}
+	}
+	return ""
+}
+
+// LightHeld says what to expect of a flash when the probe line shows macOS holding the keyboard off under
+// auto-brightness, "" when it does not. In a bright room macOS flags the keyboard "saturated" and ignores a level that is
+// set while auto-brightness is on (the call says yes and the level reads back unchanged); a flash then switches
+// auto-brightness off for its length and on again. A macOS that does not say "saturated" is judged by the level alone:
+// auto-brightness holding the keyboard at 0 may be that. Only a flash can tell whether levels are ignored right now:
+// `light test` and the last flash say what did happen.
+func LightHeld(probe string) string {
+	level, err := strconv.ParseFloat(probeField(probe, "level"), 64)
+	if err != nil || probeField(probe, "auto") != "1" {
+		return ""
+	}
+	noCall := probeField(probe, "autoctl") == "0"
+	switch sat := probeField(probe, "saturated"); {
+	case sat == "1" && noCall:
+		return "macOS is holding the keyboard off because the room is bright (auto-brightness) and ignores a level set while auto-brightness is on; this macOS has no call to switch auto-brightness off for a flash, so a flash will not show"
+	case sat == "1":
+		return "macOS is holding the keyboard off because the room is bright (auto-brightness): it ignores a level set while auto-brightness is on, so a flash switches auto-brightness off for its length and on again (`aivoicebus light test` shows it)"
+	case sat == "0" || level > 0.02:
+		return ""
+	case noCall:
+		return "auto-brightness holds the keyboard at 0: macOS may ignore a flash there, and this macOS has no call to switch auto-brightness off for it, so a flash may not show"
+	}
+	return "auto-brightness holds the keyboard at 0: macOS may ignore a level then, so a flash switches auto-brightness off for its length and on again (`aivoicebus light test` shows what happens)"
 }

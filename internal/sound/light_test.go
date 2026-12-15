@@ -16,7 +16,7 @@ import (
 	"github.com/baditaflorin/aivoicebus/internal/config"
 )
 
-const lightProbeLine = "keyboard id=1 builtin=1 level=0.245 auto=1 dimmed=0 lid=open"
+const lightProbeLine = "keyboard id=1 builtin=1 level=0.245 auto=1 dimmed=0 suppressed=0 saturated=0 autoctl=1 lid=open"
 
 // lightSetup is setup (a pretend Mac with its own HOME, a recording player, a clock the test moves) with the
 // keyboard light's helper already built, its answer to a probe, and the light off and the taps off.
@@ -71,7 +71,7 @@ func flashes(f *fake) []string {
 func lightArgs(name string) string {
 	for _, p := range lightPresets {
 		if p.Name == name {
-			return lightHelperPath() + " --lock " + filepath.Join(config.Dir(), lightLockFile) + " " + strings.Join(p.Args, " ")
+			return lightHelperPath() + " --lock " + filepath.Join(config.Dir(), lightLockFile) + " --result " + filepath.Join(config.Dir(), lightResultFile) + " " + strings.Join(p.Args, " ")
 		}
 	}
 	panic("no light pattern " + name)
@@ -705,6 +705,8 @@ func TestTheEmbeddedLightHelperBuildsAndRefusesBadArguments(t *testing.T) {
 		"nothing to play, locked":   {"--lock", lock},
 		"no lock":                   {"1,100"},
 		"a lock without a name":     {"--lock"},
+		"a result without a name":   {"--result"},
+		"nothing to play, a result": {"--result", lock + ".result"},
 		"an amount over 1":          {"--check", "2,100"},
 		"a negative amount":         {"--check", "-1,100"},
 		"a negative hold":           {"--check", "1,-5"},
@@ -747,7 +749,7 @@ func TestTheRealHelperProbeChangesNothingAndSaysWhatItFinds(t *testing.T) {
 	line := strings.TrimSpace(string(got))
 	switch code := exitCode(err); code {
 	case 0:
-		for _, want := range []string{"keyboard id=", "builtin=1", "level=", "auto=", "dimmed=", "lid="} {
+		for _, want := range []string{"keyboard id=", "builtin=1", "level=", "auto=", "dimmed=", "suppressed=", "saturated=", "autoctl=", "lid="} {
 			if !strings.Contains(line, want) {
 				t.Errorf("%q lacks %q", line, want)
 			}
@@ -804,7 +806,7 @@ func TestAFlashStartsTheHelperWithTheLockAndEachItemAsItsOwnArgument(t *testing.
 		time.Sleep(100 * time.Millisecond)
 		got, _ = os.ReadFile(record)
 	}
-	want := append([]string{"--lock", filepath.Join(config.Dir(), lightLockFile)}, lightDefaultArgs(Urgent)...)
+	want := append([]string{"--lock", filepath.Join(config.Dir(), lightLockFile), "--result", filepath.Join(config.Dir(), lightResultFile)}, lightDefaultArgs(Urgent)...)
 	if strings.TrimSpace(string(got)) != strings.Join(want, "\n") {
 		t.Fatalf("the helper was run with\n%s\nwant\n%s", got, strings.Join(want, "\n"))
 	}

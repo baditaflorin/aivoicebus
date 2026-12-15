@@ -2391,7 +2391,7 @@ muted, a flash is what you see. It is a switch of its own (some people want the 
 round), off until you turn it on, and nothing in the program calls it: wherever a tap is asked for (a session's read,
 `status`, the [listener](#the-listener)) the light is asked for too, under the same rules.
 
-    aivoicebus light                     # on or off, the pattern each event flashes, the keyboard it found, quiet hours, Focus
+    aivoicebus light                     # on or off, the pattern each event flashes, the keyboard it found, how the last flash went, quiet hours, Focus
     aivoicebus light on | off | toggle   # the switch (saved; `on` builds the helper and refuses where there is no backlit keyboard)
     aivoicebus light test [EVENT|PATTERN]   # flash one event's pattern, a pattern by name, or every event that has one
     aivoicebus light test EVENT MACHINE  # one event as it flashes for a message from that machine: its letter follows
@@ -2456,18 +2456,24 @@ message from another machine inside those seconds does not flash its letter eith
   nothing is downloaded. **It is private API**: Apple can change it in any macOS release. The helper checks the class and the
   type of every call it makes before it makes one, and when they are not what it was written for it does nothing (exit 3,
   `light` says "the private framework changed"); a flash never fails a hook or a send, it just does not happen. `light test`
-  and `light` say what is wrong. The program that flashes the keyboard was proven on a MacBook Air M4 with macOS 26.5.
-- **The level is always put back.** The helper changes the brightness and nothing else: not the auto-brightness setting, not
-  the idle-dim time, and each level is set as a transient one (not saved as your choice). It reads the level it finds, flashes
-  from it and sets that level again at the end, reading it back and trying again if it did not take, so the keyboard is as it
-  was (the level the system holds, auto-brightness included) when the flash ends. It runs at most a few seconds (a pattern is at most
+  and `light` say what is wrong, and how the last flash went (below). The program that flashes the keyboard was proven on a
+  MacBook Air M4 with macOS 26.5.
+- **Everything it changes is put back.** The helper changes the brightness and, only when macOS will not take a level
+  without it (next bullet), auto-brightness for the length of the flash. Not the idle-dim time, and each level is set as a
+  transient one (not saved as your choice). It reads the level it finds, flashes from it and sets that level again at the end,
+  reading it back and trying again if it did not take, and when it switched auto-brightness off it switches it on again and
+  reads that back too, so the keyboard is as it was when the flash ends. It runs at most a few seconds (a pattern is at most
   3 s; a watchdog ends it at 4.5 s whatever it is doing) and it never starts a flash it could not undo:
-  - a signal (`TERM`, `INT`, `HUP`, `QUIT`) puts the level back and ends it;
+  - a signal (`TERM`, `INT`, `HUP`, `QUIT`) puts the level back, and auto-brightness on again if the flash had switched it off,
+    and ends it;
   - a **guard process** (the helper started again with `--guard`, in a process group of its own, ignoring a terminal's signals) holds
-    the original level and puts it back when the helper dies without saying it finished, which covers `kill -9` and a crash,
-    and when the helper hangs for 6 seconds it kills it first;
-  - the lock file also keeps a journal of the level to go back to, so even when both are killed (`pkill -9` by name) the next
-    flash first puts the keyboard back, unless you changed the level yourself in between;
+    the original level and puts it back, with auto-brightness, when the helper dies without saying it finished, which covers
+    `kill -9` and a crash, and when the helper hangs for 6 seconds it kills it first;
+  - the lock file also keeps a journal of the level to go back to and of **whether auto-brightness is off, written before it is
+    switched off**, so even when both are killed (`pkill -9` by name, which kills the guard too) the next flash first switches
+    auto-brightness on again and puts the level back, unless you changed the level yourself in between. Until that next flash
+    auto-brightness stays off: `aivoicebus light test` (any flash) repairs it, or switch "Adjust keyboard brightness in low
+    light" on in System Settings > Keyboard;
   - without a guard process it refuses to flash at all.
   A flash that overlaps you pressing the brightness keys puts the level back to what it found, so the keys win only after it.
 - **Where there is nothing to flash.** An iMac or a Mac mini has no backlit keyboard of its own, and a Mac with only an external
@@ -2479,25 +2485,43 @@ message from another machine inside those seconds does not flash its letter eith
 - **Auto-brightness and the direction of a flash.** A keyboard on auto-brightness sits at whatever level the room asks for,
   often 0 in daylight, and a flash that went the same way as the room would not show. So each flash goes the other way: up
   to full from a keyboard below half, down to dark from one at or above half, always at least half the range. A flash is
-  too short for the system's own adjustment to interfere while the keyboard is lit (the level read back during a flash is the
-  one that was set), but a bright room can make a flash up from 0 hard to see: a keyboard that is already lit flashes dark,
-  which shows anywhere.
-- **Seen on 2026-12-15, and not solved: a keyboard macOS holds at 0 did not flash.** On the MacBook Air M4 (macOS 26.5), at
-  midday after 13 minutes without a key, auto-brightness on, level 0.000 and `dimmed=0`, the helper's `set 1.000` read back
-  0.000 and a sampler reading the level for 4 s never saw it rise: nothing flashed (`light test` still said it did). With
-  auto-brightness off the same set took (1.000), and both settings were put back as they were. So when auto-brightness holds the
-  keyboard at 0 (an idle keyboard, a bright room: which of the two was not told apart), a flash is invisible, and that is the
-  state of the Mac you are away from. In the evening, with the level at 0.245, the same helper flashed and a person saw it. A way
-  through (switch auto-brightness off for the flash and on again, with the guard process restoring it if the helper is killed)
-  changes the helper's safety design and is not done here.
+  too short for the system's own adjustment to interfere while macOS takes the level (the level read back during a flash is
+  the one that was set), and a keyboard that is already lit flashes dark, which shows anywhere.
+- **A bright room: macOS ignores the level, so a flash switches auto-brightness off (seen and fixed 2026-12-15).** In a bright
+  room macOS holds the keyboard at 0 under auto-brightness, flags it `saturated=1` (shown in `light`'s keyboard line, with
+  `suppressed=`), and **ignores a level that is set while auto-brightness is on**: the call says yes, the level reads back
+  unchanged, the daemon logs "Manual keyboard brightness adjustment not allowed", and nothing lights. On the MacBook Air M4
+  (macOS 26.5) a flash at midday did exactly that while `light test` said it had worked. It is the room, not idleness:
+  with the flag set, a flash made 0.2 seconds after a key press was ignored just the same, while with the flag clear a flash
+  after 78 seconds without a key took, and the daemon's own idle-dim time was 0 (off) throughout. The flag is macOS's own
+  judgment of the room's light (the sensor read 262-319 lux across the times it was set and clear: no simple threshold showed),
+  it cleared whenever auto-brightness was switched off and was back a few tens of milliseconds after it was switched on.
+  So the helper **reads back the first level that should change what the keyboard shows**, and when it did not take while
+  auto-brightness is on it switches auto-brightness off, sets the level again, flashes, sets the original level and switches
+  auto-brightness on again (read back, tried again if it did not take). That is the only time it touches auto-brightness: a
+  room where levels are taken (the evening, level 0.245) is flashed exactly as before. On the same Mac the flash then lit the
+  keyboard (the level read back 1.000, the backlight 14.7) and put everything back (auto-brightness on, level 0, `saturated`
+  back to 1), also when the helper was stopped with `TERM`, with `kill -9` (the guard put it back) and with the guard killed too
+  (the next flash switched auto-brightness on again). The stand-in for the keyboard the tests use
+  (`internal/sound/testdata/kbsim.h`) runs the same journal, guard and signal paths without a keyboard.
+- **A flash that cannot show says so.** The helper keeps one line about the last flash in `~/.config/aivoicebus/light.result`
+  (`result=shown`, `shown-auto-off`, `ignored` or `unchecked`, the level and auto-brightness it found), and a flash in which the
+  keyboard took no level, with auto-brightness on or off, ends with exit 8 and says what macOS did: `light test` then fails
+  with "the keyboard took no level: macOS held it at 0.000 and ignored a level with auto-brightness on and with it switched
+  off for the flash; nothing showed" (it used to pass). A test that needed auto-brightness off to show says so after it. `light`
+  shows `last flash: ...` (`!! last flash: ... did not show` for one that did not), in `--json` as `last_flash`, and a note
+  while macOS holds the keyboard off (`held` in `--json`). It is what the keyboard answered, not what an eye saw: `shown` means
+  the level read back. Only a flash can tell whether macOS is ignoring levels right now, so `light` says what may happen and the
+  last flash says what did.
 - **Not tested on hardware: an idle-dimmed keyboard, a sleeping display, a screensaver.** macOS can switch the keyboard backlight
   off after some seconds without a key (System Settings > Keyboard), and with the display's sleep. The helper does not look at
   that: it reads the level macOS holds, flashes from it and sets it again, as it does for a lit keyboard, and `light` shows
   `dimmed=1` while macOS reports the keyboard dimmed. Whether that flashes the LEDs of a dimmed keyboard, and whether macOS
   brings the keyboard back to the person's level when a key is pressed afterwards, was **not seen**: the Mac it was proven on
   has idle dimming off and was awake. Nothing is saved as the person's level (each level is transient), which is the reason to
-  expect the keyboard to come back as it was. To see it, put the display to sleep (`pmset displaysleepnow`) or wait out the
-  idle time and run `aivoicebus light test approval`. A Mac that is asleep runs nothing, so nothing flashes until it wakes,
+  expect the keyboard to come back as it was. If macOS answers a level there with a different one, the flash counts as ignored: auto-brightness is switched off
+  for it and on again, and when the level is still not taken the flash says so (exit 8, `light` shows it). To see it, put the display
+  to sleep (`pmset displaysleepnow`) or wait out the idle time and run `aivoicebus light test approval`. A Mac that is asleep runs nothing, so nothing flashes until it wakes,
   as nothing taps.
 
 ### The listener
