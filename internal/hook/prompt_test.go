@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,13 +29,36 @@ func everyPrompt(t *testing.T) {
 	t.Cleanup(func() { promptEvery = old })
 }
 
+// ackLoad is what a node with slow acknowledgements saw of them: how many arrived, how many were being waited on at once
+// at the most, and how many are waiting now.
+type ackLoad struct{ received, inflight, peak atomic.Int64 }
+
+func (l *ackLoad) enter() {
+	l.received.Add(1)
+	n := l.inflight.Add(1)
+	for p := l.peak.Load(); n > p && !l.peak.CompareAndSwap(p, n); p = l.peak.Load() {
+	}
+}
+
+func (l *ackLoad) leave() { l.inflight.Add(-1) }
+
 // slowAckMesh is a node whose reads are fast and whose acknowledgements take `delay`.
 func slowAckMesh(t *testing.T, delay time.Duration) *store.Store {
 	t.Helper()
+	s, _ := slowAckNode(t, delay)
+	return s
+}
+
+// slowAckNode is slowAckMesh that also says how the acknowledgements arrived.
+func slowAckNode(t *testing.T, delay time.Duration) (*store.Store, *ackLoad) {
+	t.Helper()
 	s, _ := store.Open(t.TempDir(), "n1")
 	h := server.NewHandler(s, "tok")
+	load := &ackLoad{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/ack" {
+			load.enter()
+			defer load.leave()
 			time.Sleep(delay)
 		}
 		h.ServeHTTP(w, r)
@@ -46,7 +70,7 @@ func slowAckMesh(t *testing.T, delay time.Duration) *store.Store {
 	t.Setenv("AIVOICEBUS_OFF", "")
 	t.Setenv("AIVOICEBUS_ME", "air/codex")
 	t.Chdir(t.TempDir())
-	return s
+	return s, load
 }
 
 // An urgent message is acknowledged only once it has been written out: a slow node costs the
@@ -70,7 +94,7 @@ func TestASlowAckNeverSwallowsAnUrgentMessage(t *testing.T) {
 }
 
 func TestSessionStartPrintsFirstAndOnlyThenAcknowledgesABacklog(t *testing.T) {
-	s := slowAckMesh(t, 250*time.Millisecond)
+	s, load := slowAckNode(t, 250*time.Millisecond)
 	s.SetSendLimit(1 << 30)
 	for i := 0; i < 30; i++ {
 		s.Send(msg.Message{From: "other/agent", To: "air/codex", Body: fmt.Sprintf("low value %d", i), Prio: msg.PrioFYI})
@@ -84,8 +108,21 @@ func TestSessionStartPrintsFirstAndOnlyThenAcknowledgesABacklog(t *testing.T) {
 	if d := time.Since(start); d > 2*time.Second {
 		t.Errorf("30 acks at 250ms each must run in parallel, within the budget: %v", d)
 	}
-	if left := s.Inbox("air/codex", false); len(left) > 22 { // most were confirmed within the budget; the rest are shown next time
-		t.Errorf("acknowledgements are sent in parallel: %d left unread", len(left))
+	// They go out in parallel, at most 8 at a time (ackSet.send). How many are confirmed inside the 600 ms budget says
+	// how fast the machine is, not whether they are parallel (two rounds of 250 ms leave 100 ms), so that is not what is
+	// counted: it is how many the node was waiting on at once.
+	if peak := load.peak.Load(); peak < 2 || peak > 8 {
+		t.Errorf("acknowledgements are sent in parallel, 8 at a time at most: the node waited on %d at once", peak)
+	}
+	// Every acknowledgement that reached the node is applied, even one the hook stopped waiting for; the rest were
+	// not sent, and are shown next time.
+	deadline := time.Now().Add(5 * time.Second)
+	for load.inflight.Load() > 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Logf("peak %d at once, %d acknowledgements reached the node", load.peak.Load(), load.received.Load())
+	if left, want := len(s.Inbox("air/codex", false)), 31-int(load.received.Load()); left != want {
+		t.Errorf("%d acknowledgements reached the node, so %d messages should be left unread: %d are", load.received.Load(), want, left)
 	}
 }
 
