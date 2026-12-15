@@ -63,7 +63,7 @@ func newAfterRig(t *testing.T) *afterRig {
 	afterLate = 5 * time.Millisecond
 	t.Cleanup(func() {
 		afterNow, afterWait, afterWhy, afterPlay, afterTTY, afterRaise, afterLate = oNow, oWait, oWhy, oPlay, oTTY, oRaise, oLate
-		launchEnv = nil
+		setLaunchEnv(nil)
 	})
 	return r
 }
