@@ -502,7 +502,7 @@ skipped      codex mcp              no ~/.codex (tool not installed)
 skipped      gemini mcp             no ~/.gemini (tool not installed)
 skipped      claude mcp             no claude command on PATH (Grok Build reads Claude Code's MCP servers, so it has none either)
 skipped      claude standby         no ~/.claude (Claude Code not installed)
-would change state                  release <VER>, hook dd5d1a1e, snippet b105598f
+would change state                  release <VER>, hook dd5d1a1e, snippet c13804b7
 [exit 0]
 $ aivoicebus setup --yes --url http://127.0.0.1:<PORT>
 changed      install                copy of <BIN> -> <TMP>/home/.local/bin/aivoicebus
@@ -520,7 +520,7 @@ skipped      codex mcp              no ~/.codex (tool not installed)
 skipped      gemini mcp             no ~/.gemini (tool not installed)
 skipped      claude mcp             no claude command on PATH (Grok Build reads Claude Code's MCP servers, so it has none either)
 changed      claude standby         /aivoicebus-standby in <TMP>/home/.claude/commands/aivoicebus-standby.md (tell a session to stand by for messages)
-changed      state                  release <VER>, hook dd5d1a1e, snippet b105598f
+changed      state                  release <VER>, hook dd5d1a1e, snippet c13804b7
 [exit 0]
 $ aivoicebus doctor --offline
 ok    binary                 aivoicebus <VER> (commit <C>, <PLATFORM>)
@@ -531,7 +531,7 @@ ok    shell                  <TMP>/home/.zshrc
 ok    token                  from AIVOICEBUS_TOKEN
 ok    claude hook            session-start and per-prompt hooks dd5d1a1e
 ok    hook runs              last run ok
-ok    claude instructions    snippet b105598f
+ok    claude instructions    snippet c13804b7
 ok    state                  applied by release <VER>
 WARN  approval               nothing on this machine can be approved by a person (no approver key, no notify URL, no terminal): a token install or a write-mode task waits for nobody. Fix: aivoicebus approver init (approve from any terminal here), or aivoicebus watch notify set URL (approve on the phone)
 [exit 0]
@@ -544,7 +544,7 @@ ok    shell                  <TMP>/home/.zshrc
 ok    token                  <TMP>/home/.config/aivoicebus/token (mode 0600)
 ok    claude hook            session-start and per-prompt hooks dd5d1a1e
 ok    hook runs              last run ok
-ok    claude instructions    snippet b105598f
+ok    claude instructions    snippet c13804b7
 ok    state                  applied by release <VER>
 WARN  approval               nothing on this machine can be approved by a person (no approver key, no notify URL, no terminal): a token install or a write-mode task waits for nobody. Fix: aivoicebus approver init (approve from any terminal here), or aivoicebus watch notify set URL (approve on the phone)
 [exit 0]
@@ -575,7 +575,7 @@ ok    shell                  <TMP>/home/.zshrc
 ok    token                  <TMP>/home/.config/aivoicebus/token (mode 0600)
 ok    claude hook            session-start and per-prompt hooks dd5d1a1e
 ok    hook runs              last run ok
-ok    claude instructions    snippet b105598f
+ok    claude instructions    snippet c13804b7
 ok    state                  applied by release <VER>
 ok    mesh                   reachable
 WARN  approval               nothing on this machine can be approved by a person (no approver key, no notify URL, no terminal): a token install or a write-mode task waits for nobody. Fix: aivoicebus approver init (approve from any terminal here), or aivoicebus watch notify set URL (approve on the phone)
