@@ -23,6 +23,7 @@ import (
 
 	"github.com/baditaflorin/aivoicebus/internal/config"
 	"github.com/baditaflorin/aivoicebus/internal/msg"
+	"github.com/baditaflorin/aivoicebus/internal/person"
 	"github.com/baditaflorin/aivoicebus/internal/view"
 )
 
@@ -801,6 +802,12 @@ func Check(ms []msg.Message) {
 			if pt, err := msg.Open(m.Body, box); err == nil {
 				m.Body, m.Private = pt, true
 			}
+		}
+		// The person's own mark, the last line of the body: judged on the text as it was signed, then taken
+		// off the body, so every surface shows the words and one tag, never the raw line.
+		m.Person, m.PersonBad = "", ""
+		if v := person.Judge(*m); v.Marked {
+			m.Body, m.Person, m.PersonBad = v.Text, v.Name, v.Bad
 		}
 	}
 }

@@ -176,6 +176,15 @@ func continues(r rune) bool {
 	return isJoiner(r) || r == vs16 || unicode.In(r, unicode.Mn, unicode.Me, unicode.Mc) || (r >= 0x1F3FB && r <= 0x1F3FF)
 }
 
+// PersonTag is the marker after the header of a message the person signed with a fingerprint on the
+// Mac called name (an enrolled key): agents are told it is the person speaking.
+func PersonTag(name string) string {
+	return "[FROM THE PERSON: verified by fingerprint, " + OneLine(name, 40) + "]"
+}
+
+// personTagRe matches what a peer would write to pass for the markers above.
+var personTagRe = regexp.MustCompile(`\[(FROM THE PERSON|PERSON MARK)`)
+
 // now is the clock used to mark expired messages; tests replace it.
 var now = time.Now
 
@@ -219,6 +228,12 @@ func tagParts(m msg.Message) []tagPart {
 		add("[NOT SIGNED: that machine signs what it sends, so this is not from who it says]", RoleBad)
 	case msg.VerifiedUnsigned: // nothing vouches for the sender's name: anyone with a token can write it
 		add("[unsigned]", RoleWarn)
+	}
+	switch { // the person's own mark (a fingerprint touch on an enrolled Mac): the one thing a peer's text cannot do
+	case m.Person != "":
+		add(PersonTag(m.Person), RoleGood)
+	case m.PersonBad != "":
+		add("[PERSON MARK NOT VALID: "+OneLine(m.PersonBad, 160)+"]", RoleBad)
 	}
 	if m.Private {
 		add("[private]", RoleWarn)
@@ -344,6 +359,9 @@ func sanitise(s string) string { return clean(s, framingLike) }
 // parses a body, as the pause check parses "[aivoicebus pause]", must still find it.
 func clean(s string, quote func(string) bool) string {
 	s = msg.StripEscapes(s)
+	// The person's tags are drawn by this program after a header and nowhere else: text that wears one is
+	// not the person's.
+	s = personTagRe.ReplaceAllStringFunc(s, strings.ToLower)
 	var b strings.Builder
 	var prev rune
 	for _, r := range s {

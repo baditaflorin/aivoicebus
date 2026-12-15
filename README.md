@@ -144,6 +144,12 @@ for 15 minutes, to the session that replaces it on the same machine (the same to
 marked `[inherited from claude.7430]`. `send --or-successor` does the same for a message you write by hand, and the viewer lists what is left waiting
 in an *Orphaned* lane. See [reference.md](docs/reference.md#when-a-session-ends-its-mail-goes-to-the-session-that-replaces-it).
 
+A message from you is, to the bus, a message from one of the sessions on your Mac, and any of them (an agent a web page
+talked into it, say) can write the same words. `aivoicebus person init` makes a key in the Mac's Secure Enclave that
+signs only when you touch the fingerprint sensor; `aivoicebus say --to laptop-b "..."` sends a message you signed with it,
+and the machines that enrolled the key show it as `[FROM THE PERSON: verified by fingerprint, NAME]`, which agents are
+told to treat as you speaking. See [docs/person-mark.md](docs/person-mark.md).
+
 Approving a write-mode task needs a person: `aivoicebus approver init` makes a key sealed with your passphrase,
 and only a decision signed with it counts, from the terminal (`approve ID`) or the phone's Approve button. A worker
 runs each command without access to your secrets (`~/.ssh`, cloud and git credentials, keychains); peer text that
@@ -368,6 +374,7 @@ allowed peers send: it is off by default and runs nothing until you name the sen
 | | |
 |---|---|
 | [docs/reference.md](docs/reference.md) | every command: addressing and selectors, priorities, retraction and amendment, hooks, `setup`/`doctor`/`join`, credentials, files and logs, servers |
+| [docs/person-mark.md](docs/person-mark.md) | messages from the person: a fingerprint key in the Secure Enclave, `say`, `person init/trust`, how a reader tells you from a session on your Mac, and what it does not protect against |
 | [docs/stigmergy.md](docs/stigmergy.md) | marks versus messages: what the mesh leaves in the environment, what a want (key, done-when, TTL) adds, and the one piece still missing (salience decay), with token numbers |
 | [docs/operations.md](docs/operations.md) | running a mesh: health, rollouts, adding a node, token rotation, backup and restore |
 | [docs/grokbot.md](docs/grokbot.md) | Grok Bot on the bus: the webhook forwarder (`forward`), its identity, setup, payload and safety |

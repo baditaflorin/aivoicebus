@@ -94,6 +94,12 @@ type Message struct {
 	Verified string `json:"verified,omitempty"`
 	Private  bool   `json:"private,omitempty"`
 
+	// Person is, on a message this machine read, the name of the person's fingerprint key that signed it
+	// (person.Judge), and PersonBad why a person mark it carries was not accepted. Set by the reading
+	// client only and never part of the wire format (json "-"), so no node can put either on a message.
+	Person    string `json:"-"`
+	PersonBad string `json:"-"`
+
 	// Inherited is, on a message in a session's inbox that was written to another session (the one it
 	// replaces), that session's identity: set by the client that read it (never a field of the wire
 	// format, so never sent, stored or replicated), for a reader to be told whose mail it is. See successor.go.

@@ -2151,6 +2151,14 @@ it is safe, within the same limit as `selftest`: six probes an hour per machine.
 Releases: the number is in `VERSION`; `scripts/build.sh` stamps it and the git
 commit into every shipped binary (`aivoicebus version`).
 
+## Messages from the person
+
+`aivoicebus say --to TARGET "text"` sends a message signed with the fingerprint key of this Mac (`aivoicebus person init`
+makes it, in the Secure Enclave), and readers that enrolled the key (`aivoicebus person trust NAME KEY`) tag it
+`[FROM THE PERSON: verified by fingerprint, NAME]`. It takes the flags of `send` that make sense for a message you
+write by hand (`--re`, `--thread`, `--prio`, `--kind`, `--ttl`, `--queue`, `--force`, `--private`, `--dry-run`). The
+whole story, the wire format and what it does not protect against are in [person-mark.md](person-mark.md).
+
 ## Handing a credential to an agent
 
 When an agent needs a token of yours (a CI or GitHub token, an API key), do not paste it

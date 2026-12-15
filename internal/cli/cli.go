@@ -113,6 +113,8 @@ func init() {
 		"token":       tokenCmd,
 		"resume":      resumeCmd,
 		"approver":    approverCmd,
+		"person":      personCmd,
+		"say":         sayCmd,
 		"deny":        denyCmd,
 		"incident":    incidentCmd,
 		"state":       stateCmd,
