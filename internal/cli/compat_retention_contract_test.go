@@ -191,7 +191,8 @@ with tempfile.TemporaryDirectory() as d:
  held=json.loads(receipt.read_text());path=pathlib.Path('/proc/'+str(held['pid'])+'/stat')
  for _ in range(100):
   if not path.exists():break
-  fields=path.read_text().split()
+  try:fields=path.read_text().split()
+  except (ProcessLookupError,FileNotFoundError):break # gone between the check and the read: the cleanup this loop waits for
   if fields[21]!=held['start'] or fields[2]=='Z':break
   time.sleep(.02)
  else:raise SystemExit('owned descendant survived cleanup')

@@ -322,6 +322,18 @@ func (l *lab) newAgent(id string, rot int) *agent {
 	return &agent{id: id, warn: w, c: &client.Client{URLs: l.fronts(rot), Token: l.token, Warn: w, Timeout: 2 * time.Second}}
 }
 
+// newAgentOn is an agent that knows only the given nodes: a session on one side of a partition. The lab cuts the nodes
+// from each other and not the clients from the nodes, and a client whose first node is slow asks one more after its hedge
+// delay, so an agent that lists the isolated node writes to it now and then, under load.
+func (l *lab) newAgentOn(id string, nodes ...int) *agent {
+	w := &bytes.Buffer{}
+	var urls []string
+	for _, i := range nodes {
+		urls = append(urls, l.nodes[i].front.URL)
+	}
+	return &agent{id: id, warn: w, c: &client.Client{URLs: urls, Token: l.token, Warn: w, Timeout: 2 * time.Second}}
+}
+
 // send returns the stored message and whether it reached two nodes (so it must survive losing one).
 func (a *agent) send(to, body string) (msg.Message, bool, error) {
 	a.warn.Reset()
@@ -357,7 +369,7 @@ func TestAPartitionHealsAndEveryNodeEndsWithTheSameRecords(t *testing.T) {
 	}
 
 	l.isolate(2, true)
-	b := l.newAgent("host1/claude.b", 0)
+	b := l.newAgentOn("host1/claude.b", 0, 1) // the side that can still talk to each other
 	for i := 0; i < 10; i++ {
 		if _, _, err := b.send("all", fmt.Sprintf("during %d", i)); err != nil {
 			t.Fatal(err)
