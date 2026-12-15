@@ -32,6 +32,7 @@ var allowed = map[string][]string{
 	"view":       {"attach", "msg"},
 	"store":      {"msg"},
 	"sharestore": {"msg"},
+	"sshkeys":    {"client", "config", "msg"},
 	"share":      {"attach", "client", "config", "msg", "outbox"},
 	"client":     {"config", "msg", "person", "sound", "view"}, // view: a node's words reach callers only as safe lines; sound: the person's trackpad taps for a send, an arrival (by what it is, in its sender's pitch) and a retraction
 	"server":     {"client", "config", "msg", "release", "secrets", "sharestore", "store", "version"},
@@ -48,7 +49,7 @@ var allowed = map[string][]string{
 	"forward":    {"client", "config", "msg", "outbox", "view"},
 	"worker":     {"client", "config", "msg", "outbox", "tasks", "view"},
 	"outbox":     {"client", "config", "identity", "msg", "release", "secrets", "view"},
-	"cli":        {"agentcfg", "assets", "attach", "client", "config", "credstore", "discovery", "forward", "hook", "identity", "listen", "mcp", "msg", "needs", "outbox", "person", "release", "secrets", "server", "share", "sound", "status", "store", "tasks", "term", "updater", "version", "view", "wants", "worker"},
+	"cli":        {"agentcfg", "assets", "attach", "client", "config", "credstore", "discovery", "forward", "hook", "identity", "listen", "mcp", "msg", "needs", "outbox", "person", "release", "secrets", "server", "share", "sound", "sshkeys", "status", "store", "tasks", "term", "updater", "version", "view", "wants", "worker"},
 }
 
 func TestPackageDependenciesPointOneWay(t *testing.T) {

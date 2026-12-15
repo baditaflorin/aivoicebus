@@ -947,13 +947,20 @@ func (c *Client) AckVia(id, by, via string, chars int) error {
 
 // Thread returns every message in the thread message id belongs to.
 func (c *Client) Thread(id string) ([]msg.Message, error) {
+	ms, err := c.ThreadUnverified(id)
+	Check(ms)
+	return ms, err
+}
+
+// ThreadUnverified reads a thread without the automatic first-seen machine-key pin.
+// Callers must verify signatures and establish trust themselves before using the data.
+func (c *Client) ThreadUnverified(id string) ([]msg.Message, error) {
 	var ms []msg.Message
 	q := "/v1/thread?id=" + id
 	if c.Lane {
 		q += "&" + msg.ParamLane + "=" + msg.LaneTest
 	}
 	err := c.do(c.URLs, "GET", q, nil, &ms)
-	Check(ms)
 	return c.keepLane(ms), err
 }
 

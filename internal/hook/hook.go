@@ -118,10 +118,11 @@ func Run(args []string, stdin io.Reader, out io.Writer) {
 	select {
 	case <-done:
 		_, _ = out.Write(buf.Bytes())
-		note.flush()            // after the output: a slow disk never delays the session
-		pending.send(ackBudget) // after the output: only what was written is acknowledged
-		pending.startAuto()     // after the output: a process of its own, never waited for
-		refreshNodes()          // after the output: a session start never waits on it
+		note.flush()             // after the output: a slow disk never delays the session
+		pending.send(ackBudget)  // after the output: only what was written is acknowledged
+		pending.startAuto()      // after the output: a process of its own, never waited for
+		refreshNodes()           // after the output: a session start never waits on it
+		startSSHKeyPublication() // publishes a public key without delaying the session
 	case <-time.After(deadline):
 		if line := note.giveUp(); line != "" {
 			fmt.Fprintln(out, line)
