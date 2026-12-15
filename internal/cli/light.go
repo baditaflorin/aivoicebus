@@ -11,7 +11,7 @@ import (
 	"github.com/baditaflorin/aivoicebus/internal/sound"
 )
 
-var lightUsage = "usage: aivoicebus light [status | on | off | toggle | setup | test [EVENT|PATTERN] | set EVENT PATTERN|off|default | list]   (EVENT: " + soundEventNames + ")"
+var lightUsage = "usage: aivoicebus light [status | on | off | toggle | setup | test [EVENT [MACHINE]|PATTERN] | set EVENT PATTERN|off|default | signature [on|off|list|test|set MACHINE LETTER|reset MACHINE] | list]   (EVENT: " + soundEventNames + ")"
 
 // lightCmd shows or changes the keyboard light: the backlight of this Mac's keyboard flashes when something needs
 // the person (an approval, a question for them, a stuck agent, an urgent message, a task nobody took). It is
@@ -29,7 +29,7 @@ func lightCmd(args []string, s Streams) error {
 	if len(rest) > 0 {
 		word, rest = strings.ToLower(rest[0]), rest[1:]
 	}
-	if word != "" && word != "status" && word != "list" && *asJSON {
+	if word != "" && word != "status" && word != "list" && word != "signature" && *asJSON {
 		return outbox.Usagef("light: --json is for the status")
 	}
 	switch word {
@@ -62,6 +62,8 @@ func lightCmd(args []string, s Streams) error {
 			fmt.Fprintf(s.Out, "%-9s %-8s %s\n", e, def, e.When())
 		}
 		return nil
+	case "signature", "sign":
+		return lightSignature(rest, *asJSON, s)
 	case "test":
 		return lightTest(rest, s)
 	case "set":
@@ -141,12 +143,24 @@ func lightNeeds() string {
 }
 
 func lightTest(rest []string, s Streams) error {
-	if len(rest) > 1 {
+	if len(rest) > 2 {
 		return outbox.Usagef("%s", lightUsage)
 	}
 	var event sound.Event
 	var pattern sound.LightPattern
-	if len(rest) == 1 { // what is asked for is checked before anything is built
+	var from string // the machine a test message "comes from": its letter is flashed after the pattern
+	if len(rest) == 2 {
+		if _, ok := sound.ParseEvent(rest[0]); !ok {
+			return outbox.Usagef("light test: %q is not an event (%s): only an event can come from a machine", rest[0], soundEventNames)
+		}
+		if from = sound.MachineName(rest[1]); from == "" {
+			return outbox.Usagef("%s", lightUsage)
+		}
+		if sound.LightLoad().Letter(from) == "" {
+			return outbox.Usagef("light test: %q has no letter in its name (`aivoicebus light signature set %s LETTER`)", rest[1], from)
+		}
+	}
+	if len(rest) >= 1 { // what is asked for is checked before anything is built
 		if e, ok := sound.ParseEvent(rest[0]); ok {
 			if why := sound.LightRefusal(e); why != "" {
 				return outbox.Usagef("light test: %s", why)
@@ -168,7 +182,7 @@ func lightTest(rest []string, s Streams) error {
 	_, _, _ = sound.LightSetup() // a test is the first thing a person tries: build what it needs, best effort (the flash says what is missing)
 	switch {
 	case event != "":
-		if err := lightFlashEvents(s, []sound.Event{event}); err != nil {
+		if err := lightFlashEvents(s, []sound.Event{event}, from); err != nil {
 			return err
 		}
 		lightFocusNote(s)
@@ -191,14 +205,14 @@ func lightTest(rest []string, s Streams) error {
 		fmt.Fprintln(s.Out, "every event is off: `aivoicebus light set EVENT PATTERN` gives one a pattern, `aivoicebus light list` shows them")
 		return nil
 	}
-	if err := lightFlashEvents(s, flashing); err != nil {
+	if err := lightFlashEvents(s, flashing, ""); err != nil {
 		return err
 	}
 	lightFocusNote(s)
 	return nil
 }
 
-func lightFlashEvents(s Streams, events []sound.Event) error {
+func lightFlashEvents(s Streams, events []sound.Event, from string) error {
 	for i, e := range events {
 		name, desc, err := sound.DescribeLight(sound.LightLoad(), e)
 		if err != nil {
@@ -208,8 +222,15 @@ func lightFlashEvents(s Streams, events []sound.Event) error {
 			fmt.Fprintf(s.Out, "%-9s off\n", e)
 			continue
 		}
-		fmt.Fprintf(s.Out, "%-9s %s (%s)\n", e, name, desc)
-		if err := sound.LightTest(e); err != nil {
+		if from != "" && sound.LightLoad().Signs() {
+			fmt.Fprintf(s.Out, "%-9s %s (%s), then the letter of %s: %s\n", e, name, desc, from, letterShown(sound.LightLoad(), from))
+		} else {
+			fmt.Fprintf(s.Out, "%-9s %s (%s)\n", e, name, desc)
+			if from != "" {
+				fmt.Fprintf(s.Out, "%-9s signatures are off, so no letter follows (`aivoicebus light signature on`)\n", "")
+			}
+		}
+		if err := sound.LightTestFrom(e, from); err != nil {
 			return fmt.Errorf("light test: %s: %v", e, err)
 		}
 		if i < len(events)-1 {
@@ -330,8 +351,10 @@ func lightStatus(s Streams, asJSON bool) error {
 			FollowFocus  bool     `json:"follow_focus"`
 			Focus        []string `json:"focus"`
 			FocusProblem string   `json:"focus_problem,omitempty"`
+			Signature    bool     `json:"signature"`        // a flash from another machine ends with its letter in Morse
+			Letter       string   `json:"letter,omitempty"` // this machine's own letter
 			Events       []row    `json:"events"`
-		}{On: on, Saved: st.On, Keyboard: keyboard, Quiet: quiet, FollowFocus: !ignore, Focus: focus, Events: rows}
+		}{On: on, Saved: st.On, Keyboard: keyboard, Quiet: quiet, FollowFocus: !ignore, Focus: focus, Signature: st.Signs(), Letter: st.Letter(thisMachine()), Events: rows}
 		if probeErr != nil {
 			v.Problem = probeErr.Error()
 		}
@@ -379,6 +402,7 @@ func lightStatus(s Streams, asJSON bool) error {
 		fmt.Fprintln(s.Out, "quiet hours are active now: only an urgent message arriving makes a flash")
 	}
 	fmt.Fprintln(s.Out, lightFocusLine(ignore))
+	fmt.Fprintln(s.Out, lightSignatureLine(st))
 	if !on {
 		fmt.Fprintln(s.Out, "turn it on with `aivoicebus light on`; `aivoicebus light test` flashes each one first")
 	}

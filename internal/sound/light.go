@@ -78,6 +78,11 @@ func LightPresets() []LightPattern { return append([]LightPattern(nil), lightPre
 type LightSettings struct {
 	On       bool             `json:"on"`
 	Patterns map[Event]string `json:"patterns,omitempty"` // per event: a pattern's name, Off or Default
+	// NoSign turns off the signature: the machine's letter in Morse after a flash (light_sign.go). Off by its zero
+	// value being "signed", so a file written before signatures existed gets them.
+	NoSign bool `json:"no_signature,omitempty"`
+	// Letters are the letters the person gave machines in place of the first letter of their names.
+	Letters map[string]string `json:"letters,omitempty"`
 }
 
 // Name is the pattern chosen for e, Default when none was (the setting as typed).
@@ -234,26 +239,33 @@ func lightClaim(e Event) bool {
 	return allowed
 }
 
-// playLight flashes the keyboard for e when the light is on for it. Play has already looked at quiet hours and the
-// Focus. It never reports a problem: see LightTest.
-func playLight(e Event) {
-	p, err := ResolveLight(LightLoad().Name(e), e)
+// playLight flashes the keyboard for e when the light is on for it, followed by the letter of the machine the
+// message came from ("" for none) when signatures are on. Play has already looked at quiet hours and the Focus. It
+// never reports a problem: see LightTest.
+func playLight(e Event, machine string) {
+	st := LightLoad()
+	p, err := ResolveLight(st.Name(e), e)
 	if err != nil || !lightClaim(e) {
 		return
 	}
-	if cmd, err := lightCommand(p); err == nil {
+	if cmd, err := lightCommand(signedFor(st, p, machine)); err == nil {
 		_ = start(cmd)
 	}
 }
 
 // LightTest flashes the pattern the person chose for e now, whether or not the light is on and whatever the hour,
 // and waits for it to end. The error says what is missing: no helper, no backlit keyboard, a pattern that is gone.
-func LightTest(e Event) error {
-	p, err := ResolveLight(LightLoad().Name(e), e)
+func LightTest(e Event) error { return LightTestFrom(e, "") }
+
+// LightTestFrom is LightTest as it would flash for a message of e from machine: with the machine's letter after the
+// pattern when signatures are on ("" is a message that is no machine's).
+func LightTestFrom(e Event, machine string) error {
+	st := LightLoad()
+	p, err := ResolveLight(st.Name(e), e)
 	if err != nil {
 		return err
 	}
-	return LightTestPattern(p)
+	return LightTestPattern(signedFor(st, p, machine))
 }
 
 // LightTestPattern flashes p now and waits for it to end.

@@ -2394,8 +2394,10 @@ round), off until you turn it on, and nothing in the program calls it: wherever 
     aivoicebus light                     # on or off, the pattern each event flashes, the keyboard it found, quiet hours, Focus
     aivoicebus light on | off | toggle   # the switch (saved; `on` builds the helper and refuses where there is no backlit keyboard)
     aivoicebus light test [EVENT|PATTERN]   # flash one event's pattern, a pattern by name, or every event that has one
+    aivoicebus light test EVENT MACHINE  # one event as it flashes for a message from that machine: its letter follows
     aivoicebus light set EVENT PATTERN   # PATTERN: a name from `light list`, `off`, or `default`
     aivoicebus light list                # the patterns and which events flash by default
+    aivoicebus light signature [on|off|list|test|set MACHINE LETTER|reset MACHINE]   # who a flash came from, in Morse (below)
     aivoicebus light setup               # build the helper (`on` and `test` do it when it is missing)
 
 By default only what needs you flashes, and each in a look of its own:
@@ -2410,7 +2412,22 @@ By default only what needs you flashes, and each in a look of its own:
 The other six events (`sent`, `received`, `retracted`, `task`, `ended`, `done`) are dark until you ask: `light set task blink`
 gives one a pattern, `light set approval off` silences a default, `light set approval default` puts the release's own back. The
 slow patterns are for what waits for you, the sharp ones for what is wrong now; `blink` (one short flash) is there to be
-chosen. A pattern is a name, never text from a message, and none lasts more than 2.2 seconds.
+chosen. A pattern is a name, never text from a message, and none lasts more than 2.2 seconds (3 with a machine's letter after
+it).
+
+**Who it came from: a letter in Morse.** A tap takes the pitch of the machine that sent the message (`sound voices`); a light
+has no pitch, so a flash from another machine ends with that machine's **letter in Morse code**: the event's own pattern, a
+pause of three dots, then the letter. `mac14-m1pro-mbp` is `m` (two dashes), `imac-m1-imac` is `i` (two dots),
+`pentests-macbook-air-m1-mba` is `p` (dot, two dashes, dot), this Mac `florins-macbook-air-m4-mba` is `f` (two dots, a dash, a
+dot): the pattern says what happened, the letter says who. The letter is the first letter of the machine's name, so it is the
+same on every Mac with nothing saved; when two machines share one, `light signature` says so (`!!`) and
+`light signature set MACHINE LETTER` gives one of them another (a to z; a digit takes five flashes and does not fit).
+`light signature off` leaves the pattern alone, `light signature test` flashes each machine's letter by itself (this one,
+the ones it has heard from, or the ones named), and `light test urgent mac14-m1pro-mbp` flashes one event as it would arrive
+from that machine. A dot is 100 ms and a dash 300 ms; when a slow pattern leaves little room the dots speed up (down to 70 ms),
+because the helper takes at most 16 items and 3 seconds, and a letter that would still not fit is left out whole, never cut
+short. A message that is no machine's (a test) flashes the pattern alone. Only the machine's name is used: what a message
+says never reaches the flash.
 
 `local` never flashes. It is what sessions of one Mac write to each other (see `sound list`): the taps make it a faint tick at a
 third of the level, and a flash has no faint, so agents talking among themselves all day would blink the keyboard for nothing you
@@ -2427,7 +2444,8 @@ file (edited by hand) is ignored; `light list` and `light` show it as `never`. T
   decides for one process whatever is saved, as `AIVOICEBUS_SOUND` does for the taps. The setting is one small file,
   `~/.config/aivoicebus/light`, apart from the taps' `sound`.
 - **One flash, not a strobe.** An event flashes at most once every 5 seconds, counted across every process of the Mac (a
-  hook, a worker, the listener share a small file, `light-last`), so a burst of urgent mail is one flash. Flashes are one at a
+  hook, a worker, the listener share a small file, `light-last`), so a burst of urgent mail is one flash (a second urgent
+message from another machine inside those seconds does not flash its letter either). Flashes are one at a
   time: the helper takes a lock, and a flash that starts while another is running is dropped (a flash that arrives late says
   nothing the first did not). A message is still announced once on a machine, as for the taps.
 - **A private API, so a helper built here.** The keyboard backlight is reached through the private `CoreBrightness`
@@ -2461,8 +2479,17 @@ file (edited by hand) is ignored; `light list` and `light` show it as `never`. T
 - **Auto-brightness and the direction of a flash.** A keyboard on auto-brightness sits at whatever level the room asks for,
   often 0 in daylight, and a flash that went the same way as the room would not show. So each flash goes the other way: up
   to full from a keyboard below half, down to dark from one at or above half, always at least half the range. A flash is
-  too short for the system's own adjustment to interfere (the level read back during a flash is the one that was set), but a
-  bright room can make a flash up from 0 hard to see: a keyboard that is already lit flashes dark, which shows anywhere.
+  too short for the system's own adjustment to interfere while the keyboard is lit (the level read back during a flash is the
+  one that was set), but a bright room can make a flash up from 0 hard to see: a keyboard that is already lit flashes dark,
+  which shows anywhere.
+- **Seen on 2026-12-15, and not solved: a keyboard macOS holds at 0 did not flash.** On the MacBook Air M4 (macOS 26.5), at
+  midday after 13 minutes without a key, auto-brightness on, level 0.000 and `dimmed=0`, the helper's `set 1.000` read back
+  0.000 and a sampler reading the level for 4 s never saw it rise: nothing flashed (`light test` still said it did). With
+  auto-brightness off the same set took (1.000), and both settings were put back as they were. So when auto-brightness holds the
+  keyboard at 0 (an idle keyboard, a bright room: which of the two was not told apart), a flash is invisible, and that is the
+  state of the Mac you are away from. In the evening, with the level at 0.245, the same helper flashed and a person saw it. A way
+  through (switch auto-brightness off for the flash and on again, with the guard process restoring it if the helper is killed)
+  changes the helper's safety design and is not done here.
 - **Not tested on hardware: an idle-dimmed keyboard, a sleeping display, a screensaver.** macOS can switch the keyboard backlight
   off after some seconds without a key (System Settings > Keyboard), and with the display's sleep. The helper does not look at
   that: it reads the level macOS holds, flashes from it and sets it again, as it does for a lit keyboard, and `light` shows

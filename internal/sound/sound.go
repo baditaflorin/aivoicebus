@@ -379,7 +379,7 @@ func Play(e Event, o Options) {
 		}
 	}
 	if light { // the keyboard light is another output of the same event, under the same quiet hours and Focus (light.go)
-		playLight(e)
+		playLight(e, o.Machine)
 	}
 	if !taps {
 		return
