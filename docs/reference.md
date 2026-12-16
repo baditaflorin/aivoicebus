@@ -2685,8 +2685,14 @@ pattern is `off`, quiet hours, a Focus, no helper built, not a Mac, or `could no
 own error, which is what an agent in a sandbox sees); `--urgent` gets through quiet hours as an urgent message does. Several
 taps of one event within two seconds are one tap, **across processes**: each hook is a process of its own, so the debounce
 inside one process would not stop three sessions that finish together from tapping three times (the time of the last
-tap of each event is one number in `~/.config/aivoicebus/gap-agent-EVENT`). A tap that did nothing, because sounds are off,
+tap of each event is one number in `~/.config/aivoicebus/gap-agent-EVENT`). A tap that did nothing, because no output is on,
 records nothing. Nothing about the agent, the session or the prompt is read or kept by `tap`.
+
+The **keyboard light** ([above](#the-keyboard-light)) is one of those outputs: a tap goes through the same path, so with the
+light on `approval` flashes the keyboard (its default `breathe`) as it taps the trackpad, and `done` flashes only if you gave it a
+pattern (`aivoicebus light set done blink`). The hooks and `tap` work with only the light on and the trackpad off; with both off
+they do nothing. The light has a gap of its own (5 seconds between flashes of one event, across processes), and `--verbose` says
+`the keyboard light has no pattern for done` or `... flashed ... less than 5s ago` when that is why nothing flashed.
 
 **The hooks** are opt-in: `setup` never writes them, `sound hooks install` does, for each of the tools that is installed:
 
@@ -2727,7 +2733,7 @@ form: `install` makes it current) or `not installed`.
   running when the hooks were installed has none for its first turn, and neither has a turn nobody prompted (a background task
   or a `/loop` waking the session), which must not be measured from a prompt an hour old; the note is taken when the turn ends,
   so each is measured once. Notes of turns that never ended (a session closed in the middle of one) are swept a week later,
-  and with sounds off no note is written at all.
+  and with no output on (sounds and the keyboard light off) no note is written at all.
 - **What does not tap.** Claude Code's `Notification` also fires for an idle reminder (after a minute of waiting; the `done`
   tap already told you), a login that succeeded and an agent that completed: only a permission prompt, an elicitation or an
   agent that needs input taps, and a notification type added later is silent until it is added. A **subagent** finishing is not
