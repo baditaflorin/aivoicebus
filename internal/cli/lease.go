@@ -10,6 +10,7 @@ import (
 	"github.com/baditaflorin/aivoicebus/internal/identity"
 	"github.com/baditaflorin/aivoicebus/internal/msg"
 	"github.com/baditaflorin/aivoicebus/internal/outbox"
+	"github.com/baditaflorin/aivoicebus/internal/sshkeys"
 	"github.com/baditaflorin/aivoicebus/internal/view"
 )
 
@@ -127,6 +128,9 @@ func leaseCmd(args []string, s Streams) error {
 // refuseOwnerKey keeps owner records out of the lease commands: they are written and removed by `owner`,
 // and "the earliest holder wins" is not how an owner is chosen (msg/owner.go).
 func refuseOwnerKey(key string) error {
+	if strings.HasPrefix(key, sshkeys.Prefix) {
+		return outbox.Usagef("%s is reserved for SSH public-key records", view.OneLine(key, 80))
+	}
 	if msg.IsOwnerKey(key) {
 		return outbox.Usagef("%s is in the owner namespace: an owner record is written with `aivoicebus owner set SUBJECT` and removed with `aivoicebus owner rm SUBJECT`, not taken as a lease", view.OneLine(key, 80))
 	}
@@ -139,7 +143,7 @@ func withoutOwnerRecords(hs []msg.Lease, globs []string) []msg.Lease {
 	if slices.ContainsFunc(globs, func(g string) bool { return strings.HasPrefix(g, msg.OwnerPrefix) }) {
 		return hs
 	}
-	return slices.DeleteFunc(slices.Clone(hs), func(h msg.Lease) bool { return msg.IsOwnerKey(h.Key) })
+	return slices.DeleteFunc(slices.Clone(hs), func(h msg.Lease) bool { return msg.IsOwnerKey(h.Key) || strings.HasPrefix(h.Key, sshkeys.Prefix) })
 }
 
 func holderOf(c *client.Client, key string) (msg.Lease, bool, string, error) {

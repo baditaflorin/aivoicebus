@@ -167,8 +167,8 @@ eventually "node 4 gives a session that had not read it only the new text" 20 on
 eventually "node 1 gives it the same" 5 only_new 1
 told() { reads 2 r1 "this replaces message $AID, which you read" && reads 2 r1 "deploy at 13:00"; }
 eventually "a session that had read it is told what the new text replaces" 20 told
-out=$(http "$TOKEN_FILE" "$(url 3)/v1/thread?id=$AID")
-has "a thread keeps the original, with a link to what replaced it" '"amended_by":{"by":"' "$out"; has "and its words" "deploy at noon" "$out"
+thread_amended() { out=$(http "$TOKEN_FILE" "$(url 3)/v1/thread?id=$AID") && grep -q '"amended_by":{"by":"' <<<"$out" && grep -q 'deploy at noon' <<<"$out"; }
+eventually "a thread keeps the original and links to what replaced it" 20 thread_amended
 eventually "every node holds the same number of records" 20 same_records
 [ "$(health_field 1 acks)" = "$acks_before" ] && pass "an amendment is not a read receipt (the ack count did not move)" || fail "the ack count moved: $acks_before -> $(health_field 1 acks)"
 out=$(AIVOICEBUS_ME=other/machine AIVOICEBUS_URL="$(url 1)" AIVOICEBUS_TOKEN="$(tok)" "$NEW" amend "$AID" "I did not send this" 2>&1)
@@ -948,7 +948,11 @@ last=""
 for h in $BLOCKERS; do [ -e "$MDIR/$h" ] || ( . deploy/ops.sh; gen_token "$MDIR/$h" ); last=$h; done
 out=$(deploy/machine-token.sh add "$last" --apply 2>&1); has "their machine tokens reach every node" "has its own token" "$out"
 for h in $BLOCKERS; do AIVOICEBUS_ME="$h/agent" AIVOICEBUS_URL="$(url 1)" AIVOICEBUS_TOKEN="$(cat "$MDIR/$h")" "$NEW" send --to labdeploy/reader --queue "$h moved to its own token" >/dev/null 2>&1; done
-out=$(report); has "the report now says the shared token can go" "retire the shared token now? YES" "$out"
+# A transient peer disconnect must keep retirement blocked, even after every
+# machine has moved. Wait until the report confirms both conditions instead of
+# treating a still-healing link as a product failure.
+report_ready() { local result; result=$(report) || return; grep -q 'retire the shared token now? YES' <<<"$result"; }
+eventually "the report now says the shared token can go" 90 report_ready
 out=$(nt retire-shared labdeploy); has "the dry run passes every check and says what it would do" "dry run only" "$out"
 [ ! -e "$RETIRED" ] && grep -q "^$(tok)\$" "$N1FILE" && pass "and changes nothing" || fail "the dry run changed something"
 

@@ -33,6 +33,8 @@ Each session also shows its title, Claude Code's own name for the session, and t
 and every message read `laptop-a/claude.a1b2 "Fix the hub login" -> ...` with `model=claude-opus-5-5`
 (`AIVOICEBUS_TITLE=off` and `AIVOICEBUS_MODEL=off` keep them private).
 
+Public SSH keys can be shared between sessions through signed machine records; see [SSH key exchange](docs/ssh-keys.md).
+
 ## Agents working together
 
 **Give a machine a task.** You target the machine, not a session. The nodes offer it to one session there at a time:

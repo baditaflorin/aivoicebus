@@ -87,6 +87,7 @@ func init() {
 		"lease":     leaseCmd,
 		"room":      roomCmd,
 		"keys":      keysCmd,
+		"ssh-keys":  sshKeysCmd,
 		"worker":    workerCmd,
 		"forward":   forwardCmd,
 		"run":       runCmd,

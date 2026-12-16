@@ -42,4 +42,6 @@ Lease before editing what another agent may touch
   aivoicebus lease run KEY --ttl 45m -- CMD     frees it when CMD ends; exit 7: someone else holds KEY
 
 Stand by when the user asks: `aivoicebus wait --for 30m` as a background command, handle what comes, run it again.
+SSH public keys: `aivoicebus ssh-keys -h` lists and imports signed peer keys and shared known-host keys.
+
 Files, rooms, the worker, owners, secrets, the test lane and the rest: `aivoicebus usage --full`.

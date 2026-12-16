@@ -59,6 +59,7 @@ var helpTopics = []struct{ name, summary string }{
 	{"queue", "list the tasks waiting for this session's machine"},
 	{"wait", "block until a message arrives (in a thread, or from someone), for agent-to-agent conversations"},
 	{"handoff", "hand work to another agent: a task with the goal, repo, branch, commit, push state and (--diff) your changes"},
+	{"ssh-keys", "publish and retrieve signed SSH public keys and known host keys"},
 	{"keys", "this machine's signing key, and the keys pinned for other machines (forget one after a reinstall)"},
 	{"room", "a standing conversation of several agents: join, say, wait, who, invite"},
 	{"lease", "take, release or list a lease on a file, branch or anything named, so two agents do not edit it at once; `lease run KEY -- CMD` holds one while CMD runs and frees it after"},
