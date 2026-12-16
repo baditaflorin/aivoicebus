@@ -22,6 +22,15 @@ type signListJSON struct {
 	Shared [][]string `json:"shared"`
 }
 
+// signHome is lightHome with this machine's name pinned. The name of the host running the test joins every listing and its
+// letter is one more a test could give to a machine of its own: a CI container is named by hex (7b66aa24ca2d is "b", the
+// letter the tests give macbook-pro), so an unpinned name made them pass or fail with the host.
+func signHome(t *testing.T) string {
+	t.Helper()
+	t.Setenv("AIVOICEBUS_HOST", "zulu-testbed")
+	return lightHome(t)
+}
+
 func signList(t *testing.T, extra ...string) signListJSON {
 	t.Helper()
 	code, out, e := run(t, "", append([]string{"light", "signature", "list", "--json"}, extra...)...)
@@ -53,7 +62,7 @@ func signLine(out, machine string) string {
 }
 
 func TestSignaturesAreOnUntilTurnedOffAndTheStatusSaysSo(t *testing.T) {
-	lightHome(t)
+	signHome(t)
 	if st := lightJSON(t); !st.Signature {
 		t.Fatalf("on by default: %+v", st)
 	}
@@ -81,7 +90,7 @@ func TestSignaturesAreOnUntilTurnedOffAndTheStatusSaysSo(t *testing.T) {
 }
 
 func TestTheListShowsTheLetterOfThisMachineAndOfTheOnesAskedFor(t *testing.T) {
-	lightHome(t)
+	signHome(t)
 	v := signList(t, "mac14-m1pro-mbp", "IMAC-M1-IMAC", "pentests-macbook-air-m1-mba", "123")
 	for machine, want := range map[string][2]string{
 		"mac14-m1pro-mbp": {"m", "--"}, "imac-m1-imac": {"i", ".."}, "pentests-macbook-air-m1-mba": {"p", ".--."},
@@ -113,7 +122,7 @@ func TestTheListShowsTheLetterOfThisMachineAndOfTheOnesAskedFor(t *testing.T) {
 }
 
 func TestALetterCanBeGivenAndTakenBackAndTwoMachinesWithOneAreSaid(t *testing.T) {
-	lightHome(t)
+	signHome(t)
 	if v := signList(t, "mac14-m1pro-mbp", "macbook-pro"); len(v.Shared) != 1 || strings.Join(v.Shared[0], " ") != "mac14-m1pro-mbp macbook-pro" {
 		t.Fatalf("two machines flash alike: %+v", v.Shared)
 	}
@@ -139,7 +148,7 @@ func TestALetterCanBeGivenAndTakenBackAndTwoMachinesWithOneAreSaid(t *testing.T)
 }
 
 func TestASignatureChangeIsCheckedAtOnce(t *testing.T) {
-	h := lightHome(t)
+	h := signHome(t)
 	for name, args := range map[string][]string{
 		"a digit":                 {"light", "signature", "set", "mac14", "7"},
 		"two letters":             {"light", "signature", "set", "mac14", "ab"},
@@ -164,7 +173,7 @@ func TestASignatureChangeIsCheckedAtOnce(t *testing.T) {
 }
 
 func TestTheLettersAWholeFleetHasAreBounded(t *testing.T) {
-	lightHome(t)
+	signHome(t)
 	for i := 0; i < maxLetters; i++ {
 		if code, _, e := run(t, "", "light", "signature", "set", fmt.Sprintf("m%d", i), "a"); code != 0 {
 			t.Fatalf("%d: %d %q", i, code, e)
@@ -179,7 +188,7 @@ func TestTheLettersAWholeFleetHasAreBounded(t *testing.T) {
 }
 
 func TestATestFromAMachineIsCheckedBeforeAnythingIsBuiltOrFlashed(t *testing.T) {
-	h := lightHome(t)
+	h := signHome(t)
 	for name, args := range map[string][]string{
 		"a pattern from a machine": {"light", "test", "blink", "mac14"},
 		"a machine with no letter": {"light", "test", "urgent", "123"},
@@ -216,7 +225,7 @@ func TestATestFromAMachineIsCheckedBeforeAnythingIsBuiltOrFlashed(t *testing.T) 
 }
 
 func TestSignaturesAreInTheUsage(t *testing.T) {
-	lightHome(t)
+	signHome(t)
 	if _, _, e := run(t, "", "light", "shout"); !strings.Contains(e, "signature [on|off|list|test|set MACHINE LETTER|reset MACHINE]") || !strings.Contains(e, "test [EVENT [MACHINE]|PATTERN]") {
 		t.Fatalf("%q", e)
 	}
