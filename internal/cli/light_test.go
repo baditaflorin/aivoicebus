@@ -28,6 +28,8 @@ type lightStatusJSON struct {
 	Problem     string   `json:"problem"`
 	FollowFocus bool     `json:"follow_focus"`
 	Focus       []string `json:"focus"`
+	Signature   bool     `json:"signature"`
+	Letter      string   `json:"letter"`
 	Events      []struct {
 		Event   string `json:"event"`
 		Pattern string `json:"pattern"`
