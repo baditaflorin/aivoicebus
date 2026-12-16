@@ -2,11 +2,14 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/baditaflorin/aivoicebus/internal/sound"
 )
@@ -30,7 +33,16 @@ type lightStatusJSON struct {
 	Focus       []string `json:"focus"`
 	Signature   bool     `json:"signature"`
 	Letter      string   `json:"letter"`
-	Events      []struct {
+	Held        string   `json:"held"`
+	LastFlash   *struct {
+		At      string  `json:"at"`
+		Result  string  `json:"result"`
+		Level   float64 `json:"level"`
+		Auto    int     `json:"auto"`
+		Problem bool    `json:"problem"`
+		Says    string  `json:"says"`
+	} `json:"last_flash"`
+	Events []struct {
 		Event   string `json:"event"`
 		Pattern string `json:"pattern"`
 		Chosen  bool   `json:"chosen"`
@@ -286,5 +298,100 @@ func TestLightRefusesLocalAndSaysWhyEverywhere(t *testing.T) {
 	}
 	if _, out, _ := run(t, "", "light", "list"); !strings.Contains(out, "local     never") {
 		t.Fatalf("list: %q", out)
+	}
+}
+
+// A flash that did not show, or showed only after auto-brightness was switched off, is said by `light`: the helper
+// writes down how each flash went, and the keyboard's own flags say what to expect while macOS holds it off.
+func TestLightStatusSaysHowTheLastFlashWentAndWhatToExpectWhileMacOSHoldsTheKeyboardOff(t *testing.T) {
+	h := lightHome(t)
+	old := lightProbe
+	t.Cleanup(func() { lightProbe = old })
+	lightProbe = func() (string, error) {
+		return "keyboard id=1 builtin=1 level=0.000 auto=1 dimmed=0 suppressed=1 saturated=1 autoctl=1 lid=open", nil
+	}
+	write := func(line string) {
+		t.Helper()
+		dir := filepath.Join(h, ".config", "aivoicebus")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "light.result"), []byte(line+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// no flash yet: no line about one, and the note about the room stands
+	_, out, _ := run(t, "", "light")
+	if strings.Contains(out, "last flash") || !strings.Contains(out, "note: macOS is holding the keyboard off because the room is bright") {
+		t.Fatalf("%q", out)
+	}
+	at := time.Now().Add(-time.Minute).Unix()
+	write(fmt.Sprintf("at=%d result=ignored level=0.000 auto=1 saturated=1", at))
+	_, out, _ = run(t, "", "light")
+	if !strings.Contains(out, "!! last flash: ") || !strings.Contains(out, "did not show: macOS held the keyboard at 0.000 and took no level with auto-brightness on and with it switched off for the flash") {
+		t.Fatalf("a flash that did not show is a problem, in the status: %q", out)
+	}
+	st := lightJSON(t)
+	if st.LastFlash == nil || st.LastFlash.Result != "ignored" || !st.LastFlash.Problem || st.LastFlash.Auto != 1 || !strings.Contains(st.LastFlash.Says, "did not show") || !strings.Contains(st.Held, "room is bright") {
+		t.Fatalf("%+v", st)
+	}
+	write(fmt.Sprintf("at=%d result=shown-auto-off level=0.000 auto=1 saturated=1", at))
+	_, out, _ = run(t, "", "light")
+	if strings.Contains(out, "!! last flash") || !strings.Contains(out, "last flash: ") || !strings.Contains(out, "switched off for the flash and on again: it showed") {
+		t.Fatalf("a flash that showed is no problem: %q", out)
+	}
+	if st := lightJSON(t); st.LastFlash == nil || st.LastFlash.Problem || st.LastFlash.Result != "shown-auto-off" {
+		t.Fatalf("%+v", st)
+	}
+	// a keyboard macOS is not holding off needs no note, and a file that is not the helper's is no flash
+	lightProbe = func() (string, error) {
+		return "keyboard id=1 builtin=1 level=0.245 auto=1 dimmed=0 suppressed=0 saturated=0 autoctl=1 lid=open", nil
+	}
+	write("nonsense")
+	_, out, _ = run(t, "", "light")
+	if strings.Contains(out, "note: macOS is holding") || strings.Contains(out, "last flash") {
+		t.Fatalf("%q", out)
+	}
+	if st := lightJSON(t); st.Held != "" || st.LastFlash != nil {
+		t.Fatalf("%+v", st)
+	}
+	// no keyboard to ask: no note about one, the problem is the same as ever
+	lightProbe = func() (string, error) { return "", errors.New("the lid is closed") }
+	if _, out, _ := run(t, "", "light"); !strings.Contains(out, "!! keyboard: the lid is closed") || strings.Contains(out, "note: macOS is holding") {
+		t.Fatalf("%q", out)
+	}
+}
+
+// After a test that needed auto-brightness off to show, the person is told, because the real flashes do the same;
+// after a plain one nothing is added, and a result left by an earlier flash is not taken for this test's.
+func TestALightTestSaysWhenAutoBrightnessHadToBeSwitchedOffForIt(t *testing.T) {
+	h := lightHome(t)
+	dir := filepath.Join(h, ".config", "aivoicebus")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(result string, ago time.Duration) {
+		t.Helper()
+		line := fmt.Sprintf("at=%d result=%s level=0.000 auto=1 saturated=1\n", time.Now().Add(-ago).Unix(), result)
+		if err := os.WriteFile(filepath.Join(dir, "light.result"), []byte(line), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	done := func() string {
+		var out strings.Builder
+		lightTestDone(Streams{Out: &out, Err: &out})
+		return out.String()
+	}
+	write("shown-auto-off", 2*time.Second)
+	if got := done(); !strings.Contains(got, "note: macOS held the keyboard at 0.000 with auto-brightness on and ignored the level") || !strings.Contains(got, "the real flashes do the same, and always put auto-brightness back") {
+		t.Fatalf("%q", got)
+	}
+	write("shown", 2*time.Second)
+	if got := done(); strings.Contains(got, "auto-brightness") {
+		t.Fatalf("a plain flash says nothing more: %q", got)
+	}
+	write("shown-auto-off", 10*time.Minute)
+	if got := done(); strings.Contains(got, "auto-brightness") {
+		t.Fatalf("an old flash is not this test's: %q", got)
 	}
 }
