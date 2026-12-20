@@ -38,7 +38,12 @@ type handlerConfig struct {
 	ready         func() bool
 	shares        *sharestore.Store
 	sharesReady   func() bool
+	seen          *seenBoard // nil: the board in the store's data dir, flushed by nobody (a test node)
 }
+
+// withSeenBoard hands the handler the board that record of which token each machine used is kept
+// in, so whoever owns the node can flush it when it stops (Run does).
+func withSeenBoard(b *seenBoard) Option { return func(c *handlerConfig) { c.seen = b } }
 
 // WithReleaseDir makes the node serve the release in dir (a manifest, its
 // signature and the platform binaries) at /v1/release/<file>, and announce the
@@ -109,7 +114,10 @@ func NewHandler(s *store.Store, token string, opts ...Option) http.Handler {
 	}
 	cfg.metrics = newMetrics(cfg.tokens.Names())
 	leaks := cfg.tokens.Canaries()
-	seen := newSeenBoard(filepath.Join(s.Dir(), "token-seen.json"))
+	seen := cfg.seen
+	if seen == nil {
+		seen = newSeenBoard(filepath.Join(s.Dir(), "token-seen.json"))
+	}
 	latest := &latestRelease{dir: cfg.releaseDir}
 	mux := http.NewServeMux()
 	// guardCap authenticates the request and, when observerOK, also lets a read-only
