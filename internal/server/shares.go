@@ -19,7 +19,8 @@ import (
 
 // Shared spaces (msg/share.go): the node keeps sealed chunks and a log of versions and sealed keys,
 // and never a key or a byte of plaintext. Agent tokens only: the observer reads none of it, and
-// the bulk feed between nodes (/v1/share/sync) takes the shared token, like /v1/sync.
+// the bulk feed between nodes (/v1/share/sync) takes the nodes' replication token or the shared
+// token, like /v1/sync; a chunk (/v1/share/chunk) is also read by a node with its replication token.
 
 // maxShareChunkBody is the JSON of one sealed chunk: base64 of msg.ShareChunkMax and the wrapper.
 const maxShareChunkBody = (msg.ShareChunkMax+2)/3*4 + 1024
@@ -69,7 +70,7 @@ func shareError(w http.ResponseWriter, err error) {
 
 // shareRoutes adds /v1/share/...: upload (a sealed chunk), chunk (one back), put (a version), key
 // (a sealed key), index (a thread's space) and sync (the feed between nodes).
-func shareRoutes(mux *http.ServeMux, cfg *handlerConfig, upload, agent, feedOnly func(principalHandler) http.HandlerFunc) {
+func shareRoutes(mux *http.ServeMux, cfg *handlerConfig, upload, agent, chunk, feedOnly func(principalHandler) http.HandlerFunc) {
 	sh := cfg.shares
 	js := func(w http.ResponseWriter, v any) {
 		w.Header().Set("Content-Type", "application/json")
@@ -94,7 +95,7 @@ func shareRoutes(mux *http.ServeMux, cfg *handlerConfig, upload, agent, feedOnly
 		}
 		return id, true
 	}
-	mux.HandleFunc("/v1/share/chunk", agent(func(w http.ResponseWriter, r *http.Request, _ Principal) {
+	mux.HandleFunc("/v1/share/chunk", chunk(func(w http.ResponseWriter, r *http.Request, _ Principal) {
 		id, ok := thread(w, r)
 		if !ok {
 			return
@@ -217,7 +218,17 @@ func shareReady(sh *sharestore.Store, b *shareBoard, peers int) func() bool {
 // pullShares takes from peer what this node lacks of the shared spaces: records first, then the
 // chunks any version held here still needs (from this peer, which may itself still lack some).
 // old is true for a peer that answered 404: a release from before shared spaces.
-func pullShares(sh *sharestore.Store, peer, token string, out io.Writer) (n int, old bool, err error) {
+func pullShares(sh *sharestore.Store, peer string, auth *PeerAuth, out io.Writer) (n int, old bool, err error) {
+	_, err = auth.do(peer, func(token string) error {
+		var got int
+		got, old, err = pullSharesWith(sh, peer, token, out)
+		n += got
+		return err
+	})
+	return n, old, err
+}
+
+func pullSharesWith(sh *sharestore.Store, peer, token string, out io.Writer) (n int, old bool, err error) {
 	c := &client.Client{URLs: []string{peer}, Token: token, Timeout: 2 * time.Minute}
 	for {
 		recs, err := c.ShareSync(sh.VV())
@@ -253,7 +264,7 @@ func pullShares(sh *sharestore.Store, peer, token string, out io.Writer) (n int,
 
 // ReplicateShares keeps sh in step with every peer until ctx ends, and drops what expired. A peer
 // from before shared spaces is asked again only every 20 ticks.
-func ReplicateShares(ctx context.Context, sh *sharestore.Store, peers []string, token string, every time.Duration, board *shareBoard, out io.Writer) {
+func ReplicateShares(ctx context.Context, sh *sharestore.Store, peers []string, auth *PeerAuth, every time.Duration, board *shareBoard, out io.Writer) {
 	var wg sync.WaitGroup
 	for _, peer := range peers {
 		wg.Add(1)
@@ -265,7 +276,7 @@ func ReplicateShares(ctx context.Context, sh *sharestore.Store, peers []string, 
 			for {
 				if skip > 0 {
 					skip--
-				} else if _, old, err := pullShares(sh, peer, token, out); err == nil {
+				} else if _, old, err := pullShares(sh, peer, auth, out); err == nil {
 					board.ok()
 					if old {
 						skip = 20

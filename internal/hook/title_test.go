@@ -89,7 +89,7 @@ func TestTheSessionStartHookDeclaresAndSavesTheTitle(t *testing.T) {
 	p := transcript(t, titleRecord("Fix the hub login", "a1b2c3"))
 	in, _ := json.Marshal(map[string]string{"session_id": "a1b2c3", "cwd": t.TempDir(), "transcript_path": p})
 	var out strings.Builder
-	Run([]string{"--tool", "claude"}, strings.NewReader(string(in)), &out)
+	runSettled(t, []string{"--tool", "claude"}, strings.NewReader(string(in)), &out)
 
 	me := ""
 	for _, e := range s.Roster() {
@@ -115,7 +115,7 @@ func TestTitlesCanBeTurnedOff(t *testing.T) {
 	p := transcript(t, titleRecord("Private plans", ""))
 	in, _ := json.Marshal(map[string]string{"session_id": "a1b2", "transcript_path": p})
 	var out strings.Builder
-	Run([]string{"--tool", "claude"}, strings.NewReader(string(in)), &out)
+	runSettled(t, []string{"--tool", "claude"}, strings.NewReader(string(in)), &out)
 	for _, e := range s.Roster() {
 		if e.Title != "" {
 			t.Errorf("a title went out though titles are off: %+v", e)
@@ -145,7 +145,7 @@ func TestAntigravityHookDeclaresAndSavesAnnotationTitle(t *testing.T) {
 		"modelName":      "gemini-3-pro",
 	})
 	var out strings.Builder
-	Run([]string{"--tool", "gemini"}, strings.NewReader(string(in)), &out)
+	runSettled(t, []string{"--tool", "gemini"}, strings.NewReader(string(in)), &out)
 
 	me := ""
 	for _, e := range s.Roster() {

@@ -34,6 +34,7 @@ func askCmd(args []string, s Streams) error {
 	needs := fs.String("needs", "", "ask the session that has all of these capabilities (repo:owner/name, branch:, tool:, model:, role: or a declared word such as gpu; `aivoicebus who` lists them): listening now first, then the most recently seen. No TARGET needed")
 	pick := fs.Int("pick", 0, "of the sessions that look alike (as listed when ask refuses), ask the Nth")
 	within := fs.Duration("within", tasks.AskWithin, "a session seen this recently is live, when nobody is listening")
+	readWithin := fs.Duration("read-within", outbox.ReadWithin, "warn (it still asks) when the session picked has read nothing for longer than this; 0: never")
 	waitReply := fs.Duration("wait-reply", 0, "how long to wait for the answer (default: --deadline)")
 	claimWithin := fs.Duration("claim-within", tasks.AskClaimWithin, "nobody took it (claimed, or read by the session asked) in this long: take it back, go to the next --fallback, else exit 3")
 	fallback := fs.String("fallback", "", "the next machines, in order, for when nobody at TARGET takes it in --claim-within")
@@ -79,6 +80,21 @@ func askCmd(args []string, s Streams) error {
 	if *ttl == "" {
 		*ttl = deadline.String()
 	}
+	ownerOf := "" // the subject, when TARGET is owner:SUBJECT
+	if subject, isOwner := msg.OwnerSubjectOf(machine); isOwner {
+		if *anyOne || *needs != "" || *tool != "" || *fallback != "" || *pick > 0 {
+			return outbox.Usagef("owner:SUBJECT picks its own session (the record's machine and what it needs): leave out --any, --needs, --tool, --fallback and --pick")
+		}
+		oc, err := sessionClient()
+		if err != nil {
+			return err
+		}
+		r, err := tasks.RouteOwner(oc, subject, identity.Me(), tasks.OwnerRouteOpts{Urgent: strings.EqualFold(*prio, msg.PrioUrgent)})
+		if err := reportOwnerRoute(r, err, s); err != nil {
+			return err
+		}
+		ownerOf, machine, *needs = subject, r.Machine, strings.Join(r.Needs, ",")
+	}
 	var ns []string
 	if *needs != "" {
 		if *pick > 0 || *fallback != "" {
@@ -117,6 +133,16 @@ func askCmd(args []string, s Streams) error {
 	if err != nil {
 		return err
 	}
+	if outbox.BareSession(target) { // claude.f324: the session of that name, wherever it runs
+		full, how, err := outbox.ResolveBare(roster, target, opts.Me, time.Now(), *within, false)
+		if err != nil {
+			return outbox.Usagef("%v", err)
+		}
+		if how != "" {
+			fmt.Fprintf(s.Err, "ask: %s\n", how)
+			target = full
+		}
+	}
 	var p tasks.Pick
 	if ns != nil {
 		np, err := tasks.PickNeeds(roster, target, ns, opts)
@@ -124,6 +150,9 @@ func askCmd(args []string, s Streams) error {
 			if *asJSON {
 				_ = writeJSON(s.Out, resultView{To: view.Name(target, msg.MaxIdentity), Answers: []answerView{}, Outcome: "nobody", Why: err.Error(),
 					Note: "nobody was asked: no live session has everything --needs asks for"})
+			}
+			if ownerOf != "" {
+				fmt.Fprintf(s.Err, "the owner record asks for %s: `aivoicebus task owner:%s \"...\"` leaves it for the person on %s\n", view.OneLine(*needs, 80), view.Name(ownerOf, 80), view.OneLine(machine, 40))
 			}
 			return needsRefusal(err, np.Closest)
 		}
@@ -146,7 +175,11 @@ func askCmd(args []string, s Streams) error {
 			p.Why, next = why, next[1:]
 		}
 		if p.To == "" {
-			fmt.Fprintf(s.Err, "nobody took it: nothing was sent. To leave it for the next session there: aivoicebus task %s \"...\"\n", view.Name(target, msg.MaxIdentity))
+			if ownerOf != "" {
+				fmt.Fprintf(s.Err, "nobody took it: nothing was sent. To leave it for the owner: `aivoicebus task owner:%s \"...\"` (it goes to the next session there, or to the person there when nobody is live)\n", view.Name(ownerOf, 80))
+			} else {
+				fmt.Fprintf(s.Err, "nobody took it: nothing was sent. To leave it for the next session there: aivoicebus task %s \"...\"\n", view.Name(target, msg.MaxIdentity))
+			}
 			if *asJSON {
 				_ = writeJSON(s.Out, resultView{To: view.Name(target, msg.MaxIdentity), Answers: []answerView{}, Outcome: "nobody", Why: err.Error(),
 					Note: "nobody was asked: no live session matched"})
@@ -158,7 +191,7 @@ func askCmd(args []string, s Streams) error {
 	}
 	fmt.Fprintf(s.Err, "ask: %s: %s\n", view.Name(p.To, msg.MaxIdentity), p.Why)
 	send := []string{"--to", p.To, "--kind", msg.KindTask, "--wait-reply", waitReply.String(), "--max-turns", strconv.Itoa(*maxTurns),
-		"--deadline", deadline.String(), "--ttl", *ttl}
+		"--deadline", deadline.String(), "--ttl", *ttl, "--read-within", readWithin.String()}
 	if *prio != "" {
 		send = append(send, "--prio", *prio)
 	}

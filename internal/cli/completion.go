@@ -12,16 +12,20 @@ import (
 
 // completionSubs are the subcommands a command takes as its first word.
 var completionSubs = map[string][]string{
+	"ssh-keys":  {"publish", "publish-host", "list", "install-user", "install-host"},
 	"token":     {"hand", "install", "report"},
 	"fleet":     {"update"},
 	"schedule":  {"add", "list", "rm", "run"},
 	"watch":     {"notify"},
 	"worker":    {"allow", "install", "uninstall", "status"},
+	"forward":   {"ensure", "status", "stop"},
 	"secret":    {"save", "list", "rm", "curl", "path"},
 	"lease":     {"take", "release", "list"},
 	"room":      {"join", "leave", "invite", "say", "wait", "who"},
 	"approver":  {"init", "show"},
+	"person":    {"init", "show", "list", "trust", "untrust", "test"},
 	"trust-key": {"add", "list", "rm"},
+	"release":   {"keygen", "seal-key", "pubkey", "pack", "verify", "nodes"},
 	"share":     {"put", "get", "ls", "notes", "add"},
 }
 

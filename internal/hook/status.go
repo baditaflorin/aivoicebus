@@ -3,11 +3,16 @@ package hook
 import (
 	"net/url"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/baditaflorin/aivoicebus/internal/client"
 	"github.com/baditaflorin/aivoicebus/internal/config"
 )
+
+// Tests that exercise successful disk writes can widen the I/O budget under
+// loaded race-detector workers without changing the production deadline.
+var noteBudgetOverride atomic.Int64
 
 // A hook that fails says nothing, which is right for a session but leaves a machine whose
 // token was retired (or whose nodes are all down) deaf with nobody the wiser. So every
@@ -124,11 +129,16 @@ type meshNote struct {
 // it late. The late f goes on in the background, and is harmless: it only sets the note.
 func within(f func() string) string {
 	res := make(chan string, 1)
-	go func() { res <- f() }()
+	background.Add(1) // a test waits for the late f, which writes into its home
+	go func() { defer background.Done(); res <- f() }()
+	budget := noteBudget
+	if override := noteBudgetOverride.Load(); override > 0 {
+		budget = time.Duration(override)
+	}
 	select {
 	case s := <-res:
 		return s
-	case <-time.After(noteBudget):
+	case <-time.After(budget):
 		return ""
 	}
 }

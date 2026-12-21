@@ -61,6 +61,10 @@ type Worker struct {
 	Alert func(text string)
 	// Tick runs at the start of every loop, between passes (the worker's --watch check). nil does nothing.
 	Tick func()
+	// Run, when set, lets a task ask for one of the machine's named commands (runcmd.go). A [run] task
+	// never reaches Argv, the agent: with Run nil it is skipped, and with it set it runs a named
+	// command only. nil takes no [run] task.
+	Run *RunSet
 
 	seen       map[string]bool
 	overNote   bool // the budget was said to be used up, once
@@ -115,6 +119,8 @@ func (w *Worker) Decide(m msg.Message) (why, entry string) {
 		if !w.AllowUnsigned {
 			return "it is not signed (a sender on a client older than 0.7.0): --allow-unsigned takes such tasks", entry
 		}
+	case msg.VerifiedMissing:
+		return "it is not signed, and " + msg.SafeName(msg.HostOf(m.From)) + " signs what it sends: not from who it says, or stripped on the way", entry
 	case msg.VerifiedChanged:
 		return "it is signed by a key other than the one pinned for " + msg.HostOf(m.From) + " (KEY CHANGED): not from who it says, or that machine was reinstalled", entry
 	default:
@@ -127,6 +133,12 @@ func (w *Worker) Decide(m msg.Message) (why, entry string) {
 	}
 	if why := msg.HoldReason(m); why != "" {
 		return "held for the user: " + why + " (aivoicebus held)", entry
+	}
+	switch {
+	case IsRun(m.Body) && w.Run == nil:
+		return "it asks for a named command, and this worker was not started with --run", entry
+	case !IsRun(m.Body) && w.Run != nil && len(w.Argv) == 0:
+		return "this worker runs named commands only (--run) and the task is not a [run] request", entry
 	}
 	if m.Depth > msg.MaxTaskDepth {
 		return fmt.Sprintf("it is %d tasks deep (sent from the run of a task sent from ...): more than %d is a chain reaction", m.Depth, msg.MaxTaskDepth), entry
@@ -228,7 +240,13 @@ func (w *Worker) Pass(ctx context.Context) (int, error) {
 				w.say("skipped task %s from %s: %s", m.ID, view.Name(m.From, msg.MaxIdentity), why)
 				base.Outcome, base.Why = "skipped", why
 				w.log(base)
+				w.passOn(m, why)
 			}
+			continue
+		}
+		if w.DryRun && m.IsTest() {
+			ran++
+			w.say("would answer test task %s from %s by a built-in step (allowed by %q): nothing would be run", m.ID, view.Name(m.From, msg.MaxIdentity), entry)
 			continue
 		}
 		if w.DryRun {
@@ -248,11 +266,26 @@ func (w *Worker) Pass(ctx context.Context) (int, error) {
 	return ran, nil
 }
 
+// passOn declines task m, which this worker will not take, when the nodes offer it to the worker alone
+// and another session could take it (msg/offer.go): a worker listens, so it is offered a machine's tasks
+// first, and one it skips would otherwise wait out msg.OfferWindow before anyone else sees it. With
+// nobody else about it keeps the task, so allowing the sender later still lets it run.
+func (w *Worker) passOn(m msg.Message, why string) {
+	if m.Offer == nil || m.Offer.Left == 0 {
+		return
+	}
+	if _, err := tasks.Decline(w.C, w.Me, tasks.Agent, m.ID, "the worker does not take it: "+why, io.Discard); err != nil {
+		w.say("  could not pass task %s on to the next session: %v", m.ID, err)
+		return
+	}
+	w.say("  passed task %s on: the next session is offered it", m.ID)
+}
+
 // handle claims m and, when it is this worker's, runs the command and answers. It reports whether
 // the command ran.
 func (w *Worker) handle(ctx context.Context, m msg.Message, entry string, base Entry) bool {
 	who := view.Name(m.From, msg.MaxIdentity)
-	c, err := tasks.Claim(w.C, w.Me, tasks.Agent, m.ID, "the worker on "+msg.HostOf(w.Me)+" is running it now", w.Settle, io.Discard)
+	c, err := tasks.Claim(w.C, w.Me, tasks.Agent, m.ID, w.claimNote(), w.Settle, io.Discard)
 	switch {
 	case err != nil:
 		w.say("task %s from %s: claim failed: %v", m.ID, who, err)
@@ -273,6 +306,12 @@ func (w *Worker) handle(ctx context.Context, m msg.Message, entry string, base E
 	cancelled := &atomic.Bool{}
 	stopWhy := &atomic.Value{}
 	go w.watchCancel(taskCtx, m.ID, cancelled, stopWhy, stopTask)
+	if m.IsTest() { // the test lane: the same gates and claim, then a built-in step instead of the command (testlane.go)
+		return w.handleTest(taskCtx, m, base, cancelled, stopWhy)
+	}
+	if IsRun(m.Body) { // a named command: no model, no worktree, no approval step in this version
+		return w.handleRun(taskCtx, m, base, cancelled, stopWhy)
+	}
 	var wt *worktree
 	if w.Write != nil {
 		ok, why := w.approve(taskCtx, m)
@@ -291,6 +330,7 @@ func (w *Worker) handle(ctx context.Context, m msg.Message, entry string, base E
 			w.log(base)
 			return false
 		}
+		w.progress(m, fmt.Sprintf("[worker on %s] approved by the person: running it now.", msg.HostOf(w.Me)))
 		var err error
 		if wt, err = newWorktree(ctx, w.Write.Repo, w.Write.Root, m.ID); err != nil {
 			w.say("task %s: no worktree: %v", m.ID, err)
@@ -359,6 +399,24 @@ func (w *Worker) handle(ctx context.Context, m msg.Message, entry string, base E
 	return true
 }
 
+// claimNote is what the task's sender is told when the worker takes it. In write mode the task runs
+// only after the person approved it, and the sender is told just that (the request itself goes to
+// the person's queue, never to the sender).
+func (w *Worker) claimNote() string {
+	host := msg.HostOf(w.Me)
+	if w.Write == nil {
+		return "the worker on " + host + " is running it now"
+	}
+	return fmt.Sprintf("awaiting-approval: the worker on %s took it, and runs it only after the person there approves it (up to %s); it answers here either way", host, w.Write.Within)
+}
+
+// progress tells the task's sender how it goes, in a progress message in the task's thread.
+func (w *Worker) progress(m msg.Message, body string) {
+	if plan, err := outbox.Prepare(w.C, outbox.Request{To: m.From, Re: m.ID, Thread: m.Thread, Kind: msg.KindProgress, Body: body, TargetSaid: true}, io.Discard); err == nil {
+		_, _ = plan.Send(w.C)
+	}
+}
+
 // HeartbeatEvery is how often a running task says it is still running.
 var HeartbeatEvery = 2 * time.Minute
 
@@ -373,10 +431,7 @@ func (w *Worker) heartbeat(ctx context.Context, m msg.Message) {
 			return
 		case <-t.C:
 		}
-		body := fmt.Sprintf("[worker on %s] still running, %s in", msg.HostOf(w.Me), w.now().Sub(start).Round(time.Second))
-		if plan, err := outbox.Prepare(w.C, outbox.Request{To: m.From, Re: m.ID, Thread: m.Thread, Kind: msg.KindProgress, Body: body, TargetSaid: true}, io.Discard); err == nil {
-			_, _ = plan.Send(w.C)
-		}
+		w.progress(m, fmt.Sprintf("[worker on %s] still running, %s in", msg.HostOf(w.Me), w.now().Sub(start).Round(time.Second)))
 	}
 }
 
@@ -418,9 +473,14 @@ func (w *Worker) watchCancel(ctx context.Context, id string, cancelled *atomic.B
 // returns the kind of credential found instead when the text holds one; the answer then says only
 // that the output was withheld.
 func (w *Worker) answer(r Result) (body, withheld string) {
+	return w.answerWithin(r, w.Limits.Timeout)
+}
+
+// answerWithin is answer for a run that had its own time limit.
+func (w *Worker) answerWithin(r Result, timeout time.Duration) (body, withheld string) {
 	host := msg.HostOf(w.Me)
 	var b strings.Builder
-	fmt.Fprintf(&b, "[worker on %s] %s.\n", host, r.Describe(w.Limits.Timeout))
+	fmt.Fprintf(&b, "[worker on %s] %s.\n", host, r.Describe(timeout))
 	out := strings.TrimRight(r.Stdout, "\n")
 	if out != "" {
 		b.WriteString(out + "\n")
@@ -437,7 +497,7 @@ func (w *Worker) answer(r Result) (body, withheld string) {
 		body = strings.ToValidUTF8(body, "")
 	}
 	if kind, found := outbox.Credential(body); found {
-		return fmt.Sprintf("[worker on %s] %s, but its output is withheld: it looks like it holds a %s. Nothing of it was sent or kept.", host, r.Describe(w.Limits.Timeout), kind), kind
+		return fmt.Sprintf("[worker on %s] %s, but its output is withheld: it looks like it holds a %s. Nothing of it was sent or kept.", host, r.Describe(timeout), kind), kind
 	}
 	return body, ""
 }

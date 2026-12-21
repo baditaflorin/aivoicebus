@@ -31,14 +31,18 @@ type Options struct {
 	BootstrapFile   string
 	BootstrapKey    string
 	BootstrapMaxAge time.Duration
-	ReleaseDir      string    // serve this release directory at /v1/release/ (optional)
-	RequireSigned   bool      // refuse messages without a valid signature
-	Leaving         bool      // refuse client writes: the node is leaving the mesh (WithLeaving)
-	Out             io.Writer // progress lines; nil discards them
+	ReleaseDir      string                      // serve this release directory at /v1/release/ (optional)
+	RequireSigned   bool                        // refuse messages without a valid signature
+	Leaving         bool                        // refuse client writes: the node is leaving the mesh (WithLeaving)
+	LeaseRetention  store.LeaseRetentionOptions // off unless explicitly configured
+	Out             io.Writer                   // progress lines; nil discards them
 }
 
 // Run starts the node and blocks until the listener fails.
-func Run(o Options) error {
+func Run(o Options) (runErr error) {
+	if err := o.LeaseRetention.Validate(); err != nil {
+		return err
+	}
 	out := o.Out
 	if out == nil {
 		out = io.Discard
@@ -52,42 +56,59 @@ func Run(o Options) error {
 		return err
 	}
 	if observer != "" && tokens.Has(observer) {
-		return errors.New("the observer token must differ from every shared token: make a new one with `deploy/install.sh --gen-observer-token` (from the root of an aivoicebus checkout), then try again")
+		return errors.New("the observer token must differ from every token of the token file: make a new one with `deploy/install.sh --gen-observer-token` (from the root of an aivoicebus checkout), then try again")
 	}
-	st, err := store.Open(o.DataDir, o.Node, store.WithLog(out))
+	st, err := store.Open(o.DataDir, o.Node, store.WithLog(out), store.WithLeaseRetention(o.LeaseRetention))
 	if err != nil {
 		return err
 	}
+	seen := newSeenBoard(filepath.Join(o.DataDir, "token-seen.json"))
+	runCtx, cancel := context.WithCancel(context.Background())
+	var drainDone chan struct{}
+	defer func() {
+		cancel()
+		if drainDone != nil {
+			select {
+			case <-drainDone:
+			case <-time.After(4 * time.Second):
+				runErr = errors.Join(runErr, errors.New("server shutdown did not finish: check the node log with `journalctl -u aivoicebus.service` before restarting"))
+			}
+		}
+		seen.flush() // after the requests in flight: what they noted is written too
+		runErr = errors.Join(runErr, st.Close())
+	}()
 	var peers []string
 	for _, p := range o.Peers {
 		if p = strings.TrimRight(strings.TrimSpace(p), "/"); p != "" {
 			peers = append(peers, p)
 		}
 	}
-	tok := tokens.Primary() // a node authenticates to its peers with the first unrestricted token
+	// What this node shows its peers: its replication token, or, when it has none or a peer does
+	// not take that one yet, the first unrestricted token (peerauth.go).
+	auth := tokens.PeerAuth()
 	// Recover our own log from peers before taking writes, so a node that
 	// lost its disk never reuses sequence numbers under its node id.
 	for _, p := range peers {
-		if n, err := PullOnce(st, p, tok); err == nil && n > 0 {
+		if n, err := pull(st, p, auth, nil); err == nil && n > 0 {
 			fmt.Fprintf(out, "recovered %d record(s) from %s\n", n, p)
 		}
 	}
 	board := NewPeerBoard(peers)
-	go Replicate(context.Background(), st, peers, tok, o.SyncEvery, board)
+	go ReplicateAs(runCtx, st, peers, auth, o.SyncEvery, board)
 	sh, err := sharestore.Open(filepath.Join(o.DataDir, "share"), o.Node, sharestore.DefaultLimits(), ThreadActivity(st), sharestore.WithLog(out))
 	if err != nil {
 		return fmt.Errorf("shared spaces in %s: %v", filepath.Join(o.DataDir, "share"), err)
 	}
 	shBoard := &shareBoard{}
 	for _, p := range peers { // like the message log: take back what this node wrote before it lost its disk
-		if n, _, err := pullShares(sh, p, tok, out); err == nil {
+		if n, _, err := pullShares(sh, p, auth, out); err == nil {
 			shBoard.ok()
 			if n > 0 {
 				fmt.Fprintf(out, "recovered %d shared-space record(s) from %s\n", n, p)
 			}
 		}
 	}
-	go ReplicateShares(context.Background(), sh, peers, tok, o.SyncEvery, shBoard, out)
+	go ReplicateShares(runCtx, sh, peers, auth, o.SyncEvery, shBoard, out)
 	fmt.Fprintf(out, "node %s listening on %s, %d peer(s)\n", o.Node, o.Addr, len(peers))
 	if o.Leaving {
 		fmt.Fprintln(out, "leaving the mesh: client writes are refused (clients write to another node); reads and the peers' feeds go on")
@@ -97,21 +118,17 @@ func Run(o Options) error {
 	}
 	h := WithBootstrap(NewHandler(st, "", WithTokenSet(tokens), WithObserverToken(observer), WithReleaseDir(o.ReleaseDir),
 		WithNode(o.Node), WithRequireSigned(o.RequireSigned), WithLeaving(o.Leaving), WithPeerBoard(board), WithReady(Ready(st, board, len(peers))),
-		WithShares(sh, shareReady(sh, shBoard, len(peers)))), o.BootstrapKey, o.BootstrapFile, o.BootstrapMaxAge)
+		WithShares(sh, shareReady(sh, shBoard, len(peers))), withSeenBoard(seen)), o.BootstrapKey, o.BootstrapFile, o.BootstrapMaxAge)
 	srv := defaultLimits().server(o.Addr, h)
 	// A stop (systemd sends SIGTERM) writes the roster to disk first, so a restart
 	// or an upgrade does not forget who is around.
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, os.Interrupt)
 	drained := make(chan struct{})
-	go func() {
-		<-stop
-		st.FlushPresence()
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(ctx)
-		close(drained)
-	}()
+	drainDone = drained
+	defer signal.Stop(stop)
+	go drainOnSignal(runCtx, stop, srv, st, drained)
+
 	ln, err := net.Listen("tcp", o.Addr)
 	if err != nil {
 		return err
@@ -164,4 +181,20 @@ func loadNodeTokens(file string) (*TokenSet, error) {
 		return nil, fmt.Errorf("token file: %v", err)
 	}
 	return ParseTokens(string(b))
+}
+
+func drainOnSignal(runCtx context.Context, stop <-chan os.Signal, srv *http.Server, st *store.Store, drained chan<- struct{}) {
+	defer close(drained)
+	select {
+	case <-runCtx.Done():
+		return
+	case <-stop:
+	}
+	if runCtx.Err() != nil {
+		return
+	}
+	st.FlushPresence()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_ = srv.Shutdown(ctx)
 }

@@ -3,7 +3,10 @@
 root="$1"; shift
 while true; do
   "$@" >>"$root/var/serve.log" 2>&1
+  rc=$?
   [ ! -f "$root/run/stop" ] || exit 0
+  # a node that dies without a word (a signal, the kernel) shows up in the log a failing install prints
+  echo "lab-supervise: the node exited with status $rc (128 + N: killed by signal N); restarting in a second" >>"$root/var/serve.log"
   echo $(($(cat "$root/run/nrestarts") + 1)) >"$root/run/nrestarts"
   sleep 1
 done

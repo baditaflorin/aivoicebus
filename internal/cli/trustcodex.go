@@ -37,15 +37,19 @@ func trustCodexCmd(args []string, s Streams) error {
 		return err
 	}
 	if len(hs) == 0 {
-		return errors.New("no aivoicebus hooks in ~/.codex/hooks.json: run `aivoicebus setup` first (it adds them when ~/.codex exists)")
+		return errors.New("no aivoicebus hooks in ~/.codex/hooks.json: run `aivoicebus setup` first (it adds them when ~/.codex exists), or `aivoicebus sound hooks install` for the taps")
 	}
-	untrusted := 0
+	untrusted, taps := 0, false
 	for _, h := range hs {
 		state := "trusted"
 		if !h.Trusted {
 			state, untrusted = "NOT trusted", untrusted+1
 		}
-		fmt.Fprintf(s.Out, "  %-17s %s\n", h.Event, state)
+		label := h.Event
+		if h.Sound { // `sound hooks install`: the taps, not the session hooks
+			label, taps = h.Event+" (taps)", true
+		}
+		fmt.Fprintf(s.Out, "  %-25s %s\n", label, state)
 	}
 	if untrusted == 0 {
 		fmt.Fprintln(s.Out, "Codex trusts every aivoicebus hook; nothing to do.")
@@ -66,7 +70,12 @@ func trustCodexCmd(args []string, s Streams) error {
 		codex = codexBundled
 	}
 	fmt.Fprintln(s.Out, "\nThe hooks run `aivoicebus hook --tool codex` at session start and on each prompt, which shows")
-	fmt.Fprintln(s.Out, "unread peer messages to Codex. Codex now starts; on its screens:")
+	if taps {
+		fmt.Fprintln(s.Out, "unread peer messages to Codex, and `aivoicebus sound hook`, which taps your trackpad when Codex asks for an")
+		fmt.Fprintln(s.Out, "approval or a long turn ends (it prints nothing Codex reads). Codex now starts; on its screens:")
+	} else {
+		fmt.Fprintln(s.Out, "unread peer messages to Codex. Codex now starts; on its screens:")
+	}
 	fmt.Fprintln(s.Out, "  \"Background server has incompatible feature settings\": pick 1 (run without daemon this time)")
 	fmt.Fprintln(s.Out, "  \"Hooks need review\": press 2 (Trust all and continue), then Enter")
 	fmt.Fprintln(s.Out, "  then type /quit and Enter")

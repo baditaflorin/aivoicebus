@@ -31,8 +31,9 @@ import (
 	"github.com/baditaflorin/aivoicebus/internal/identity"
 	"github.com/baditaflorin/aivoicebus/internal/msg"
 	"github.com/baditaflorin/aivoicebus/internal/release"
-	"github.com/baditaflorin/aivoicebus/internal/version"
+	"github.com/baditaflorin/aivoicebus/internal/tasks"
 	"github.com/baditaflorin/aivoicebus/internal/view"
+	"github.com/baditaflorin/aivoicebus/internal/wants"
 )
 
 const (
@@ -67,6 +68,11 @@ func setClock(f func() time.Time) (restore func()) {
 // quietNow reports whether the do-not-disturb setting (`aivoicebus quiet`) is active. Every
 // hook output that is not urgent asks it, so there is one setting and one place that reads it.
 func quietNow() bool { return config.LoadQuiet().Active(clock()) }
+
+// background is the runs (session start and prompt) that are going on in a goroutine of their own. A run that gives up at
+// its deadline leaves its goroutine behind, to end by itself: a process that is about to exit does not care, but a test
+// that goes on to remove the home that goroutine writes into does, and waits for it (see the tests' runSettled).
+var background sync.WaitGroup
 
 // Deadline bounds the whole hook. Past it the hook gives up without a word, apart from the
 // daily warning when the inbox read it gave up on was the third failure in a row.
@@ -109,7 +115,9 @@ func Run(args []string, stdin io.Reader, out io.Writer) {
 	var pending *ackSet
 	var note meshNote
 	done := make(chan struct{})
+	background.Add(1)
 	go func() {
+		defer background.Done()
 		defer close(done)
 		defer func() { _ = recover() }()
 		pending = run(args, stdin, &buf, deadline, &note)
@@ -117,9 +125,11 @@ func Run(args []string, stdin io.Reader, out io.Writer) {
 	select {
 	case <-done:
 		_, _ = out.Write(buf.Bytes())
-		note.flush()            // after the output: a slow disk never delays the session
-		pending.send(ackBudget) // after the output: only what was written is acknowledged
-		refreshNodes()          // after the output: a session start never waits on it
+		note.flush()             // after the output: a slow disk never delays the session
+		pending.send(ackBudget)  // after the output: only what was written is acknowledged
+		pending.startAuto()      // after the output: a process of its own, never waited for
+		refreshNodes()           // after the output: a session start never waits on it
+		startSSHKeyPublication() // publishes a public key without delaying the session
 	case <-time.After(deadline):
 		if line := note.giveUp(); line != "" {
 			fmt.Fprintln(out, line)
@@ -136,8 +146,9 @@ const (
 
 // ackBudget bounds the acknowledgements sent after a hook has written its output. A message
 // is acknowledged only once it has been handed over, so a slow node costs an
-// acknowledgement (the message is shown again next time), never a message nobody saw.
-const ackBudget = 600 * time.Millisecond
+// acknowledgement (the message is shown again next time), never a message nobody saw. A variable only so a test that is
+// not about the budget can keep it from cutting what it counts.
+var ackBudget = 600 * time.Millisecond
 
 // maxAcksPerRun caps acknowledgements per run; a backlog is cleared over several runs.
 const maxAcksPerRun = 100
@@ -153,9 +164,34 @@ type ackSet struct {
 	me   string
 	jobs []ackJob
 	told []msg.Message // what waits for the person and the output named (see person.go)
+	met  []wants.Met   // messages whose done-when came true here: settled after the output (see wants.go)
+	auto bool          // start the automatic update (see release.go), after the output
+	// escalate holds the tasks shown as offered to this session that nobody took in msg.EscalateAfter:
+	// the person is told (tasks.Escalate), after the acknowledgements and within their budget.
+	escalate []msg.Message
+}
+
+// offered prints the offer line under each task in shown that the nodes offer to this session alone,
+// and notes the ones whose person is due to be told.
+func (a *ackSet) offered(out io.Writer, shown []msg.Message) {
+	for _, m := range shown {
+		if line := view.OfferLine(m); line != "" {
+			fmt.Fprintln(out, line)
+			if m.Offer.Escalate {
+				a.escalate = append(a.escalate, m)
+			}
+		}
+	}
 }
 
 func (a *ackSet) add(id, via string, chars int) { a.jobs = append(a.jobs, ackJob{id, via, chars}) }
+
+// startAuto starts the automatic update this run found due (see release.go).
+func (a *ackSet) startAuto() {
+	if a != nil && a.auto {
+		_ = startAuto()
+	}
+}
 
 // send acknowledges everything in parallel, giving up on whatever is not done within budget.
 func (a *ackSet) send(budget time.Duration) {
@@ -163,7 +199,17 @@ func (a *ackSet) send(budget time.Duration) {
 		return
 	}
 	noteTold(a.me, a.told) // only now that the output naming them was handed over
-	if len(a.jobs) == 0 {
+	notifyNew(a.told)      // and to the person, who may be in no session at all (notify.go)
+	settled := make(chan struct{})
+	a.c.Timeout = budget
+	go func() { defer close(settled); a.settleMet() }()
+	defer func() {
+		select {
+		case <-settled:
+		case <-time.After(budget):
+		}
+	}()
+	if len(a.jobs) == 0 && len(a.escalate) == 0 {
 		return
 	}
 	jobs := a.jobs
@@ -186,6 +232,9 @@ func (a *ackSet) send(budget time.Duration) {
 			}(j)
 		}
 		wg.Wait()
+		for _, m := range a.escalate { // one message per task whoever sends it (msg.EscalationID); a run cut off here is redone by the next reader
+			_, _, _ = tasks.Escalate(a.c, a.me, m, m.Offer.Before+1, time.Now())
+		}
 	}()
 	select {
 	case <-done:
@@ -220,6 +269,10 @@ func run(args []string, stdin io.Reader, out io.Writer, timeout time.Duration, n
 	delete(labels, msg.CapsLabel) // capabilities are not pinned: they follow AIVOICEBUS_CAPS as it changes
 	exported := labels.Overlay(nil)
 	delete(exported, msg.ModelLabel) // nor the model: a session can switch models while it runs
+	// nor the machine's facts: they are worked out again every few minutes
+	for _, k := range msg.FactLabels {
+		delete(exported, k)
+	}
 	if os.Getenv("AIVOICEBUS_LABELS") == "" && len(exported) > 0 {
 		exportToSession("export AIVOICEBUS_LABELS='" + exported.String() + "'")
 	}
@@ -251,16 +304,20 @@ func run(args []string, stdin io.Reader, out io.Writer, timeout time.Duration, n
 	if err != nil {
 		return nil
 	}
-	// Asked first: updateNotice records that it spoke, and a notice held back must be said later.
-	if !quietNow() {
-		if notice := updateNotice(c.Latest, time.Now()); notice != "" {
-			fmt.Fprintln(out, notice)
-		}
+	env := wants.Local()
+	ms, metNow := wants.Split(env, ms) // a message whose condition is met here costs nothing: it is settled below, not shown
+	// Asked first: releaseNotice records that it spoke, and a line held back must be said later.
+	notice, auto := releaseNotice(c.Latest, clock(), quietNow())
+	if notice != "" {
+		fmt.Fprintln(out, notice)
 	}
-	acks := &ackSet{c: c, me: me}
+	acks := &ackSet{c: c, me: me, auto: auto, met: metNow}
 	// What waits for the person on this machine: one line, every session start, since nothing else
 	// tells them (see person.go). It keeps clear of the deadline, which would cost all the output.
-	if ps := personWaiting(c, me, min(personPeekBudget, timeout-time.Since(start)-personPeekHeadroom), quietNow(), nil); len(ps) > 0 {
+	ps := personWaiting(c, me, min(personPeekBudget, timeout-time.Since(start)-personPeekHeadroom), quietNow(), nil)
+	ps, metPerson := wants.Split(env, ps)
+	acks.met = append(acks.met, metPerson...)
+	if len(ps) > 0 {
 		fmt.Fprintln(out, view.PersonWaiting(ps))
 		acks.told = ps
 	}
@@ -299,6 +356,7 @@ func run(args []string, stdin io.Reader, out io.Writer, timeout time.Duration, n
 		}
 		fmt.Fprintf(out, "[aivoicebus] You are %s. %d unread message(s) from other agents. %s\n", me, len(listed), advice)
 		view.ForAgentWith(out, shown, maxBody, headline)
+		acks.offered(out, shown)
 		if more > 0 {
 			fmt.Fprintf(out, "[aivoicebus] +%d more unread; `aivoicebus inbox` shows them when the user asks.\n", more)
 		}
@@ -359,48 +417,6 @@ func shortSession(id string) string {
 	return b.String()
 }
 
-// noticeEvery is how often a machine that stays behind is reminded of a release.
-const noticeEvery = 24 * time.Hour
-
-type noticeRecord struct {
-	Version string    `json:"version"`
-	At      time.Time `json:"at"`
-}
-
-// shouldNotify reports whether to mention release latest now, given what was
-// last mentioned: a release is announced once, then again after noticeEvery.
-func shouldNotify(prev noticeRecord, latest string, now time.Time) bool {
-	return prev.Version != latest || now.Sub(prev.At) >= noticeEvery
-}
-
-// updateNotice is the one-line heads-up that a newer release exists ("" when
-// this machine is current, the node announced nothing, or it was mentioned
-// recently). The line is for the user: installing is `aivoicebus update`, which
-// verifies a signed manifest, and only with the user's OK.
-func updateNotice(latest string, now time.Time) string {
-	if !release.Newer(latest, version.Release) {
-		return ""
-	}
-	dir := config.Dir()
-	var prev noticeRecord
-	path := ""
-	if dir != "" {
-		path = dir + "/update-notice"
-		if b, err := os.ReadFile(path); err == nil {
-			_ = json.Unmarshal(b, &prev)
-		}
-	}
-	if !shouldNotify(prev, latest, now) {
-		return ""
-	}
-	if path != "" {
-		if b, err := json.Marshal(noticeRecord{Version: latest, At: now}); err == nil && os.MkdirAll(dir, 0o700) == nil {
-			_ = os.WriteFile(path, b, 0o644)
-		}
-	}
-	return fmt.Sprintf("[aivoicebus] Release %s is available (this machine runs %s). Mention it to the user; `aivoicebus update` installs it after verifying a signed manifest. Do not run it without their OK.", latest, version.Release)
-}
-
 // trustedKeys supplies the keys that sign the node list; a variable only so tests can use their own.
 var trustedKeys = release.TrustedKeys
 
@@ -409,7 +425,10 @@ var trustedKeys = release.TrustedKeys
 // was set up reaches it without anyone touching it. It runs after the hook has
 // written its output and with a short timeout, so it costs a session start at most
 // a fraction of a second, once a day.
-func refreshNodes() { discovery.RefreshIfDue(trustedKeys(), time.Now(), discovery.StartBudget) }
+func refreshNodes() { discovery.RefreshIfDue(trustedKeys(), time.Now(), refreshBudget) }
+
+// refreshBudget is how long refreshNodes may take; a variable only for the tests, like ackBudget.
+var refreshBudget = discovery.StartBudget
 
 // countWriter counts what passes through it.
 type countWriter struct {

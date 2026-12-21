@@ -1,0 +1,559 @@
+{
+ "now": "2026-10-16T12:00:00Z",
+ "hosts": [
+  "build",
+  "imac",
+  "lap-a",
+  "lap-b",
+  "quiet"
+ ],
+ "windows": [
+  {
+   "key": "1h",
+   "label": "last hour",
+   "since": "2026-10-16T11:00:00Z",
+   "messages": 13,
+   "cells": [
+    {
+     "from": "build",
+     "to": "lap-a",
+     "n": 3
+    },
+    {
+     "from": "lap-a",
+     "to": "build",
+     "n": 3,
+     "reads": 1,
+     "median_read_ms": 180000
+    },
+    {
+     "from": "lap-a",
+     "to": "imac",
+     "n": 2,
+     "reads": 1,
+     "median_read_ms": 40000
+    },
+    {
+     "from": "lap-a",
+     "to": "lap-b",
+     "n": 1,
+     "withdrawn": 1
+    },
+    {
+     "from": "lap-b",
+     "to": "build",
+     "n": 1,
+     "reads": 1,
+     "median_read_ms": 420000
+    },
+    {
+     "from": "lap-b",
+     "to": "imac",
+     "n": 1,
+     "reads": 1,
+     "median_read_ms": 90000
+    },
+    {
+     "from": "lap-b",
+     "to": "lap-a",
+     "n": 1,
+     "reads": 1,
+     "median_read_ms": 180000
+    },
+    {
+     "from": "lap-b",
+     "to": "lap-b",
+     "n": 1,
+     "reads": 1,
+     "median_read_ms": 120000
+    }
+   ],
+   "senders": [
+    {
+     "host": "build",
+     "sent": 3
+    },
+    {
+     "host": "imac",
+     "sent": 1,
+     "unread": 1
+    },
+    {
+     "host": "lap-a",
+     "sent": 6,
+     "withdrawn": 1
+    },
+    {
+     "host": "lap-b",
+     "sent": 3
+    }
+   ]
+  },
+  {
+   "key": "24h",
+   "label": "last 24 hours",
+   "since": "2026-10-15T12:00:00Z",
+   "messages": 13,
+   "cells": [
+    {
+     "from": "build",
+     "to": "lap-a",
+     "n": 3
+    },
+    {
+     "from": "lap-a",
+     "to": "build",
+     "n": 3,
+     "reads": 1,
+     "median_read_ms": 180000
+    },
+    {
+     "from": "lap-a",
+     "to": "imac",
+     "n": 2,
+     "reads": 1,
+     "median_read_ms": 40000
+    },
+    {
+     "from": "lap-a",
+     "to": "lap-b",
+     "n": 1,
+     "withdrawn": 1
+    },
+    {
+     "from": "lap-b",
+     "to": "build",
+     "n": 1,
+     "reads": 1,
+     "median_read_ms": 420000
+    },
+    {
+     "from": "lap-b",
+     "to": "imac",
+     "n": 1,
+     "reads": 1,
+     "median_read_ms": 90000
+    },
+    {
+     "from": "lap-b",
+     "to": "lap-a",
+     "n": 1,
+     "reads": 1,
+     "median_read_ms": 180000
+    },
+    {
+     "from": "lap-b",
+     "to": "lap-b",
+     "n": 1,
+     "reads": 1,
+     "median_read_ms": 120000
+    }
+   ],
+   "senders": [
+    {
+     "host": "build",
+     "sent": 3
+    },
+    {
+     "host": "imac",
+     "sent": 1,
+     "unread": 1
+    },
+    {
+     "host": "lap-a",
+     "sent": 6,
+     "withdrawn": 1
+    },
+    {
+     "host": "lap-b",
+     "sent": 3
+    }
+   ]
+  },
+  {
+   "key": "7d",
+   "label": "last 7 days",
+   "since": "2026-10-09T12:00:00Z",
+   "messages": 17,
+   "cells": [
+    {
+     "from": "build",
+     "to": "lap-a",
+     "n": 3
+    },
+    {
+     "from": "build",
+     "to": "lap-b",
+     "n": 1,
+     "reads": 1,
+     "median_read_ms": 12000
+    },
+    {
+     "from": "imac",
+     "to": "lap-a",
+     "n": 1,
+     "reads": 1,
+     "median_read_ms": 120000
+    },
+    {
+     "from": "imac",
+     "to": "lap-b",
+     "n": 1,
+     "reads": 1,
+     "median_read_ms": 2700000
+    },
+    {
+     "from": "lap-a",
+     "to": "build",
+     "n": 4,
+     "reads": 2,
+     "median_read_ms": 5490000
+    },
+    {
+     "from": "lap-a",
+     "to": "imac",
+     "n": 3,
+     "reads": 2,
+     "median_read_ms": 770000
+    },
+    {
+     "from": "lap-a",
+     "to": "lap-b",
+     "n": 1,
+     "withdrawn": 1
+    },
+    {
+     "from": "lap-b",
+     "to": "build",
+     "n": 2,
+     "reads": 1,
+     "median_read_ms": 420000
+    },
+    {
+     "from": "lap-b",
+     "to": "imac",
+     "n": 1,
+     "reads": 1,
+     "median_read_ms": 90000
+    },
+    {
+     "from": "lap-b",
+     "to": "lap-a",
+     "n": 1,
+     "reads": 1,
+     "median_read_ms": 180000
+    },
+    {
+     "from": "lap-b",
+     "to": "lap-b",
+     "n": 1,
+     "reads": 1,
+     "median_read_ms": 120000
+    }
+   ],
+   "senders": [
+    {
+     "host": "build",
+     "sent": 4
+    },
+    {
+     "host": "imac",
+     "sent": 2,
+     "unread": 1
+    },
+    {
+     "host": "lap-a",
+     "sent": 7,
+     "withdrawn": 1
+    },
+    {
+     "host": "lap-b",
+     "sent": 4
+    }
+   ]
+  }
+ ],
+ "events": [
+  {
+   "id": "0000000001",
+   "thread": "0000000001",
+   "at": "2026-10-10T12:00:00Z",
+   "from": "lap-a",
+   "sender": "lap-a/claude.a1",
+   "to": "all",
+   "prio": "fyi",
+   "copies": 1,
+   "hops": [
+    {
+     "host": "build",
+     "n": 1,
+     "read_ms": 10800000
+    },
+    {
+     "host": "imac",
+     "n": 1,
+     "read_ms": 1500000
+    }
+   ],
+   "audience": true
+  },
+  {
+   "id": "0000000002",
+   "thread": "0000000002",
+   "at": "2026-10-13T11:50:00Z",
+   "from": "imac",
+   "sender": "imac/gemini.z7",
+   "to": "all",
+   "prio": "urgent",
+   "copies": 1,
+   "hops": [
+    {
+     "host": "lap-a",
+     "n": 1,
+     "read_ms": 120000
+    },
+    {
+     "host": "lap-b",
+     "n": 1,
+     "read_ms": 2700000
+    }
+   ],
+   "audience": true
+  },
+  {
+   "id": "0000000003",
+   "thread": "0000000003",
+   "at": "2026-10-15T10:00:00Z",
+   "from": "build",
+   "sender": "build/codex.q1",
+   "to": "lap-b",
+   "kind": "question",
+   "prio": "ask",
+   "copies": 1,
+   "hops": [
+    {
+     "host": "lap-b",
+     "n": 1,
+     "read_ms": 12000
+    }
+   ]
+  },
+  {
+   "id": "0000000004",
+   "thread": "0000000004",
+   "at": "2026-10-15T10:05:00Z",
+   "from": "lap-b",
+   "sender": "lap-b/claude.k9",
+   "to": "build/codex.q1",
+   "kind": "answer",
+   "prio": "ask",
+   "reply": true,
+   "copies": 1,
+   "hops": [
+    {
+     "host": "build",
+     "n": 1
+    }
+   ]
+  },
+  {
+   "id": "0000000005",
+   "thread": "0000000005",
+   "at": "2026-10-16T11:10:00Z",
+   "from": "lap-a",
+   "sender": "lap-a/claude.a1",
+   "to": "build",
+   "kind": "task",
+   "prio": "ask",
+   "copies": 1,
+   "hops": [
+    {
+     "host": "build",
+     "n": 1,
+     "read_ms": 180000
+    }
+   ]
+  },
+  {
+   "id": "0000000006",
+   "thread": "0000000006",
+   "at": "2026-10-16T11:11:00Z",
+   "from": "build",
+   "sender": "build/codex.q1",
+   "to": "lap-a/claude.a1",
+   "kind": "claim",
+   "prio": "ask",
+   "reply": true,
+   "copies": 1,
+   "hops": [
+    {
+     "host": "lap-a",
+     "n": 1
+    }
+   ]
+  },
+  {
+   "id": "0000000007",
+   "thread": "0000000007",
+   "at": "2026-10-16T11:20:00Z",
+   "from": "build",
+   "sender": "build/codex.q1",
+   "to": "lap-a/claude.a1",
+   "kind": "progress",
+   "prio": "ask",
+   "reply": true,
+   "copies": 1,
+   "hops": [
+    {
+     "host": "lap-a",
+     "n": 1
+    }
+   ]
+  },
+  {
+   "id": "0000000008",
+   "thread": "0000000008",
+   "at": "2026-10-16T11:30:00Z",
+   "from": "build",
+   "sender": "build/codex.q1",
+   "to": "lap-a/claude.a1",
+   "kind": "answer",
+   "prio": "ask",
+   "reply": true,
+   "copies": 1,
+   "hops": [
+    {
+     "host": "lap-a",
+     "n": 1
+    }
+   ]
+  },
+  {
+   "id": "0000000009",
+   "thread": "0000000009",
+   "at": "2026-10-16T11:31:00Z",
+   "from": "lap-a",
+   "sender": "lap-a/claude.a1",
+   "to": "build/codex.q1",
+   "kind": "end",
+   "prio": "ask",
+   "reply": true,
+   "copies": 1,
+   "hops": [
+    {
+     "host": "build",
+     "n": 1
+    }
+   ]
+  },
+  {
+   "id": "000000000a",
+   "thread": "000000000a",
+   "at": "2026-10-16T11:35:00Z",
+   "from": "lap-b",
+   "sender": "lap-b/claude.k9",
+   "to": "all",
+   "prio": "ask",
+   "copies": 1,
+   "hops": [
+    {
+     "host": "build",
+     "n": 1,
+     "read_ms": 420000
+    },
+    {
+     "host": "lap-a",
+     "n": 1,
+     "read_ms": 180000
+    }
+   ],
+   "audience": true
+  },
+  {
+   "id": "000000000b",
+   "thread": "000000000b",
+   "at": "2026-10-16T11:40:00Z",
+   "from": "imac",
+   "sender": "imac/gemini.z7",
+   "to": "@repo=dash",
+   "prio": "ask",
+   "copies": 1,
+   "hops": [],
+   "audience": true,
+   "unread": true
+  },
+  {
+   "id": "000000000c",
+   "thread": "000000000c",
+   "at": "2026-10-16T11:42:00Z",
+   "from": "lap-a",
+   "sender": "lap-a/claude.a1",
+   "to": "lap-b/claude.k9",
+   "prio": "ask",
+   "copies": 1,
+   "hops": [
+    {
+     "host": "lap-b",
+     "n": 1
+    }
+   ],
+   "withdrawn": "2026-10-16T11:45:00Z"
+  },
+  {
+   "id": "000000000d",
+   "thread": "000000000d",
+   "at": "2026-10-16T11:48:00Z",
+   "from": "lap-a",
+   "sender": "lap-a/claude.a1",
+   "to": "several sessions",
+   "prio": "ask",
+   "copies": 3,
+   "hops": [
+    {
+     "host": "build",
+     "n": 1
+    },
+    {
+     "host": "imac",
+     "n": 2,
+     "read_ms": 40000
+    }
+   ]
+  },
+  {
+   "id": "0000000010",
+   "thread": "0000000010",
+   "at": "2026-10-16T11:52:00Z",
+   "from": "lap-b",
+   "sender": "lap-b/claude.k9",
+   "to": "lap-b/claude.k8",
+   "prio": "ask",
+   "copies": 1,
+   "hops": [
+    {
+     "host": "lap-b",
+     "n": 1,
+     "read_ms": 120000
+    }
+   ]
+  },
+  {
+   "id": "0000000012",
+   "thread": "0000000012",
+   "at": "2026-10-16T11:57:00Z",
+   "from": "lap-b",
+   "sender": "lap-b/claude.k9",
+   "to": "*/gemini",
+   "prio": "fyi",
+   "copies": 1,
+   "hops": [
+    {
+     "host": "imac",
+     "n": 1,
+     "read_ms": 90000
+    }
+   ],
+   "audience": true
+  }
+ ]
+}

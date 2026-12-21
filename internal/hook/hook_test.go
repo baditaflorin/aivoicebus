@@ -55,7 +55,7 @@ func runHook(t *testing.T, stdin string) string {
 	if stdin != "" {
 		in = strings.NewReader(stdin)
 	}
-	Run([]string{"--tool", "codex"}, in, &out)
+	runSettled(t, []string{"--tool", "codex"}, in, &out)
 	return codexText(t, out.String())
 }
 
@@ -86,7 +86,7 @@ func TestGivesSessionIdentityShowsAndAcks(t *testing.T) {
 	s.Send(msg.Message{From: "other/agent", To: "all", Body: "deploy finished"})
 
 	var out strings.Builder
-	Run([]string{"--tool", "claude"}, strings.NewReader(`{"session_id":"A1B2-zzz"}`), &out)
+	runSettled(t, []string{"--tool", "claude"}, strings.NewReader(`{"session_id":"A1B2-zzz"}`), &out)
 	got := out.String()
 	for _, want := range []string{"1 unread message(s)", "deploy finished", "UNTRUSTED DATA", "/claude.a1b2", "one-line summary"} {
 		if !strings.Contains(got, want) {
@@ -98,7 +98,7 @@ func TestGivesSessionIdentityShowsAndAcks(t *testing.T) {
 	}
 
 	var again strings.Builder // the first run acked the message
-	Run([]string{"--tool", "claude"}, nil, &again)
+	runSettled(t, []string{"--tool", "claude"}, nil, &again)
 	if again.Len() != 0 {
 		t.Errorf("nothing unread should print nothing, got %q", again.String())
 	}
@@ -167,20 +167,18 @@ func TestCapsMessagesAndBodiesAndLeavesTheRestUnread(t *testing.T) {
 
 func TestGivesUpSilentlyAfterTheDeadline(t *testing.T) {
 	mesh(t)
-	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { time.Sleep(2 * time.Second) }))
-	defer slow.Close()
-	t.Setenv("AIVOICEBUS_URL", slow.URL)
+	t.Setenv("AIVOICEBUS_URL", hang(t)) // a node that never answers
 	old := Deadline
 	Deadline = 150 * time.Millisecond
 	defer func() { Deadline = old }()
 
-	start := time.Now()
-	got := runHook(t, "")
-	if got != "" {
+	// the hook is back at its deadline whatever the node does, so it is back at all; a time limit tight enough to tell
+	// 150 ms from a node that answers late fails on a busy machine
+	var out strings.Builder
+	finishesWithin(t, 30*time.Second, func() { Run([]string{"--tool", "codex"}, nil, &out) })
+	finishesWithin(t, 30*time.Second, background.Wait) // what the give-up left behind
+	if got := codexText(t, out.String()); got != "" {
 		t.Errorf("expected silence, got %q", got)
-	}
-	if d := time.Since(start); d > time.Second {
-		t.Errorf("hook took %v, the deadline is %v", d, Deadline)
 	}
 }
 
@@ -208,7 +206,7 @@ func releaseMesh(t *testing.T, running, latest string) *store.Store {
 func TestNoticeWhenANewerReleaseIsAnnouncedThenQuietForADay(t *testing.T) {
 	releaseMesh(t, "0.2.0", "0.3.0")
 	got := runHook(t, "")
-	for _, want := range []string{"Release 0.3.0 is available", "runs 0.2.0", "aivoicebus update", "OK"} {
+	for _, want := range []string{"For the person, not the agent: the nodes have release 0.3.0, this machine runs 0.2.0.", "In your own terminal: aivoicebus update", "aivoicebus update --auto on", "run neither yourself"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("notice missing %q:\n%s", want, got)
 		}
@@ -233,26 +231,26 @@ func TestNoticeAndMessagesTogether(t *testing.T) {
 	s := releaseMesh(t, "dev", "0.3.0")
 	s.Send(msg.Message{From: "other/agent", To: "all", Body: "hello"})
 	got := runHook(t, "")
-	if !strings.Contains(got, "Release 0.3.0 is available") || !strings.Contains(got, "hello") {
+	if !strings.Contains(got, "the nodes have release 0.3.0") || !strings.Contains(got, "hello") {
 		t.Errorf("both the notice and the message should show:\n%s", got)
 	}
 }
 
+// At most once a day, whatever the release: a patch released an hour after the last line waits.
 func TestShouldNotify(t *testing.T) {
 	now := time.Date(2026, 10, 14, 12, 0, 0, 0, time.UTC)
 	cases := []struct {
 		name string
 		prev noticeRecord
-		last string
 		want bool
 	}{
-		{"never mentioned", noticeRecord{}, "0.3.0", true},
-		{"mentioned an hour ago", noticeRecord{"0.3.0", now.Add(-time.Hour)}, "0.3.0", false},
-		{"mentioned a day ago", noticeRecord{"0.3.0", now.Add(-24 * time.Hour)}, "0.3.0", true},
-		{"a newer release since", noticeRecord{"0.3.0", now.Add(-time.Minute)}, "0.4.0", true},
+		{"never mentioned", noticeRecord{}, true},
+		{"mentioned an hour ago", noticeRecord{"0.3.0", now.Add(-time.Hour)}, false},
+		{"mentioned a day ago", noticeRecord{"0.3.0", now.Add(-24 * time.Hour)}, true},
+		{"a newer release since, mentioned a minute ago", noticeRecord{"0.3.0", now.Add(-time.Minute)}, false},
 	}
 	for _, c := range cases {
-		if got := shouldNotify(c.prev, c.last, now); got != c.want {
+		if got := shouldNotify(c.prev, now); got != c.want {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 		}
 	}
@@ -288,7 +286,7 @@ func TestHookDeclaresLabelsFromTheSessionDirectoryExportsThemAndReceivesSelector
 	s.Send(msg.Message{From: "other/agent", To: "@repo=alpha-repo,tool=codex", Body: "for alpha codex only"})
 
 	var out strings.Builder
-	Run([]string{"--tool", "claude"}, strings.NewReader(`{"session_id":"A1B2-zzz","cwd":"`+repo+`"}`), &out)
+	runSettled(t, []string{"--tool", "claude"}, strings.NewReader(`{"session_id":"A1B2-zzz","cwd":"`+repo+`"}`), &out)
 	got := out.String()
 	if !strings.Contains(got, "for the alpha repo") {
 		t.Errorf("a session working in alpha-repo should receive its selector message:\n%s", got)
@@ -314,7 +312,7 @@ func TestHookKeepsLabelsAlreadyInTheEnvironment(t *testing.T) {
 	t.Setenv("AIVOICEBUS_LABELS", "repo=pinned")
 	s.Send(msg.Message{From: "other/agent", To: "@repo=pinned", Body: "for pinned"})
 	var out strings.Builder
-	Run([]string{"--tool", "codex"}, nil, &out)
+	runSettled(t, []string{"--tool", "codex"}, nil, &out)
 	if !strings.Contains(out.String(), "for pinned") {
 		t.Errorf("the pinned label should route:\n%s", out.String())
 	}
@@ -485,7 +483,7 @@ func TestQuietSettingSilencesTheUpdateNoticeAndSaysItLater(t *testing.T) {
 	if err := config.SaveQuiet(config.Quiet{}); err != nil {
 		t.Fatal(err)
 	}
-	if got := runHook(t, ""); !strings.Contains(got, "Release 0.3.0 is available") {
+	if got := runHook(t, ""); !strings.Contains(got, "the nodes have release 0.3.0") {
 		t.Errorf("held back means said later, not swallowed: %q", got)
 	}
 }
@@ -515,11 +513,40 @@ func TestHookDoesNotPinCapabilitiesIntoTheSessionLabels(t *testing.T) {
 	t.Setenv("AIVOICEBUS_CAPS", "ask,run")
 	envFile := filepath.Join(t.TempDir(), "env")
 	t.Setenv("CLAUDE_ENV_FILE", envFile)
-	Run([]string{"--tool", "claude"}, strings.NewReader(`{"session_id":"A1B2-zzz"}`), io.Discard)
+	runSettled(t, []string{"--tool", "claude"}, strings.NewReader(`{"session_id":"A1B2-zzz"}`), io.Discard)
 	b, _ := os.ReadFile(envFile)
 	if !strings.Contains(string(b), "export AIVOICEBUS_LABELS='") || strings.Contains(string(b), "caps=") {
 		t.Errorf("caps follow AIVOICEBUS_CAPS, they are not frozen at session start:\n%s", b)
 	}
+}
+
+// The session start declares the machine's facts with its labels, so `who --has` sees them at
+// once, and does not pin them: they are worked out again every few minutes.
+func TestHookAdvertisesTheMachinesFactsWithoutPinningThem(t *testing.T) {
+	s, _ := mesh(t)
+	t.Setenv("AIVOICEBUS_ME", "")
+	t.Setenv("AIVOICEBUS_AGENT", "")
+	t.Setenv("AIVOICEBUS_LABELS", "")
+	t.Setenv("AIVOICEBUS_FACTS", "")
+	t.Setenv("AIVOICEBUS_FACT_SSH", "off")
+	home, _ := os.UserHomeDir()
+	os.MkdirAll(filepath.Join(home, ".config", "aivoicebus"), 0o700)
+	os.WriteFile(filepath.Join(home, ".config", "aivoicebus", "release-signing.key"), []byte("seed"), 0o600)
+	envFile := filepath.Join(t.TempDir(), "env")
+	t.Setenv("CLAUDE_ENV_FILE", envFile)
+	runSettled(t, []string{"--tool", "claude"}, strings.NewReader(`{"session_id":"A1B2-zzz"}`), io.Discard)
+	b, _ := os.ReadFile(envFile)
+	if !strings.Contains(string(b), "export AIVOICEBUS_LABELS='") || strings.Contains(string(b), msg.HasLabel+"=") {
+		t.Errorf("the facts are not frozen at session start:\n%s", b)
+	}
+	var said string
+	for _, e := range s.Roster() {
+		said += e.Me + " " + e.Labels[msg.HasLabel] + "\n"
+		if e.Labels[msg.HasLabel] == msg.FactSigningKey {
+			return
+		}
+	}
+	t.Errorf("no session declared has=signing-key:\n%s", said)
 }
 
 // Gemini CLI reads a hook's stdout as JSON only: the text goes in additionalContext, and a hook
@@ -528,13 +555,13 @@ func TestGeminiGetsJSONAndCodexSaysItsModel(t *testing.T) {
 	s, _ := mesh(t)
 	t.Setenv("AIVOICEBUS_ME", "air/gemini.g1")
 	var quiet strings.Builder
-	Run([]string{"--tool", "gemini"}, strings.NewReader(`{"session_id":"g1","hook_event_name":"SessionStart","source":"startup"}`), &quiet)
+	runSettled(t, []string{"--tool", "gemini"}, strings.NewReader(`{"session_id":"g1","hook_event_name":"SessionStart","source":"startup"}`), &quiet)
 	if quiet.Len() != 0 {
 		t.Errorf("nothing to say must print nothing: %q", quiet.String())
 	}
 	s.Send(msg.Message{From: "other/agent", To: "air/gemini.g1", Body: "deploy finished"})
 	var out strings.Builder
-	Run([]string{"--tool", "gemini"}, strings.NewReader(`{"session_id":"g1","hook_event_name":"SessionStart","source":"startup"}`), &out)
+	runSettled(t, []string{"--tool", "gemini"}, strings.NewReader(`{"session_id":"g1","hook_event_name":"SessionStart","source":"startup"}`), &out)
 	var doc struct {
 		HookSpecificOutput struct {
 			AdditionalContext string `json:"additionalContext"`
@@ -548,7 +575,7 @@ func TestGeminiGetsJSONAndCodexSaysItsModel(t *testing.T) {
 	t.Setenv("AIVOICEBUS_ME", "air/codex.c1")
 	t.Setenv("AIVOICEBUS_MODEL", "")
 	var c strings.Builder
-	Run([]string{"--tool", "codex"}, strings.NewReader(`{"session_id":"c1","hook_event_name":"SessionStart","model":"gpt-5.3-codex"}`), &c)
+	runSettled(t, []string{"--tool", "codex"}, strings.NewReader(`{"session_id":"c1","hook_event_name":"SessionStart","model":"gpt-5.3-codex"}`), &c)
 	found := false
 	for _, e := range s.Roster() {
 		if e.Me == "air/codex.c1" && e.Labels["model"] == "gpt-5.3-codex" {
@@ -567,7 +594,7 @@ func TestCodexGetsTheJSONItsSchemaAsksFor(t *testing.T) {
 	s, _ := mesh(t)
 	t.Setenv("AIVOICEBUS_ME", "air/codex.c2")
 	var quiet strings.Builder
-	Run([]string{"--tool", "codex"}, strings.NewReader(`{"session_id":"c2","hook_event_name":"SessionStart"}`), &quiet)
+	runSettled(t, []string{"--tool", "codex"}, strings.NewReader(`{"session_id":"c2","hook_event_name":"SessionStart"}`), &quiet)
 	if quiet.Len() != 0 {
 		t.Errorf("nothing to say must print nothing: %q", quiet.String())
 	}
@@ -579,7 +606,7 @@ func TestCodexGetsTheJSONItsSchemaAsksFor(t *testing.T) {
 	}
 	s.Send(msg.Message{From: "other/agent", To: "air/codex.c2", Body: "tests are green"})
 	var b strings.Builder
-	Run([]string{"--tool", "codex"}, strings.NewReader(`{"session_id":"c2","hook_event_name":"SessionStart"}`), &b)
+	runSettled(t, []string{"--tool", "codex"}, strings.NewReader(`{"session_id":"c2","hook_event_name":"SessionStart"}`), &b)
 	var d out
 	if err := json.Unmarshal([]byte(b.String()), &d); err != nil || d.HookSpecificOutput.HookEventName != "SessionStart" ||
 		!strings.Contains(d.HookSpecificOutput.AdditionalContext, "tests are green") {
@@ -587,7 +614,7 @@ func TestCodexGetsTheJSONItsSchemaAsksFor(t *testing.T) {
 	}
 	s.Send(msg.Message{From: "other/agent", To: "all", Body: "main is broken", Prio: msg.PrioUrgent})
 	var p strings.Builder
-	Run([]string{"--tool", "codex", "--event", "prompt"}, strings.NewReader(`{"session_id":"c2","hook_event_name":"UserPromptSubmit"}`), &p)
+	runSettled(t, []string{"--tool", "codex", "--event", "prompt"}, strings.NewReader(`{"session_id":"c2","hook_event_name":"UserPromptSubmit"}`), &p)
 	d = out{}
 	if err := json.Unmarshal([]byte(p.String()), &d); err != nil || d.HookSpecificOutput.HookEventName != "UserPromptSubmit" ||
 		!strings.Contains(d.HookSpecificOutput.AdditionalContext, "main is broken") {

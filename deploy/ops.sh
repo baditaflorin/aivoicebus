@@ -83,17 +83,91 @@ verify_node() {
 }
 
 # is_shared_token <token-file> <ip>: the node says this token is an unrestricted shared token
-# (not a machine token, which may act only as one machine, and not the read-only observer).
+# (not a machine token, which may act only as one machine, not the read-only observer, and not
+# the nodes' replication token).
 # Returns 0 yes, 1 no, 2 the node cannot say (older than the release that added /v1/token).
 is_shared_token() {
   local ip="$2" code body
   code=$(http_code "$1" "http://$ip:${PORT:-7777}/v1/token")
   case "$code" in
     200) body=$(http_get "$1" "http://$ip:${PORT:-7777}/v1/token") || return 2
-         printf '%s' "$body" | grep -q '"host":""' && printf '%s' "$body" | grep -q '"observer":false' ;;
+         printf '%s' "$body" | grep -q '"host":""' && printf '%s' "$body" | grep -q '"observer":false' &&
+           ! printf '%s' "$body" | grep -q '"replication":true' ;;
     404) return 2 ;;
     *) return 1 ;;
   esac
+}
+
+# The nodes' replication token (deploy/node-token.sh): what the nodes show each other, good for
+# nothing else. One token per line; two lines while it is being rotated (the new one first).
+# deploy/install.sh gives every node a "+node:TOKEN" line for each.
+NODE_TOKEN_FILE="${AIVOICEBUS_NODE_TOKEN_FILE:-$HOME/.config/aivoicebus/node-token}"
+# The mark `deploy/node-token.sh retire-shared` leaves here: the nodes get no shared token from this
+# machine any more, and ~/.config/aivoicebus/token is this machine's own machine token.
+SHARED_RETIRED_FILE="${AIVOICEBUS_SHARED_RETIRED_FILE:-$HOME/.config/aivoicebus/shared-token-retired}"
+shared_retired() { [ -e "$SHARED_RETIRED_FILE" ]; }
+
+# node_token_lines: the replication tokens kept here, one per line ("" when there is none).
+node_token_lines() {
+  local tok
+  [ -s "$NODE_TOKEN_FILE" ] || return 0
+  while IFS= read -r tok || [ -n "$tok" ]; do
+    [ -z "$tok" ] || printf '%s\n' "$tok"
+  done <"$NODE_TOKEN_FILE"
+}
+
+# is_node_token <token-file> <ip>: the node says this token is a replication token.
+# Returns 0 yes, 1 no (a release from before replication tokens calls it the token of a machine
+# named "+node"; a node that does not hold it refuses it), 2 the node cannot say.
+is_node_token() {
+  local ip="$2" code body
+  code=$(http_code "$1" "http://$ip:${PORT:-7777}/v1/token")
+  case "$code" in
+    200) body=$(http_get "$1" "http://$ip:${PORT:-7777}/v1/token") || return 2
+         printf '%s' "$body" | grep -q '"replication":true' ;;
+    404) return 2 ;;
+    *) return 1 ;;
+  esac
+}
+
+# node_token_known <ip> [first]: the node takes a replication token kept here as one (with
+# "first": the first line, the one every node shows its peers). Returns as is_node_token does.
+node_token_known() {
+  local ip="$1" only="${2:-}" tok tf rc=1 r
+  tf=$(mktemp)
+  while IFS= read -r tok; do
+    [ -n "$tok" ] || continue
+    printf '%s' "$tok" >"$tf"
+    r=0; is_node_token "$tf" "$ip" || r=$?
+    case "$r" in 0) rc=0 ;; 2) [ "$rc" = 0 ] || rc=2 ;; esac
+    [ "$rc" != 0 ] && [ -z "$only" ] || break
+  done <<EOF_TOKENS
+$(node_token_lines)
+EOF_TOKENS
+  rm -f "$tf"
+  return "$rc"
+}
+
+# node_health <ip> <token-file>: the node's /v1/health, "" when it does not answer.
+node_health() { http_get "$2" "http://$1:${PORT:-7777}/v1/health" || true; }
+
+# knows_node_tokens <health json>: the node runs a release that knows a "+node:" line.
+knows_node_tokens() { printf '%s' "$1" | grep -q '"replication-token"'; }
+
+# shared_tokens_of <health json>: how many unrestricted tokens the node accepts ("?" from a
+# release that does not say, where it is at least 1).
+shared_tokens_of() {
+  local n
+  n=$(printf '%s' "$1" | grep -o '"shared_tokens":[0-9]*' | head -1 | cut -d: -f2)
+  echo "${n:-?}"
+}
+
+# links_of <health json>: "<on the replication token>/<all>" of the node's peer links.
+links_of() {
+  local all repl
+  all=$(printf '%s' "$1" | grep -o '"url":"' | wc -l | tr -d ' ')
+  repl=$(printf '%s' "$1" | grep -o '"auth":"replication"' | wc -l | tr -d ' ')
+  echo "$repl/$all"
 }
 
 # gen_token <file>: 48 random characters, mode 600, never printed.

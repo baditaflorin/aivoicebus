@@ -14,9 +14,10 @@ import (
 
 // CodexHook is one aivoicebus hook in hooks.json and whether Codex trusts it.
 type CodexHook struct {
-	Event   string // as hooks.json names it: SessionStart, UserPromptSubmit
+	Event   string // as hooks.json names it: SessionStart, UserPromptSubmit, PermissionRequest, Stop
 	Key     string // the hooks.state key in config.toml
 	Trusted bool
+	Sound   bool // one of the taps `sound hooks install` wrote, not a session hook
 }
 
 // CodexHooks lists aivoicebus's hooks in ~/.codex/hooks.json under home and whether config.toml
@@ -38,7 +39,7 @@ func CodexHooks(home string) ([]CodexHook, error) {
 	hooks, _ := doc["hooks"].(map[string]any)
 	cfg, _ := readFile(p.join(".codex", "config.toml"))
 	var out []CodexHook
-	for _, event := range []string{"SessionStart", "UserPromptSubmit"} {
+	for _, event := range []string{"SessionStart", "UserPromptSubmit", "PermissionRequest", "Stop"} {
 		entries, _ := hooks[event].([]any)
 		for g, e := range entries {
 			for h, hk := range hooksOf(e) {
@@ -46,7 +47,7 @@ func CodexHooks(home string) ([]CodexHook, error) {
 					continue
 				}
 				key := fmt.Sprintf("%s:%s:%d:%d", path, snakeCase(event), g, h)
-				out = append(out, CodexHook{Event: event, Key: key, Trusted: tomlTableHas(cfg, `hooks.state."`+key+`"`, "trusted_hash")})
+				out = append(out, CodexHook{Event: event, Key: key, Trusted: tomlTableHas(cfg, `hooks.state."`+key+`"`, "trusted_hash"), Sound: isSoundHook(hk)})
 			}
 		}
 	}

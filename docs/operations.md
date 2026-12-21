@@ -29,6 +29,7 @@ A token, key or secret was in a message, a log or a screenshot. Run one command,
 you deploy from, in your own terminal:
 
     aivoicebus incident shared              # the mesh's shared token
+    aivoicebus incident node                # the nodes' replication token
     aivoicebus incident machine laptop-a    # the machine token of laptop-a
     aivoicebus incident observer            # the dashboard's read-only token
     aivoicebus incident secret github       # a credential saved with `aivoicebus secret save github`
@@ -38,12 +39,14 @@ you deploy from, in your own terminal:
 By default it only **plans**, and changes nothing: it shows
 
 1. how the credential is revoked or rotated, the deploy script it runs and that script's dry run
-   (`deploy/rotate-token.sh add` then `promote` for the shared token, `deploy/machine-token.sh
+   (`deploy/rotate-token.sh add` then `promote` for the shared token, `deploy/node-token.sh rotate`
+   then `drop-old` for the nodes' replication token, `deploy/machine-token.sh
    revoke HOST` for a machine token), or, marked `[you]`, what only you can do (revoke a saved
    secret where it was issued; the observer token is re-made with `deploy/install.sh
    --gen-observer-token` and a full install);
 2. the messages that held it: those you named, and every message on the nodes whose text holds
-   the credential's value (searched with the shared token, never printed);
+   the credential's value (searched with this machine's token, or, when that one may not take the
+   whole log, a machine token, with the observer token kept beside it; never printed);
 3. who read them and when (the nodes' receipts: reader, time, how it reached them; who took it as
    a task; replies) and what this machine's audit log says about them;
 4. that the incident is written to the audit log.
@@ -51,7 +54,8 @@ By default it only **plans**, and changes nothing: it shows
 `aivoicebus incident ... --apply` does it, after you type `incident` at the prompt: the credential
 **first** (it stops at the first script that fails, and then retracts nothing: a retraction
 notice about a credential that still works only points at it), then each message is retracted as
-a leak (as its sender, with the shared token, when another machine sent it; the nodes tell every
+a leak (as its sender, with the shared token, when another machine sent it; on a mesh that retired
+its shared token only the sending machine can retract it, and the plan says so; the nodes tell every
 session that read it at its next inbox read), then the audit entry (`aivoicebus audit`:
 `incident-start` and `incident`, with what was done and what was not). A saved secret's copy on
 this machine is removed. `--apply` refuses in an agent's session (`AIVOICEBUS_AGENT`, or an agent
@@ -179,6 +183,14 @@ Message ids are the ten lowercase hex digits `aivoicebus send` makes. `/v1/send`
 hand-chosen id in uppercase hex, but such a message cannot be retracted: no consumer would
 recognise a claim on it, so the route answers 400 instead of writing one.
 
+An id another message already holds is a 409 (`X-Aivoicebus-Refused: id_taken`, `aivoicebus_refused_total{reason="id_taken"}`,
+one line in the node's log), and nothing is stored; the same message again (same sender, target, reply, kind, priority
+and text) is the one held, as before. Rolling out needs no order: a client of this release draws a new id and sends again on that
+refusal, and on an old node's 200 with someone else's message; an older client shows the refusal's words and does not retry; an older node
+keeps answering a collision with the held message. The records themselves are unchanged (`internal/msg/testdata` is untouched), so replication, the
+feed and the dashboard see nothing new. Where two nodes each took one of two messages with a shared id before replicating,
+each keeps the one it applied first, and `two different messages share the id` in the node's log names both senders.
+
 **Allowance.** 60 retractions an hour, separate from the 20 sends an hour, kept per exact claimed
 `by` (not per machine or per token), per node, in memory: a restart forgets it, and the nodes do not
 share it. It is counted only when a retraction is actually written: refusals, repeats (`already`)
@@ -217,7 +229,10 @@ tombstone says it may have held a credential, and the CLI prints how many other 
 still shows the text is on a release that predates retraction (`aivoicebus mesh`). (4) Remember the text is
 still in the logs, exports and the dashboard's archive: that is why step 1 is the real fix, and why the
 node refuses to store a message that looks like a credential in the first place
-(`aivoicebus_secrets_refused_total`).
+(`aivoicebus_secrets_refused_total`, which also counts a pipe link with its key and an approver signature
+pasted into a message). `aivoicebus_approvals_refused_total` counts replies to an approval request that
+could not be the person's signed decision (an agent writing "approve"): a rising number means an agent
+believes it can approve; the request is in the person's queue (`aivoicebus answer`), not the agent's.
 
 **A session that is gone.** Retraction goes by machine, so a session that died (or a new one with
 another suffix) is not a problem: from a shell on the sender's machine, `aivoicebus retract <id>`
@@ -248,6 +263,27 @@ command is in [reference.md](reference.md#correcting-a-message-amend).
 - **Undoing it.** `retract` the new message: the original is delivered again to sessions that have not read either, and
   those that read the amendment were told it replaced something and then that it was withdrawn.
 - **Cost.** Nothing while no amendment is in the log (one length check per read); each claim is one ack record.
+## The test lane (tests that reach nobody else)
+
+Agents test the mesh with real messages; the lane is where those messages go instead (the feature `testlane` in `/v1/health`;
+[reference.md](reference.md#the-test-lane-tests-that-reach-nobody-else)). What an operator needs to know:
+
+- **Nothing to configure on a node.** A node of this release hides test messages from every read that does not ask for them, leaves them
+  out of `/v1/health`, `/metrics` and the viewer, gives their sends rate-limit buckets of their own, and purges them. Rolling out: send
+  `--test` only works once **every** node a client reaches advertises `testlane` (`aivoicebus mesh` lists the features), so update all
+  nodes first; until then `send --test` is refused with the name of the node that predates it, and `selftest` falls back to its old probe.
+- **The purge rewrites `log.jsonl`.** About ten minutes after a test message was sent, the next read or send replaces its record by a stub in
+  memory; the file is rewritten (to `log.jsonl.purge`, synced, renamed over the log) at most every five minutes and only when a
+  test message has expired, under the store's lock. The rewrite copies every other line byte for byte, so the cost is one pass over the
+  log; a node with a very large log pays it once per burst of tests, not per message. A failure is logged
+  (`could not drop the bodies of purged test messages from the log`) and retried; the bodies are already out of every read and out of `/v1/sync`.
+  A leftover `log.jsonl.purge` after a crash is overwritten by the next rewrite. A node that was down while a test message expired purges at its next start.
+- **A test message is not in a backup's words.** `aivoicebus export` writes the stub, so a restore keeps the numbering and none of the test traffic. A
+  backup that copies the data directory holds the bodies until the next rewrite.
+- **Statistics do not move for tests.** If a message count looks short against the number of sends, the lane is the difference: `aivoicebus selftest --worker HOST`
+  and agents' `send --test` leave stubs in the log, not statistics.
+- **Opting a worker in** is `aivoicebus worker install --agent ... --test-lane` (or `worker --test-lane`): it reads the lane and answers a test task by a built-in
+  step, never with its command, so a test costs no tokens and runs nothing. A worker that did not opt in is not touched by any test message.
 
 ## Releasing and rolling out
 
@@ -295,14 +331,27 @@ dashboard's `AIVOICEBUS_URL`, and a re-signed node list so machines learn the no
 
 ## Tokens
 
-Three kinds, all in each node's token file (`/etc/aivoicebus/token`, one per line). Every
-script that changes tokens first checks that *every* node answers ssh and refuses to start
+Four kinds. Three are lines of each node's token file (`/etc/aivoicebus/token`, one per line); the
+observer token has a file of its own:
+
+    longrandomtoken              the shared token: unrestricted (any number of them, to rotate)
+    ~backup:longrandomtoken      a named unrestricted token, told apart in metrics
+    laptop-a:longrandomtoken     laptop-a's machine token: it may only act as laptop-a/...
+    +node:longrandomtoken        the replication token: what the nodes show each other, good for nothing else
+
+A node's file must hold a replication token or an unrestricted one, or it would have nothing to
+show its peers, and it refuses to start. With a replication token it needs no unrestricted token
+at all: see "Retiring the shared token" below.
+
+Every script that changes tokens first checks that *every* node answers ssh and refuses to start
 otherwise (a node left on the old token would be cut off, and a revoke that skipped a node
 would claim a token is gone while it still works), and checks the token it is about to push
 really is the shared one: a machine token, or a stale file on another admin's machine, is
 refused. Each node must come back with its peer links up before the next is touched.
 
-- **Shared**: what every machine uses today. Rotate it without a flag day:
+- **Shared**: unrestricted. Its holder can send, acknowledge and retract as any machine, read any
+  inbox and take the whole log, so it is the one to get rid of ("Retiring the shared token").
+  Until then, rotate it without a flag day:
 
       deploy/rotate-token.sh status
       deploy/rotate-token.sh add --apply       # nodes accept the old and a new token
@@ -332,10 +381,13 @@ refused. Each node must come back with its peer links up before the next is touc
   both ends ([reference.md](reference.md), "Machine tokens"). If nobody can approve on laptop-a (no
   terminal, approver key or notify URL), install refuses at once and says so; if `hand` runs out of
   time, it says whether nobody took the task, nobody approved it, or the install never answered.
-  Never put it on the machine you deploy
-  from. It cannot replicate, so keep one shared token for the nodes themselves. What it limits:
+  Never put it by hand on the machine you deploy
+  from while the mesh has a shared token (the scripts push that machine's token file to the nodes
+  as the shared one; `node-token.sh retire-shared` is what gives it its own). A machine token cannot
+  replicate: the nodes use the shared token between themselves, or their replication token. What it limits:
   sending, acknowledging and reading mail *as that machine only*, and the bulk replication
-  feed (`/v1/sync`, so `aivoicebus export` needs the shared or observer token). What it does not
+  feed (`/v1/sync`, so `aivoicebus export` needs the observer token, or the shared token on a mesh
+  that still has one). What it does not
   hide: like any agent token it can read a thread by id, the roster and health. If a machine is
   lost, `revoke` closes everything it could do as that machine; the board's contents were
   readable to it, as to any agent. `/v1/token` tells a script what kind of token it holds.
@@ -343,7 +395,79 @@ refused. Each node must come back with its peer links up before the next is touc
   token file) a node last saw act as that machine, and which kind sent its last message: the proof
   that a machine really switched to its own token. Each node knows only what reached it since it
   started, so ask them all (`aivoicebus token hand` does).
+- **Replication** (`+node:` lines; `deploy/node-token.sh`): the nodes' own. A node shows it to its
+  peers, and a node that is shown it answers `GET` on exactly what one node asks of another:
+  `/v1/sync` and `/v1/share/sync` (the two replication feeds), `/v1/share/chunk` (a sealed chunk a
+  version needs), `/v1/health`, `/v1/roster` (session gossip) and `/v1/token` (what kind of token
+  this is). Everything else answers `403`: send, ack, retract, inbox, thread, who, receipts, leases,
+  files, the rest of the shared spaces, release files, metrics. It acts as nobody, but it reads the
+  whole log, so it lives on the nodes and on the machine you deploy from
+  (`~/.config/aivoicebus/node-token`, mode 600) and is never given to a client; a message that
+  carries it is refused like one that carries any other token of the mesh. Replace it with
+  `deploy/node-token.sh rotate --apply` (every node takes the new and the old, and shows its peers
+  the new one), then `drop-old --apply`.
 - **Observer**: read-only, for the dashboard and exporters ([observer.md](observer.md)).
+
+### Retiring the shared token
+
+While the nodes needed an unrestricted token to reach each other, a secret that lets its holder
+be anyone had to sit on every node for ever. With a replication token it does not. Which token a
+node shows a peer: its replication token first; if the peer refuses it (it does not hold it yet,
+or it runs a release from before replication tokens), the first unrestricted token, exactly as
+before; and the replication token again every 30 seconds until the peer takes it. So nothing
+below has a moment in which two nodes cannot talk, and the order is what keeps it that way:
+
+1. **Upgrade every node** to a release that knows replication tokens (`deploy/rollout.sh`; `aivoicebus
+   mesh` lists `replication-token` among each node's features). Do this first: an older node does
+   not reject a `+node:` line, it reads it as the machine token of a machine named `+node`. It
+   starts, keeps replicating with the shared token, and refuses that token the feed, so nothing
+   breaks, but the token is then a (useless) machine token there instead of a replication token.
+   `node-token.sh add` refuses while a node does not advertise the feature.
+2. **Give every node the replication token**: `deploy/node-token.sh add --apply`. It makes
+   `~/.config/aivoicebus/node-token`, rewrites each node's token file with the `+node:` line beside
+   what it has and restarts the nodes one at a time. By hand: add the same `+node:TOKEN` line to
+   every node's `/etc/aivoicebus/token` and restart each (`openssl rand -hex 24` makes the token).
+3. **Confirm**: `aivoicebus mesh` shows every peer link up, and `deploy/node-token.sh status` shows
+   every link *on the replication token* (`/v1/health` says it per link: `"auth":"replication"`).
+   "Up" alone is not enough: a node whose file lacks the line stays up on the shared token, and
+   would lose its peers the moment that goes.
+4. **Move the last client off the shared token**: every machine gets its own
+   (`deploy/machine-token.sh add HOST --apply`, then `aivoicebus token hand HOST`), the machine you
+   deploy from included (`machine-token.sh add <this machine> --apply`; no hand-over, step 5 installs it).
+   `aivoicebus token report --retire` names who is left, machines and nodes.
+5. **Retire it**: `deploy/node-token.sh retire-shared <this machine> --apply` (a dry run without
+   `--apply`). It runs `token report --retire --check` and refuses while a machine heard from in
+   the last 7 days is on the shared token or not proven, a node does not answer, or a node link is
+   down or not on the replication token. Then each node gets a token file with no unrestricted
+   token (the replication token and the machine tokens), one node at a time, each checked with its
+   peer links up; when every node reports `"shared_tokens":0` and refuses the old token, this
+   machine's `~/.config/aivoicebus/token` becomes its own machine token and
+   `~/.config/aivoicebus/shared-token-retired` marks the mesh for the other scripts. A run that
+   stops half way is safe (the nodes done refuse the shared token, the others still take it, all
+   replicate with the replication token) and is finished by running it again.
+
+During steps 2 to 4 a node that still falls back to the shared token for a peer offers that peer
+its replication token twice a minute, and a peer that does not hold it counts each offer as an
+unauthorized request (`aivoicebus_unauthorized_total`): expected until the peer has the line.
+
+Afterwards:
+
+- `/v1/health` reports `"shared_tokens":0` on every node, `aivoicebus token report` says there is
+  nothing to rotate, and `deploy/rotate-token.sh` refuses (there is no shared token; the token file
+  on this machine is its own).
+- A new machine gets a machine token: `deploy/machine-token.sh add HOST --apply`, then
+  `deploy/make-client-bundle.sh HOST` (a bundle without a host is refused: it would carry this
+  machine's token).
+- Reading the whole log takes the observer token: `AIVOICEBUS_TOKEN_FILE=~/.config/aivoicebus/observer-token
+  aivoicebus export --out board.jsonl`. `aivoicebus incident` does that by itself for its search.
+- Nothing can act for another machine any more, which is the point, and it costs two operator
+  shortcuts: `aivoicebus retract --as` (retracting another machine's message) and, with it, the
+  leak retraction `incident --apply` does for messages another machine sent. Retract on the machine
+  that sent the message.
+- **Do not roll a node back to a release from before replication tokens.** It refuses a token file
+  with no unrestricted token and does not start (`rollout.sh` then restores the newer binary). To
+  go back that far, bring a shared token back first: remove `shared-token-retired`, put a new
+  token in `~/.config/aivoicebus/token`, and `AIVOICEBUS_FORCE_TOKEN=1 deploy/install.sh --apply --tokens-only`.
 
 ## Backup and restore
 
@@ -413,7 +537,7 @@ installs that second hook; `aivoicebus doctor` reports a half-installed set.
 `scripts/lab.sh` runs the real deploy scripts against four sandboxed nodes running the real
 binary (fake ssh, scp and systemctl map each alias to a directory) and then drives the real
 CLI, hook and MCP server at them: replication, a frozen node, a lost disk, backup and
-restore, token rotation, machine tokens, rollouts of a good, a broken, a crash-looping and a
+restore, token rotation, machine tokens, the replication token and retiring the shared token, rollouts of a good, a broken, a crash-looping and a
 mislabelled release, adding a node, and the refusals (a node down, the wrong token, a revoke
 that fails half way and is finished by running it again), and the release tooling: signing from
 the binaries' stamp at their commit, the release lock (two rollouts at once, a killed one, a

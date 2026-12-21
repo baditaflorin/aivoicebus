@@ -9,18 +9,24 @@
 # <host> is the machine part of its identity (`aivoicebus whoami` shows host/agent; the host is
 # what comes before the slash, e.g. laptop-a). The token may only send, acknowledge and
 # read mail AS that host: with it nobody can speak as another machine, and losing the machine
-# means revoking one token, not re-keying everyone. It can still read the replication feed and
-# the roster, like any agent token; the observer token is the read-only one.
+# means revoking one token, not re-keying everyone. It does not hide the board: like any agent
+# token it can still read a thread by its id, the roster and health. What it may NOT take is the
+# bulk replication feed (/v1/sync: every record at once; an export needs the observer token, or
+# the shared token on a mesh that still has one). The observer token is the read-only one.
 #
 # The token is written to ~/.config/aivoicebus/machine-tokens/<host> (mode 600) and never printed.
 # Hand it over with `aivoicebus token hand <host>`: it sends <host> a task, a session there runs
 # `aivoicebus token install ID`, the person there approves, and the token goes over as a one-time,
 # end-to-end-encrypted file; install checks it is <host>'s own before it replaces that machine's
 # ~/.config/aivoicebus/token, and hand reports success only when the nodes saw <host> answer with
-# it (docs/reference.md, "Machine tokens"). NEVER put it on the machine you deploy from, whose
-# ~/.config/aivoicebus/token must stay the shared token. deploy/install.sh adds every file in that directory to each node's token file, so the
-# tokens survive a re-install. Nodes use the shared token between themselves; a machine token
-# cannot replicate, so keep at least one shared token (deploy/rotate-token.sh rotates it).
+# it (docs/reference.md, "Machine tokens"). NEVER put it by hand on the machine you deploy from:
+# while the mesh has a shared token, ~/.config/aivoicebus/token there must stay the shared token
+# (the scripts push it to the nodes). deploy/install.sh adds every file in that directory to each
+# node's token file, so the tokens survive a re-install. A machine token cannot replicate: the
+# nodes reach each other with the shared token, or with their own replication token
+# (deploy/node-token.sh add). With that one in place the shared token can be retired for good
+# (deploy/node-token.sh retire-shared, which also gives the machine you deploy from its own
+# machine token); until then deploy/rotate-token.sh rotates it.
 #
 # Every node must be reachable before add or revoke starts: a revoke that skipped a node would
 # say "revoked" while that node still accepts the token. Both are safe to re-run after a failure.

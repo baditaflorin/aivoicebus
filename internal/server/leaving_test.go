@@ -95,7 +95,7 @@ func TestALeavingNodeRefusesClientWritesAndStillFeedsItsPeers(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { other.Close() })
-	if n, _, err := pullShares(other, leaving.URL, shTokA, io.Discard); err != nil || n == 0 {
+	if n, _, err := pullShares(other, leaving.URL, NewPeerAuth(shTokA), io.Discard); err != nil || n == 0 {
 		t.Errorf("a peer pulls the shared space from it: %d %v", n, err)
 	}
 	if code, _, _ := call(http.MethodGet, "/v1/inbox?me=desk/claude.d1&peek=1", ""); code != 200 {

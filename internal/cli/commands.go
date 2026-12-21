@@ -121,9 +121,10 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 	prio := fs.String("prio", "", strings.Join(msg.PrioNames(), " | ")+" (default ask, or fyi when the text says FYI/DONE/no action needed and asks nothing): fyi is only counted at session start, urgent is shown first")
 	kind := fs.String("kind", "", strings.Join(msg.KindNames(), " | ")+": a question to several sessions stops being delivered once someone answers it (an answer needs --re)")
 	ttl := fs.String("ttl", "", "how long the message stays relevant, e.g. 90m, 2h, 3d; expired messages are not delivered. Default: 1d for fyi and 3d otherwise when it can reach several sessions, never for one session")
-	queue := fs.Bool("queue", false, "send a selector message even if no session seen in the last 24h matches it, or one to a session not seen for 30m (it waits for one that starts later)")
+	queue := fs.Bool("queue", false, "send a selector message even if none of the sessions it matches was seen in the last 30m (none in 24h: it waits for one that starts later), or one to a session not seen for 30m; with a session named without its machine (claude.f324), keep it for the one session of that name when it is not live")
+	readWithin := fs.Duration("read-within", outbox.ReadWithin, "warn (it still sends) when the one session named has read nothing for longer than this, naming who else is live in its repo or the repo's owner; 0: never")
 	dry := fs.Bool("dry-run", false, "check the message and say who it would reach and what it would cost, without sending")
-	force := fs.Bool("force", false, "send despite the guardrails (urgent to many sessions, a long body to many sessions, one session not seen for 30m)")
+	force := fs.Bool("force", false, "send despite the guardrails (urgent to many sessions, a long body to many sessions, one session not seen for 30m, a selector none of whose sessions was)")
 	file := fs.String("file", "", "send a file: it is encrypted here, held for 5 minutes (read once) by the pipe or by a node (--via), and the message carries the link; the reader runs: aivoicebus get ID")
 	via := fs.String("via", "", "with --file: pipe (the pipe server, default) or node (this mesh's own nodes hold it); default $AIVOICEBUS_FILE_VIA, else pipe")
 	tail := fs.String("tail", "", "point at a live log held by tail server: a stream name, or the word new for a fresh one; feed it with: cmd | aivoicebus tail push --stream NAME")
@@ -132,6 +133,9 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 	wait := fs.Bool("wait", false, "with --file: wait up to 5 minutes and say whether it was read")
 	var metas metaFlag
 	fs.Var(&metas, "meta", "with --file: seal a key=value inside the file's encrypted payload for the reader (repeatable; any keys: it is open data the reader may use or ignore; the file name, size and sha256 are sealed with it)")
+	doneWhen := fs.String("done-when", "", "a condition the receiving machine checks by itself, with no network and no model: when it is true the message is settled there and costs its readers nothing. release>=X.Y.Z (the installed release), has:FACT (as who --has), file:~/PATH (exists), service:LABEL (a launchd/systemd unit is loaded)")
+	wantKey := fs.String("key", "", "name what this message is for (letters, digits . _ : @ -): a later message with the same key to the same target from this machine replaces it, for every session that has not read it (update-0own)")
+	supersedes := fs.String("supersedes", "", "the id of an earlier message this machine sent, which this one replaces: sessions that have not read it are shown only this one")
 	asJSON := fs.Bool("json", false, "print the result as JSON")
 	private := fs.Bool("private", false, "seal the text to the recipient machine's key: nodes and every other reader see only that a private message went there (one machine or session, not a selector or all)")
 	deadline := fs.Duration("deadline", 0, "start a conversation that closes this long after it starts (e.g. 1h): the nodes refuse later messages in it, an [end] always goes")
@@ -139,13 +143,22 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 	budgetChars := fs.Int("budget-chars", 0, "start a conversation that holds at most this many characters of messages in all: the nodes refuse a message that would pass it, an [end] always goes; bounds what it costs")
 	waitReply := fs.Duration("wait-reply", 0, "after sending, wait this long (e.g. 10m) for the answer in the thread and print it: two agents can go back and forth without anyone relaying (exit 6 if nothing came)")
 	quietAfter := fs.Duration("quiet-after", tasks.QuietAfter, "with a task and --wait-reply: say so once when the session that took it says nothing (no progress, answer or end) this long, and with --fallback give it to the next machine; 0: never")
+	var df deadlineFlags
+	fs.DurationVar(&df.replyBy, "reply-by", 0, "wait this long (up to 24h) for a reply, then say whether anyone read the message: read by 0 of 1 is exit 8 (silence is not consent), a reply is exit 1, read and no reply is exit 0; ends early on a reply")
+	fs.StringVar(&df.needBy, "need-by", "", "--reply-by as a time: 15:40Z (UTC), 15:40 (this machine's clock) or 2026-10-22T15:40:00Z")
+	fs.DurationVar(&df.until, "until", 0, "with a task (the offer): wait up to this long (1m to 24h) for someone to take it; untaken, its ttl is this so the nodes stop delivering it, and the command says it is not being done (exit 3)")
+	fs.StringVar(&df.escalate, "escalate", "", "with --reply-by, when nobody read it by the deadline: machine (an urgent reminder to the live sessions on its machine), person (ask-human), or machine,person in turn")
+	fs.DurationVar(&df.escWait, "escalate-wait", 10*time.Minute, "with --escalate person: how long to wait for the person's answer (0: ask and return)")
+	fs.BoolVar(&df.detach, "detach", false, "with a deadline: send, remember it and return at once; watch reports it when it passes, status ID shows it any time")
 	ackIt := new(bool)
 	end := new(bool)
 	if reply {
 		ackIt = fs.Bool("ack", false, "mark the message replied to as read once the reply is sent")
 		end = fs.Bool("end", false, "this reply closes the conversation: the other side's wait stops, and nobody needs to answer it")
 	}
+	orSuccessor := fs.Bool("or-successor", reply, "if the session named is gone for 15 minutes with this unread, the nodes hand it to the session that replaces it (the newest live one on its machine with the same tool and repo, or one that claims its role): for one exact session, a note, a question or an answer. On for a reply (--or-successor=false keeps it for the session named), off for send")
 	trustRole := fs.Bool("trust-role", false, "use a role alias (@build) that nobody pinned and one session claims; never for urgent or file/log sends. Better: aivoicebus role pin build 'host/claude.*'")
+	test := fs.Bool("test", false, "send in the test lane: it reaches only sessions that opted in (AIVOICEBUS_TEST=1), is never put into a hook's context or a replay, is left out of stats, view and export, lives at most 10 minutes and is purged; a reply to a test message is one already. Read the answers with inbox --test")
 	if err := parseFlags(fs, args, s); err != nil {
 		return err
 	}
@@ -154,6 +167,11 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 		return err
 	}
 	body := strings.Join(words, " ")
+	succSaid := false // --or-successor was typed, not only on by default
+	fs.Visit(func(f *flag.Flag) { succSaid = succSaid || f.Name == "or-successor" })
+	if succSaid && *orSuccessor && (*file != "" || *tail != "" || *test) {
+		return outbox.Usagef("--or-successor does not combine with --file, --tail or --test (a file lives five minutes and a test ten): run it again without it")
+	}
 	if len(metas.m) > 0 && *file == "" {
 		return outbox.Usagef("--meta goes with --file: it is sealed inside the file's payload")
 	}
@@ -175,6 +193,34 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 	if *quietAfter < 0 || (*quietAfter > 0 && *quietAfter < time.Second) {
 		return outbox.Usagef("--quiet-after is at least 1s, or 0 for never")
 	}
+	if *readWithin < 0 {
+		return outbox.Usagef("--read-within is a duration such as 2h, or 0 for never")
+	}
+	if !authored && (len(moves) == 0 || !moves[0].ask) { // the tool's own messages; ask chose its target as a person would
+		*readWithin = 0
+	}
+	dl, err := parseDeadline(df, *kind, time.Now())
+	if err != nil {
+		return err
+	}
+	ttlText := *ttl
+	if dl != nil {
+		switch {
+		case *waitReply > 0 || ws.state != "":
+			return outbox.Usagef("a deadline and --wait-reply or --wait-state are ways to wait: use one")
+		case len(moves) > 0:
+			return outbox.Usagef("--fallback and ask have their own claim window: leave the deadline out")
+		case *file != "" || *tail != "":
+			return outbox.Usagef("a deadline does not combine with --file or --tail: send the message, then watch it with `aivoicebus status ID`")
+		case *test:
+			return outbox.Usagef("a deadline does not combine with --test: a test message lives at most 10 minutes")
+		case *end:
+			return outbox.Usagef("--end closes the conversation, so there is nothing to wait for")
+		}
+		if ttlText, err = deadlineTTL(*ttl, dl); err != nil {
+			return err
+		}
+	}
 	var fallbacks []string
 	claimWithin := new(time.Duration)
 	if len(moves) > 0 {
@@ -189,6 +235,9 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 		case *private || *file != "" || *tail != "":
 			return outbox.Usagef("--fallback does not combine with --private, --file or --tail")
 		}
+	}
+	if *private && (*doneWhen != "" || *wantKey != "" || *supersedes != "") {
+		return outbox.Usagef("--done-when, --key and --supersedes do not combine with --private: a node and the receiving machine read them before they open the text; send it without --private, or without them")
 	}
 	if *private && (*file != "" || *tail != "") {
 		return outbox.Usagef("--private does not combine with --file or --tail: a file is already encrypted on this machine")
@@ -207,8 +256,11 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 		if ws.state != "" {
 			return outbox.Usagef("--wait-state does not combine with --file or --tail: send it, then aivoicebus state ID --wait-state %s", ws.state)
 		}
+		if err := ownerTarget(c, to, kind, &body, *prio, true, s); err != nil {
+			return err
+		}
 		return sendAttachment(c, outbox.Request{To: *to, Re: *re, Thread: *thread, Prio: *prio, TTL: *ttl, Kind: *kind,
-			Queue: *queue, Force: *force, Body: body, TrustRole: *trustRole, Authored: authored}, sendOpts{file: *file, tail: *tail, via: *via, openLink: *openLink, meta: metas.m, keep: *keep, wait: *wait, dry: *dry, waitReply: *waitReply}, s)
+			Queue: *queue, Force: *force, Body: body, TrustRole: *trustRole, Authored: authored, ReadWithin: *readWithin, Test: *test}, sendOpts{file: *file, tail: *tail, via: *via, openLink: *openLink, meta: metas.m, keep: *keep, wait: *wait, dry: *dry, waitReply: *waitReply}, s)
 	}
 	if body == "" || body == "-" {
 		b, _ := io.ReadAll(s.In)
@@ -223,11 +275,20 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 	if err != nil {
 		return err
 	}
+	if err := ownerTarget(c, to, kind, &body, *prio, false, s); err != nil {
+		return err
+	}
 	plan, err := outbox.Prepare(c, outbox.Request{To: *to, Body: body, Re: *re, Thread: *thread, Prio: *prio,
-		TTL: *ttl, Kind: *kind, Queue: *queue, Force: *force, TrustRole: *trustRole, TargetSaid: inferred, MaxTurns: *maxTurns, Deadline: *deadline, BudgetChars: *budgetChars,
-		Authored: authored}, s.Err)
+		TTL: ttlText, Kind: *kind, Queue: *queue, Force: *force, TrustRole: *trustRole, TargetSaid: inferred, MaxTurns: *maxTurns, Deadline: *deadline, BudgetChars: *budgetChars,
+		Authored: authored, ReadWithin: *readWithin, Test: *test, Successor: *orSuccessor && authored, SuccessorAsked: succSaid && *orSuccessor,
+		Wants: msg.Wants{DoneWhen: *doneWhen, Key: *wantKey, Supersedes: *supersedes}}, s.Err)
 	if err != nil {
 		return err
+	}
+	if plan.Msg.IsTest() && (*waitReply > 0 || ws.state != "") && !*dry { // the answer is a test message too: only a session that opted in can read it
+		if err := laneFor(c); err != nil {
+			return err
+		}
 	}
 	if *private {
 		if to := plan.Msg.To; to == "all" || strings.HasPrefix(to, "@") || strings.HasPrefix(to, "*/") {
@@ -243,11 +304,26 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 		}
 		plan.Msg.Body = sealed
 	}
+	if dl != nil && slices.Contains(dl.escalate, stepMachine) && !namesOneMachine(plan.Msg.To) {
+		return outbox.Usagef("--escalate machine needs a target on one machine (a machine, one of its sessions or tools), and %s reaches several: name one, or use --escalate person", view.Name(plan.Msg.To, msg.MaxIdentity))
+	}
+	if dl != nil {
+		if h, err := c.Health(); err == nil && !h.Has(msg.FeatureReceipts) {
+			return fmt.Errorf("nothing was sent: the node runs %s, which cannot report who read a message (it needs 0.4.0), so a deadline could never be judged; `aivoicebus mesh` shows what each node runs", view.OneLine(h.Version, 20))
+		}
+	}
 	if *dry {
+		dlLine := ""
+		if dl != nil {
+			dlLine = dl.describe(time.Now())
+		}
 		if *asJSON {
-			return writeJSON(s.Out, planView(plan))
+			return writeJSON(s.Out, planView(plan, dlLine))
 		}
 		plan.Describe(s.Out)
+		if dlLine != "" {
+			fmt.Fprintln(s.Out, "deadline: "+dlLine)
+		}
 		return nil
 	}
 	if inferred {
@@ -280,7 +356,7 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 	if *ackIt && plan.Msg.Re != "" { // the reply is out: its message is handled
 		_ = c.AckVia(plan.Msg.Re, identity.Me(), msg.ViaCLI, 0)
 	}
-	if *asJSON && *waitReply == 0 && ws.state == "" {
+	if *asJSON && *waitReply == 0 && ws.state == "" && dl == nil {
 		return writeJSON(s.Out, sentView{ID: out.ID, Thread: out.Thread, To: view.Name(out.To, msg.MaxIdentity), Re: out.Re, Reach: reachOf(plan), Notes: append([]string{}, plan.Notes...)})
 	}
 	sentOut := s.Out
@@ -302,6 +378,13 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 	fmt.Fprintln(s.Err, "undo: aivoicebus retract "+out.ID) // on stderr with the notes: stdout stays one line a script can read the id from
 	if len(plan.Suspect) > 0 {
 		fmt.Fprintln(s.Err, "if that went out: aivoicebus retract --leak "+out.ID)
+	}
+	if dl != nil {
+		said := body
+		if *private {
+			said = ""
+		}
+		return runDeadline(c, dl, plan, said, out, *asJSON, s)
 	}
 	if ws.state != "" {
 		return waitForState(c, identity.Me(), out.ID, ws, *asJSON, "", s)
@@ -563,8 +646,10 @@ func inbox(args []string, s Streams) error {
 	fs := newFlagSet("inbox")
 	all := fs.Bool("all", false, "include already-acked")
 	ack := fs.Bool("ack", false, "mark shown messages as read")
+	full := fs.Bool("full", false, "show each message whole (the default is one line each: id, sender, age, target, tags and the first 160 characters; `thread ID` reads one in full)")
 	watch := fs.Duration("watch", 0, "poll interval (e.g. 20s); 0 = once")
 	asJSON := fs.Bool("json", false, "print the messages as a JSON array (with --watch: one compact array per poll that has any)")
+	test := fs.Bool("test", false, "also read the test lane (needs AIVOICEBUS_TEST=1): the test messages sent to this session, which no other read shows")
 	if err := parseFlags(fs, args, s); err != nil {
 		return err
 	}
@@ -573,6 +658,11 @@ func inbox(args []string, s Streams) error {
 		return err
 	}
 	c.Labels = identity.Labels("")
+	if *test {
+		if err := laneFor(c); err != nil {
+			return err
+		}
+	}
 	for {
 		me := identity.Me()
 		ms, err := c.Inbox(me, *all)
@@ -586,7 +676,12 @@ func inbox(args []string, s Streams) error {
 		}
 		if len(ms) > 0 {
 			if !*asJSON {
-				view.ForAgent(s.Out, ms, 0)
+				if *full {
+					view.ForAgent(s.Out, ms, 0)
+				} else {
+					view.Compact(s.Out, ms, view.CompactBody, "read: aivoicebus thread ID", "whole bodies: aivoicebus inbox --full")
+				}
+				view.OfferLines(s.Out, ms)
 			}
 			if *ack {
 				for _, m := range ms {
@@ -599,7 +694,7 @@ func inbox(args []string, s Streams) error {
 		}
 		if *watch == 0 {
 			if len(ms) == 0 && !*asJSON {
-				fmt.Fprintln(s.Out, "(no unread messages)")
+				fmt.Fprintln(s.Out, view.StyleOf(s.Out).Dim("(no unread messages)"))
 			}
 			return nil
 		}
@@ -641,6 +736,7 @@ func thread(args []string, s Streams) error {
 	digest := fs.Bool("digest", false, "the thread in a few lines: who took part, the task's state, each side's last word, open or ended")
 	stale := fs.Bool("close-stale", false, "end a conversation nobody has written in for --stale-after, with a summary (only its sender or the user; never done on its own)")
 	staleAfter := fs.Duration("stale-after", 30*time.Minute, "with --close-stale: how long without a message makes a conversation stale")
+	test := fs.Bool("test", false, "read the test lane too (needs AIVOICEBUS_TEST=1): a thread of test messages is shown by no other read")
 	if err := parseFlags(fs, args, s); err != nil {
 		return err
 	}
@@ -663,6 +759,12 @@ func thread(args []string, s Streams) error {
 	c, err := client.FromEnv()
 	if err != nil {
 		return err
+	}
+	if *test {
+		c.Labels = identity.Labels("")
+		if err := laneFor(c); err != nil {
+			return err
+		}
 	}
 	ids := outbox.NewIDResolver(c, identity.Me())
 	ids.Say = s.Err
@@ -740,7 +842,7 @@ func reachOf(p outbox.Plan) *int {
 }
 
 // planView is `send --dry-run --json`'s answer.
-func planView(p outbox.Plan) any {
+func planView(p outbox.Plan, deadline string) any {
 	m := p.Msg
 	return struct {
 		DryRun   bool     `json:"dry_run"`
@@ -755,8 +857,9 @@ func planView(p outbox.Plan) any {
 		Context  int      `json:"context_chars"`
 		Body     int      `json:"body_chars"`
 		Notes    []string `json:"notes"`
+		Deadline string   `json:"deadline,omitempty"`
 	}{true, view.Name(m.From, msg.MaxIdentity), view.Name(m.To, msg.MaxIdentity), m.Re, m.Priority(), m.Kind, m.TTL, int64(p.Expiry / time.Second), reachOf(p), p.Context,
-		utf8.RuneCountInString(m.Body), append([]string{}, p.Notes...)}
+		utf8.RuneCountInString(m.Body), append([]string{}, p.Notes...), deadline}
 }
 
 // who lists the sessions the answering node has heard from, with the labels
@@ -770,8 +873,19 @@ func who(args []string, s Streams) error {
 	all := fs.Bool("all", false, "include sessions not seen within --within")
 	asJSON := fs.Bool("json", false, "print the sessions as JSON (with --tools: the same list; the capabilities are in the labels)")
 	tools := fs.Bool("tools", false, "group the sessions by tool and repo instead of listing them")
+	has := fs.String("has", "", "which machines have a fact: "+strings.Join(msg.FactNames, ", "))
 	if err := parseFlags(fs, args, s); err != nil {
 		return err
+	}
+	var fact msg.FactQuery
+	if *has != "" {
+		if *tools {
+			return outbox.Usagef("--has and --tools do not go together: run aivoicebus who --has %s", *has)
+		}
+		var err error
+		if fact, err = msg.ParseFactQuery(*has); err != nil {
+			return outbox.Usagef("%v", err)
+		}
 	}
 	var span time.Duration
 	if !*all {
@@ -803,25 +917,27 @@ func who(args []string, s Streams) error {
 		return err
 	}
 	now := time.Now()
+	st := view.StyleOf(s.Out)
 	cutoff := now.Add(-span)
 	hidden, shown := 0, 0
 	rows := []msg.RosterEntry{} // what --json prints and --tools groups
-	show := func(me string, seen time.Time, labels msg.Labels, title string, listening bool) {
-		if !*all && seen.Before(cutoff) {
+	show := func(e msg.RosterEntry) {
+		if !*all && e.Seen.Before(cutoff) {
 			hidden++
 			return
 		}
 		shown++
-		if *asJSON || *tools {
-			rows = append(rows, msg.RosterEntry{Me: me, Seen: seen, Labels: labels, Title: title, Listening: listening})
+		e = msg.RosterEntry{Me: e.Me, Seen: e.Seen, Labels: e.Labels, Title: e.Title, Listening: e.Listening, Waits: e.Waits, LabelsAt: e.LabelsAt}
+		if *asJSON || *tools || *has != "" {
+			rows = append(rows, e)
 			return
 		}
-		line := view.Session(msg.RosterEntry{Me: me, Seen: seen, Labels: labels, Title: title, Listening: listening}, now)
-		if l := labels.String(); l != "" {
-			line += "  " + view.Name(l, 300)
+		line := view.SessionIn(e, now, st)
+		if l := e.Labels.String(); l != "" {
+			line += "  " + st.Dim(view.Name(l, 300))
 		}
-		if caps := msg.CapsOf(me, labels); len(caps) > 0 { // what task/ask --needs matches
-			line += "  can: " + view.Name(strings.Join(caps, " "), 300)
+		if caps := msg.CapsOf(e.Me, e.Labels); len(caps) > 0 { // what task/ask --needs matches
+			line += "  " + st.Dim("can: "+view.Name(strings.Join(caps, " "), 300))
 		}
 		fmt.Fprintln(s.Out, line)
 	}
@@ -831,25 +947,41 @@ func who(args []string, s Streams) error {
 	case err == nil:
 		for _, e := range roster {
 			if sel == nil || sel.Match(e.Labels) {
-				show(e.Me, e.Seen, e.Labels, e.Title, e.Listening)
+				show(e)
 			}
 		}
 	case client.IsNotFound(err):
 		// A node without a roster: list identities without labels.
-		if sel != nil {
-			return errors.New("this node does not report labels, so a selector cannot be previewed: ask the user to update the nodes")
+		if sel != nil || *has != "" {
+			return errors.New("this node does not report labels, so a selector cannot be previewed and facts cannot be read: ask the user to update the nodes")
 		}
 		w, err := c.Who()
 		if err != nil {
 			return err
 		}
 		for _, k := range slices.Sorted(maps.Keys(w)) {
-			show(k, w[k], nil, "", false)
+			show(msg.RosterEntry{Me: k, Seen: w[k]})
 		}
 	default:
 		return err
 	}
 
+	if *has != "" { // one answer per machine, not one line per session
+		answers := factAnswers(rows, fact)
+		if *asJSON {
+			return writeJSON(s.Out, struct {
+				Fact     string       `json:"fact"`
+				Machines []factAnswer `json:"machines"`
+				Hidden   int          `json:"hidden"` // sessions seen, but not within --within
+			}{fact.String(), answers, hidden})
+		}
+		recent := "in the last " + *within
+		if *all {
+			recent = "ever"
+		}
+		printFactAnswers(s.Out, fact, answers, now, recent)
+		return nil
+	}
 	switch {
 	case *asJSON:
 		type withCaps struct {
@@ -870,11 +1002,11 @@ func who(args []string, s Streams) error {
 	recent := "in the last " + *within
 	switch {
 	case sel != nil && shown == 0 && hidden == 0:
-		fmt.Fprintf(s.Out, "(no session this node knows of matches %s)\n", sel)
+		fmt.Fprintln(s.Out, st.Dim(fmt.Sprintf("(no session this node knows of matches %s)", sel)))
 	case sel != nil && shown == 0:
-		fmt.Fprintf(s.Out, "(no session seen %s matches %s; %d older one(s) hidden, --all shows them)\n", recent, sel, hidden)
+		fmt.Fprintln(s.Out, st.Dim(fmt.Sprintf("(no session seen %s matches %s; %d older one(s) hidden, --all shows them)", recent, sel, hidden)))
 	case hidden > 0:
-		fmt.Fprintf(s.Out, "(%d session(s) not seen %s hidden; --all shows them)\n", hidden, recent)
+		fmt.Fprintln(s.Out, st.Dim(fmt.Sprintf("(%d session(s) not seen %s hidden; --all shows them)", hidden, recent)))
 	}
 	return nil
 }

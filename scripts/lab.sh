@@ -35,6 +35,10 @@ export AIVOICEBUS_HEALTH_WAIT=12 AIVOICEBUS_VERIFY_WAIT=5 AIVOICEBUS_WATCH_INTER
 PORT=7777
 FAILED=0
 cleanup() {
+  if [ "$FAILED" = 1 ]; then # what a failing run leaves to look at: the flapping rollouts, and what each node said last
+    for f in "$LAB"/ro-f*.log; do [ ! -f "$f" ] || { echo "--- ${f##*/}, a flapping rollout:"; cat "$f"; }; done
+    for d in "$LAB"/nodes/*/; do echo "--- ${d%/}/var/serve.log, last lines:"; tail -n 12 "$d/var/serve.log" 2>/dev/null; done
+  fi
   for d in "$LAB"/nodes/*/; do
     [ -f "$d/run/pid" ] && { LAB_ROOT="${d%/}" systemctl stop aivoicebus 2>/dev/null; }
   done
@@ -68,8 +72,10 @@ build() { CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags="-s -w -X $P
 build 6.0.0 "$LAB/bins/old" && build 6.0.1 "$LAB/bins/new" && build 6.0.3 "$LAB/bins/real603" && build 6.0.5 "$LAB/bins/real605" && build 6.0.6 "$LAB/bins/real606" &&
   build 6.0.8 "$LAB/bins/real608" && build 6.0.9 "$LAB/bins/real609" && build 6.1.0 "$LAB/bins/real610" || { echo "build failed"; exit 1; }
 printf '#!/bin/sh\necho "this release is broken" >&2\nexit 1\n' >"$LAB/bins/broken"
-# a release that comes up and then keeps crashing: serves for 3s, dies, is restarted by the supervisor
-printf '#!/bin/sh\nif [ "$1" = version ]; then exec %s version; fi\n%s "$@" &\nP=$!\nsleep 3\nkill $P 2>/dev/null\nexit 1\n' "$LAB/bins/real603" "$LAB/bins/real603" >"$LAB/bins/flapping"
+# a release that comes up and then crashes: it serves until the lab touches $LAB/flap, then dies and the supervisor restarts it
+# (see flap_rollout). Not a life of fixed length from its start: how long a start takes depends on how busy the machine is, and
+# on a busy one the node was dead before it ever answered, or between two lives when the rollout looked at it.
+printf '#!/bin/sh\nif [ "$1" = version ]; then exec %s version; fi\n%s "$@" &\nP=$!\nwhile [ ! -e "%s" ] && kill -0 $P 2>/dev/null; do sleep 0.1; done\nrm -f "%s"\nkill $P 2>/dev/null\nexit 1\n' "$LAB/bins/real603" "$LAB/bins/real603" "$LAB/flap" "$LAB/flap" >"$LAB/bins/flapping"
 chmod +x "$LAB"/bins/*
 OLD="$LAB/bins/old"; NEW="$LAB/bins/new"
 echo "  built 6.0.0 and 6.0.1 and two that misbehave"
@@ -79,6 +85,26 @@ release_dir() { # release_dir <name> <version> <binary>
   cp "$3" "$d/aivoicebus-linux-amd64"; chmod +x "$d/aivoicebus-linux-amd64"
   printf '{\n  "version": "%s"\n}\n' "$2" >"$d/manifest.json"; echo lab >"$d/manifest.sig"
   echo "$d"
+}
+# on_release <n> <version>: node n runs that release and none of its peer links is down, which is what the rollout looks for
+# before it calls a node "already on" a release. Right after an install that takes a few seconds, more on a busy machine.
+on_release() {
+  local j; j=$(http "$TOKEN_FILE" "$(url "$1")/v1/health")
+  [ "$(grep -o '"version":"[^"]*"' <<<"$j" | head -1 | cut -d'"' -f4)" = "$2" ] && ! grep -q '"ok":false' <<<"$j"
+}
+# flap_rollout <release dir>: roll out the flapping release and, once the canary is soaking, make it crash, so the soak has a
+# restart to see however long the machine takes to start a node. Sets out and rc, as the plain rollouts do. Each call has a log
+# of its own: waiting for "soaking" in a log an earlier call left would find it at once, and the crash would come before the rollout.
+FLAPS=0
+flap_rollout() {
+  local wr log
+  FLAPS=$((FLAPS + 1)); log="$LAB/ro-f$FLAPS.log"
+  rm -f "$LAB/flap"
+  deploy/rollout.sh "$1" --unsigned --apply --soak 10 --expect 6.0.3 >"$log" 2>&1 &
+  wr=$!
+  eventually "the rollout reaches the canary's soak" 60 grep -q soaking "$log"
+  touch "$LAB/flap"
+  wait "$wr"; rc=$?; out=$(cat "$log")
 }
 
 # ---- the four nodes
@@ -125,7 +151,7 @@ section "messages replicate between real processes"
 M=$(AIVOICEBUS_ME=lab/sender AIVOICEBUS_URL="$(url 1)" AIVOICEBUS_TOKEN="$(tok)" "$NEW" send --to lab/reader --queue "hello from node 1" 2>&1)
 has "send to node 1 is accepted" "^sent " "$M"
 mesh_nodes() { AIVOICEBUS_URL="$ALLURLS" AIVOICEBUS_TOKEN="$(tok)" "$NEW" mesh --json 2>/dev/null; }
-eventually "node 4 serves it to the reader" 20 bash -c "AIVOICEBUS_ME=lab/reader AIVOICEBUS_URL='$(url 4)' AIVOICEBUS_TOKEN='$(tok)' '$NEW' inbox | grep -q 'hello from node 1'"
+eventually "node 4 serves it to the reader" 20 bash -c "AIVOICEBUS_ME=lab/reader AIVOICEBUS_URL='$(url 4)' AIVOICEBUS_TOKEN='$(tok)' '$NEW' inbox --full | grep -q 'hello from node 1'"
 same_records() { [ "$(records_of 1)" = "$(records_of 2)" ] && [ "$(records_of 2)" = "$(records_of 3)" ] && [ "$(records_of 3)" = "$(records_of 4)" ]; }
 eventually "every node holds the same number of records" 20 same_records
 
@@ -133,7 +159,7 @@ section "a sender takes a message back (retraction)"
 M=$(AIVOICEBUS_ME=lab/sender AIVOICEBUS_URL="$(url 1)" AIVOICEBUS_TOKEN="$(tok)" "$NEW" send --to lab/reader --queue "to be taken back" 2>&1)
 RID=$(printf '%s\n' "$M" | awk '/^sent /{print $2; exit}')
 has "the message is sent" "^sent " "$M"
-shows() { grep -q 'to be taken back' <<<"$(AIVOICEBUS_ME=lab/reader AIVOICEBUS_URL="$(url "$1")" AIVOICEBUS_TOKEN="$(tok)" "$NEW" inbox 2>&1)"; }
+shows() { grep -q 'to be taken back' <<<"$(AIVOICEBUS_ME=lab/reader AIVOICEBUS_URL="$(url "$1")" AIVOICEBUS_TOKEN="$(tok)" "$NEW" inbox --full 2>&1)"; }
 eventually "node 3 delivers it before the retraction" 20 shows 3
 acks_before=$(health_field 1 acks)
 out=$(http "$TOKEN_FILE" "$(url 1)/v1/retract" -X POST -d '{"id":"'"$RID"'","by":"lab/other"}')
@@ -153,7 +179,7 @@ has "a session on another machine is refused" ' 403$' "$out"
 section "a sender replaces a message with a corrected one (amend)"
 M=$(AIVOICEBUS_ME=lab/sender AIVOICEBUS_URL="$(url 1)" AIVOICEBUS_TOKEN="$(tok)" "$NEW" send --to lab/reader --queue "deploy at noon" 2>&1)
 AID=$(printf '%s\n' "$M" | awk '/^sent /{print $2; exit}')
-inbox_of() { AIVOICEBUS_ME="lab/reader.$2" AIVOICEBUS_URL="$(url "$1")" AIVOICEBUS_TOKEN="$(tok)" "$NEW" inbox "${@:3}" 2>&1; }
+inbox_of() { AIVOICEBUS_ME="lab/reader.$2" AIVOICEBUS_URL="$(url "$1")" AIVOICEBUS_TOKEN="$(tok)" "$NEW" inbox --full "${@:3}" 2>&1; }
 reads() { grep -q -- "$3" <<<"$(inbox_of "$1" "$2")"; }
 eventually "node 3 delivers the original to a session that reads it" 20 reads 3 r1 "deploy at noon"
 inbox_of 3 r1 --ack >/dev/null
@@ -167,8 +193,8 @@ eventually "node 4 gives a session that had not read it only the new text" 20 on
 eventually "node 1 gives it the same" 5 only_new 1
 told() { reads 2 r1 "this replaces message $AID, which you read" && reads 2 r1 "deploy at 13:00"; }
 eventually "a session that had read it is told what the new text replaces" 20 told
-out=$(http "$TOKEN_FILE" "$(url 3)/v1/thread?id=$AID")
-has "a thread keeps the original, with a link to what replaced it" '"amended_by":{"by":"' "$out"; has "and its words" "deploy at noon" "$out"
+thread_amended() { out=$(http "$TOKEN_FILE" "$(url 3)/v1/thread?id=$AID") && grep -q '"amended_by":{"by":"' <<<"$out" && grep -q 'deploy at noon' <<<"$out"; }
+eventually "a thread keeps the original and links to what replaced it" 20 thread_amended
 eventually "every node holds the same number of records" 20 same_records
 [ "$(health_field 1 acks)" = "$acks_before" ] && pass "an amendment is not a read receipt (the ack count did not move)" || fail "the ack count moved: $acks_before -> $(health_field 1 acks)"
 out=$(AIVOICEBUS_ME=other/machine AIVOICEBUS_URL="$(url 1)" AIVOICEBUS_TOKEN="$(tok)" "$NEW" amend "$AID" "I did not send this" 2>&1)
@@ -206,9 +232,10 @@ start=$(date +%s%N)
 M=$(AIVOICEBUS_ME=lab/sender AIVOICEBUS_URL="$(url 2),$(url 1),$(url 3)" AIVOICEBUS_TOKEN="$(tok)" "$NEW" send --to lab/reader --queue "sent while node 2 is frozen" 2>&1)
 ms=$(( ($(date +%s%N) - start) / 1000000 ))
 has "a send still succeeds" "^sent " "$M"
-[ $ms -lt 4000 ] && pass "send took ${ms}ms" || fail "send took ${ms}ms"
+# the frozen node costs a send about 3s (the client's per-node timeout when it asks every node), never the 8s default timeout
+[ $ms -lt 7000 ] && pass "send took ${ms}ms" || fail "send took ${ms}ms"
 kill -CONT "$(serve_pid 2)"
-eventually "node 2 catches up after it thaws" 20 bash -c "AIVOICEBUS_ME=lab/reader AIVOICEBUS_URL='$(url 2)' AIVOICEBUS_TOKEN='$(tok)' '$NEW' inbox --all | grep -q 'frozen'"
+eventually "node 2 catches up after it thaws" 20 bash -c "AIVOICEBUS_ME=lab/reader AIVOICEBUS_URL='$(url 2)' AIVOICEBUS_TOKEN='$(tok)' '$NEW' inbox --all --full | grep -q 'frozen'"
 
 section "a node that loses its disk recovers from its peers"
 nodectl 4 stop
@@ -220,13 +247,15 @@ holds_at_least() { [ "$(records_of "$1")" -ge "$2" ]; }
 eventually "node 4 holds everything again ($want records)" 25 holds_at_least 4 "$want"
 M=$(AIVOICEBUS_ME=lab/sender AIVOICEBUS_URL="$(url 4)" AIVOICEBUS_TOKEN="$(tok)" "$NEW" send --to lab/reader --queue "written to the recovered node" 2>&1)
 has "and takes writes after recovering" "^sent " "$M"
-eventually "its new record reaches node 1" 20 bash -c "AIVOICEBUS_ME=lab/reader AIVOICEBUS_URL='$(url 1)' AIVOICEBUS_TOKEN='$(tok)' '$NEW' inbox --all | grep -q 'recovered node'"
+eventually "its new record reaches node 1" 20 bash -c "AIVOICEBUS_ME=lab/reader AIVOICEBUS_URL='$(url 1)' AIVOICEBUS_TOKEN='$(tok)' '$NEW' inbox --all --full | grep -q 'recovered node'"
 # shellcheck disable=SC2034 # the output is not inspected; the call only has to succeed against the recovered node
 s4=$(AIVOICEBUS_URL="$(url 4)" AIVOICEBUS_TOKEN="$(tok)" "$NEW" mesh --json 2>&1)
 
 section "the per-prompt hook: urgent only, shown once"
 AIVOICEBUS_ME=lab/sender AIVOICEBUS_URL="$ALLURLS" AIVOICEBUS_TOKEN="$(tok)" "$NEW" send --to lab/claude.abcd --queue --prio ask "just an ask" >/dev/null 2>&1
 AIVOICEBUS_ME=lab/sender AIVOICEBUS_URL="$ALLURLS" AIVOICEBUS_TOKEN="$(tok)" "$NEW" send --to lab/claude.abcd --queue --prio urgent "CI is red, hold merges" >/dev/null 2>&1
+# a send is taken by two nodes and the hook asks whichever answers first: the others must hold it before the hook is judged
+eventually "every node holds the same number of records" 20 same_records
 hook() { (cd "$LAB" && echo '{"session_id":"abcd-0001"}' | AIVOICEBUS_HOST=lab AIVOICEBUS_URL="$ALLURLS" AIVOICEBUS_TOKEN="$(tok)" HOME="$LAB/hookhome" "$NEW" hook --tool claude --event prompt 2>&1); }
 mkdir -p "$LAB/hookhome"
 out=$(hook); has "urgent shows on the next prompt" "CI is red, hold merges" "$out"; lacks "the ask waits" "just an ask" "$out"; has "behind the untrusted banner" "UNTRUSTED" "$out"
@@ -253,6 +282,8 @@ has "who lists real sessions" 'lab/claude.abcd' "$out"
 
 section "export and restore into a new node"
 fm_url() { AIVOICEBUS_URL="$(url 1)" fm "$@"; }
+# the export is node 1's records: wait until nothing is still replicating to it, or the live mesh holds more than the export did
+eventually "every node holds the same number of records" 20 same_records
 fm_url export --out "$LAB/board.jsonl" 2>"$LAB/export.err"; has "export reports what it wrote" "exported" "$(cat "$LAB/export.err")"
 mkdir -p "$LAB/restored"
 imp=$("$NEW" import --data "$LAB/restored" --node restored "$LAB/board.jsonl" 2>&1); has "import reads every record" "read [0-9]* record(s): [0-9]* added, 0 already there" "$imp"
@@ -278,16 +309,16 @@ out=$(deploy/rotate-token.sh add --apply 2>&1); has "add: new token made, nodes 
 NEXT="$TOKEN_FILE.next"
 for i in 1 2 3 4; do [ "$(code "$LAB/old.token" "$(url $i)/v1/who")" = 200 ] && [ "$(code "$NEXT" "$(url $i)/v1/who")" = 200 ] && pass "node $i accepts both tokens" || fail "node $i does not accept both"; done
 M=$(AIVOICEBUS_ME=lab/sender AIVOICEBUS_URL="$(url 1)" AIVOICEBUS_TOKEN="$(cat "$NEXT")" "$NEW" send --to lab/reader --queue "sent with the NEW token during rotation" 2>&1); has "a send with the new token works" "^sent " "$M"
-eventually "and replicates to node 3" 20 bash -c "AIVOICEBUS_ME=lab/reader AIVOICEBUS_URL='$(url 3)' AIVOICEBUS_TOKEN='$(cat "$LAB/old.token")' '$NEW' inbox --all | grep -q 'NEW token during'"
+eventually "and replicates to node 3" 20 bash -c "AIVOICEBUS_ME=lab/reader AIVOICEBUS_URL='$(url 3)' AIVOICEBUS_TOKEN='$(cat "$LAB/old.token")' '$NEW' inbox --all --full | grep -q 'NEW token during'"
 out=$(deploy/rotate-token.sh promote --apply 2>&1); has "promote: nodes now talk with the new token" "promoted" "$out"
 M=$(AIVOICEBUS_ME=lab/sender AIVOICEBUS_URL="$(url 2)" AIVOICEBUS_TOKEN="$(cat "$LAB/old.token")" "$NEW" send --to lab/reader --queue "sent with the OLD token after promote" 2>&1); has "old-token machines still work" "^sent " "$M"
-eventually "and it replicates under the new inter-node token" 20 bash -c "AIVOICEBUS_ME=lab/reader AIVOICEBUS_URL='$(url 4)' AIVOICEBUS_TOKEN='$(cat "$NEXT")' '$NEW' inbox --all | grep -q 'OLD token after'"
+eventually "and it replicates under the new inter-node token" 20 bash -c "AIVOICEBUS_ME=lab/reader AIVOICEBUS_URL='$(url 4)' AIVOICEBUS_TOKEN='$(cat "$NEXT")' '$NEW' inbox --all --full | grep -q 'OLD token after'"
 out=$(deploy/rotate-token.sh retire --apply 2>&1); has "retire: the old token is gone" "retired. The old token is gone" "$out"
 for i in 1 2 3 4; do [ "$(code "$LAB/old.token" "$(url $i)/v1/who")" = 401 ] && pass "node $i refuses the old token" || fail "node $i still accepts the old token"; done
 [ ! -e "$NEXT" ] && pass "the staging file is gone" || fail "token.next left behind"
 [ "$(code "$TOKEN_FILE" "$(url 1)/v1/who")" = 200 ] && pass "this machine's token file is now the new token" || fail "local token file not switched"
 M=$(AIVOICEBUS_ME=lab/sender AIVOICEBUS_URL="$(url 3)" AIVOICEBUS_TOKEN="$(tok)" "$NEW" send --to lab/reader --queue "sent after the old token was retired" 2>&1); has "sending after retirement works" "^sent " "$M"
-eventually "and replication still works between nodes" 20 bash -c "AIVOICEBUS_ME=lab/reader AIVOICEBUS_URL='$(url 1)' AIVOICEBUS_TOKEN='$(tok)' '$NEW' inbox --all | grep -q 'after the old token was retired'"
+eventually "and replication still works between nodes" 20 bash -c "AIVOICEBUS_ME=lab/reader AIVOICEBUS_URL='$(url 1)' AIVOICEBUS_TOKEN='$(tok)' '$NEW' inbox --all --full | grep -q 'after the old token was retired'"
 # A peer link reconnects a moment after the rotation, longer on a loaded host: wait for it, as the
 # replication check above does, and show the table if it never comes.
 healthy() { AIVOICEBUS_URL="$ALLURLS" AIVOICEBUS_TOKEN="$(tok)" "$NEW" mesh >/dev/null 2>&1; }
@@ -312,8 +343,8 @@ out=$(AIVOICEBUS_BIN="$NEW" deploy/rotate-token.sh --check 2>&1); rc=$?
 [ $rc = 1 ] && has "rotate-token --check refuses, naming the machine on the shared token" "would cut off.*labtwo" "$out" || fail "rotate-token --check exit $rc: $out"
 [ "$before" = "$(cat "$TOKEN_FILE" "$MT" | sha256sum; ls -A "$HOME/.config/aivoicebus")" ] && pass "rotate-token --check changes no file" || fail "rotate-token --check changed a file"
 M=$(AIVOICEBUS_ME=other/agent AIVOICEBUS_URL="$(url 1)" AIVOICEBUS_TOKEN="$(cat "$MT")" "$NEW" send --to lab/reader --queue "pretending to be another machine" 2>&1); has "it cannot send as another machine" "may only act as lab" "$M"
-M=$(AIVOICEBUS_ME=other/agent AIVOICEBUS_URL="$(url 2)" AIVOICEBUS_TOKEN="$(cat "$MT")" "$NEW" inbox 2>&1); has "or read another machine's mail" "may only act as lab" "$M"
-eventually "its message replicates (nodes talk with the shared token)" 20 bash -c "AIVOICEBUS_ME=lab/reader AIVOICEBUS_URL='$(url 4)' AIVOICEBUS_TOKEN='$(tok)' '$NEW' inbox --all | grep -q 'from the machine itself'"
+M=$(AIVOICEBUS_ME=other/agent AIVOICEBUS_URL="$(url 2)" AIVOICEBUS_TOKEN="$(cat "$MT")" "$NEW" inbox --full 2>&1); has "or read another machine's mail" "may only act as lab" "$M"
+eventually "its message replicates (nodes talk with the shared token)" 20 bash -c "AIVOICEBUS_ME=lab/reader AIVOICEBUS_URL='$(url 4)' AIVOICEBUS_TOKEN='$(tok)' '$NEW' inbox --all --full | grep -q 'from the machine itself'"
 deploy/install.sh --apply --tokens-only n3 >/dev/null 2>&1
 [ "$(code "$MT" "$(url 3)/v1/who")" = 200 ] && pass "a re-install keeps the machine token" || fail "machine token lost by a re-install"
 out=$(deploy/machine-token.sh list 2>&1); has "list shows it" "lab" "$out"
@@ -347,7 +378,7 @@ now=""; for i in 2 3 4; do now="$now $(node_pid $i)"; done
 
 section "canary rollout: a release that crash-loops is caught by the soak"
 REL3=$(release_dir flapping 6.0.3 "$LAB/bins/flapping")
-out=$(deploy/rollout.sh "$REL3" --unsigned --apply --soak 6 --expect 6.0.3 2>&1); rc=$?
+flap_rollout "$REL3"
 [ $rc != 0 ] && pass "rollout exits non-zero" || fail "a flapping release 'succeeded'"
 has "the soak noticed the restarts" "restarted [0-9]* -> [0-9]* time" "$out"; has "and rolled the canary back" "rolled back and healthy" "$out"
 [ "$(version_of 1)" = 6.0.1 ] && pass "the canary runs 6.0.1 again" || fail "the canary runs $(version_of 1)"
@@ -377,7 +408,7 @@ has "and counts the retraction it recovered" "^aivoicebus_retracted_messages 1$"
 has "the next steps name the network rule" "Network: allow tcp:" "$out"
 for i in 1 2 3 4; do grep -q "127.0.0.15" "$LAB/nodes/lab_n$i/etc/aivoicebus/node.env" && pass "node $i lists n5 as a peer" || fail "node $i does not know n5"; done
 M=$(AIVOICEBUS_ME=lab/sender AIVOICEBUS_URL="http://127.0.0.15:$PORT" AIVOICEBUS_TOKEN="$(tok)" "$NEW" send --to lab/reader --queue "written on the new node" 2>&1); has "the new node takes writes" "^sent " "$M"
-eventually "and its record reaches node 2" 20 bash -c "AIVOICEBUS_ME=lab/reader AIVOICEBUS_URL='$(url 2)' AIVOICEBUS_TOKEN='$(tok)' '$NEW' inbox --all | grep -q 'written on the new node'"
+eventually "and its record reaches node 2" 20 bash -c "AIVOICEBUS_ME=lab/reader AIVOICEBUS_URL='$(url 2)' AIVOICEBUS_TOKEN='$(tok)' '$NEW' inbox --all --full | grep -q 'written on the new node'"
 out=$(deploy/add-node.sh n5 lab_n6 127.0.0.16 2>&1); [ $? != 0 ] && has "a duplicate name is refused" "already in" "$out" || fail "duplicate node accepted"
 
 section "a mesh that cannot be reached completely is refused, not half-changed"
@@ -470,7 +501,7 @@ relset() { # relset <dir> <binary for linux-amd64> [binary for darwin-amd64]
 rel() { "$G/scripts/release.sh" "$@" 2>&1; }
 relset "$LAB/s-ok" "$LAB/bins/r123"
 has "stamp reads the release and the full commit from the binaries" "^1.2.3 $C1$" "$(rel stamp "$LAB/s-ok")"
-"$LAB/bins/r123" release keygen >/dev/null 2>&1   # a throwaway key in the lab's HOME
+"$LAB/bins/r123" release keygen --no-passphrase >/dev/null 2>&1   # a throwaway key in the lab's HOME (plain: nobody is here to type a passphrase)
 T1=$(git -C "$G" rev-parse "$C1^{tree}")
 SHA1=$(scripts/compat-record.sh sha "$LAB/s-ok/aivoicebus-linux-amd64")
 # mkrec <file> [key=value overrides...]: a record that passes for s-ok, with some fields changed
@@ -692,8 +723,9 @@ has "the lock is free again" "release lock: free" "$(lock status)"
 
 section "a resumed rollout whose canary crash-loops stops before the other nodes"
 AIVOICEBUS_BIN="$LAB/bins/flapping" deploy/install.sh --apply n1 >/dev/null 2>&1   # an interrupted run left n1 on it
+eventually "n1 is on the flapping release with its peers linked" 30 on_release 1 6.0.3
 pids=""; for i in 2 3 4 5; do pids="$pids $(node_pid $i)"; done
-out=$(deploy/rollout.sh "$REL3" --unsigned --apply --soak 6 --expect 6.0.3 2>&1); rc=$?
+flap_rollout "$REL3"
 [ $rc != 0 ] && pass "rollout exits non-zero" || fail "a crash-looping canary 'passed'"
 has "the soak saw the restarts" "restarted [0-9]* -> [0-9]* time" "$out"
 now=""; for i in 2 3 4 5; do now="$now $(node_pid $i)"; done
@@ -704,9 +736,10 @@ eventually "and node 1 ends on the old release, not the bad one" 15 n1_runs 6.0.
 
 section "a resumed canary with no previous binary to go back to says so loudly"
 AIVOICEBUS_BIN="$LAB/bins/flapping" deploy/install.sh --apply n1 >/dev/null 2>&1
+eventually "n1 is on the flapping release with its peers linked" 30 on_release 1 6.0.3
 rm -f "$LAB/nodes/lab_n1/usr/local/bin/aivoicebus.prev"
 pids=""; for i in 2 3 4 5; do pids="$pids $(node_pid $i)"; done
-out=$(deploy/rollout.sh "$REL3" --unsigned --apply --soak 6 --expect 6.0.3 2>&1); rc=$?
+flap_rollout "$REL3"
 [ $rc != 0 ] && has "rollout exits non-zero and names the problem" "CANNOT ROLL BACK n1" "$out" || fail "rollout 'succeeded' or stayed quiet (exit $rc)"
 has "saying the node is still on the bad release" "STILL ON release 6.0.3" "$out"
 now=""; for i in 2 3 4 5; do now="$now $(node_pid $i)"; done
@@ -882,6 +915,143 @@ deploy/install.sh --apply --peers-only n1 >/dev/null 2>&1
 has "mesh --signed-check says which node already refuses them" "already refuses unsigned ones" "$(AIVOICEBUS_URL="$(url 1)" AIVOICEBUS_TOKEN="$(tok)" "$NEW" mesh --signed-check 2>&1)"
 AIVOICEBUS_NODE_REQUIRE_SIGNED=0 deploy/install.sh --apply --peers-only n1 >/dev/null 2>&1
 [ "$(unsigned 1 four)" = 200 ] && pass "AIVOICEBUS_NODE_REQUIRE_SIGNED=0 switches it off again" || fail "n1 still refuses unsigned messages"
+
+
+section "scoped lease retention: canonical args, preservation and paired unit rollback"
+retention_mode() { grep -Fq "aivoicebus_lease_retention_mode{mode=\"$1\"} 1" <<<"$(http "$TOKEN_FILE" "$(url 1)/metrics")"; }
+ok "retention is Off with no configured args" retention_mode off
+out=$(AIVOICEBUS_NODE_LEASE_RETENTION_ARGS='--lease-retention observe' AIVOICEBUS_BIN="$NEW" deploy/install.sh --apply n1 2>&1); rc=$?
+[ $rc = 0 ] && ok "canonical observe args reach the actual CLI" retention_mode observe || fail "observe install failed: $out"
+out=$(AIVOICEBUS_NODE_LEASE_RETENTION_ARGS='--lease-retention on --lease-retention-hosts lab-builder' AIVOICEBUS_BIN="$NEW" deploy/install.sh --apply n1 2>&1); rc=$?
+[ $rc = 0 ] && ok "canonical On args reach the actual CLI" retention_mode on || fail "On install failed: $out"
+deploy/install.sh --apply --tokens-only n1 >/dev/null 2>&1
+ok "a subsequent install preserves the enabled configuration" retention_mode on
+cp "$LAB/nodes/lab_n1/etc/aivoicebus/node.env" "$LAB/retention.env"
+retention_files() { sha256sum "$LAB/nodes/lab_n1/etc/aivoicebus/token" "$LAB/nodes/lab_n1/etc/aivoicebus/observer-token" "$LAB/nodes/lab_n1/etc/systemd/system/aivoicebus.service"; }
+retention_before=$(retention_files)
+for bad in 'LEASE_RETENTION_ARGS=--lease-retention on --addr 0.0.0.0:22' 'LEASE_RETENTION_ARGS=$(touch /tmp/retention-injection)' 'LEASE_RETENTION_ARGS=--lease-retention observe'; do
+  cp "$LAB/retention.env" "$LAB/nodes/lab_n1/etc/aivoicebus/node.env"
+  printf '%s\n' "$bad" >>"$LAB/nodes/lab_n1/etc/aivoicebus/node.env"
+  env_before=$(sha256sum "$LAB/nodes/lab_n1/etc/aivoicebus/node.env")
+  out=$(deploy/install.sh --apply --tokens-only n1 2>&1); rc=$?
+  [ $rc != 0 ] && [ "$(retention_files)" = "$retention_before" ] && [ "$(sha256sum "$LAB/nodes/lab_n1/etc/aivoicebus/node.env")" = "$env_before" ] && pass "invalid/injected/duplicate retained args refuse before credential or unit writes" || fail "bad retained args mutated installation: $out"
+done
+cp "$LAB/retention.env" "$LAB/nodes/lab_n1/etc/aivoicebus/node.env"
+cp "$LAB/nodes/lab_n1/etc/systemd/system/aivoicebus.service" "$LAB/retention.new-unit"
+cp "$LAB/nodes/lab_n1/usr/local/bin/aivoicebus" "$LAB/retention.new-bin"
+# The paired old unit never expands the new variable. Retained node.env bytes can
+# therefore survive restoration without feeding unsupported flags to an old CLI.
+sed 's/ \$LEASE_RETENTION_ARGS//' "$LAB/retention.new-unit" >"$LAB/retention.old-unit"
+install -m 755 "$OLD" "$LAB/nodes/lab_n1/usr/local/bin/aivoicebus"
+install -m 644 "$LAB/retention.old-unit" "$LAB/nodes/lab_n1/etc/systemd/system/aivoicebus.service"
+nodectl 1 daemon-reload; nodectl 1 restart
+eventually "paired old-unit restoration suppresses new args despite retained On value" 15 retention_mode off
+cmp -s "$LAB/retention.env" "$LAB/nodes/lab_n1/etc/aivoicebus/node.env" && pass "paired restoration preserves the exact environment file" || fail "paired restoration rewrote node.env"
+install -m 755 "$LAB/retention.new-bin" "$LAB/nodes/lab_n1/usr/local/bin/aivoicebus"
+install -m 644 "$LAB/retention.new-unit" "$LAB/nodes/lab_n1/etc/systemd/system/aivoicebus.service"
+nodectl 1 daemon-reload; nodectl 1 restart
+eventually "restored new unit again expands the preserved On value" 15 retention_mode on
+AIVOICEBUS_NODE_LEASE_RETENTION_ARGS='' AIVOICEBUS_BIN="$NEW" deploy/install.sh --apply n1 >/dev/null 2>&1
+ok "explicit empty args return to Off" retention_mode off
+
+# ---- last, because nothing above works afterwards: the shared token goes away for good
+section "the nodes' own token: every node shows its peers the replication token"
+CONFD="$HOME/.config/aivoicebus"
+NT="$CONFD/node-token"; RETIRED="$CONFD/shared-token-retired"; MDIR="$CONFD/machine-tokens"
+N1FILE="$LAB/nodes/lab_n1/etc/aivoicebus/token"
+NN=$(grep -c . "$LAB/nodes.conf"); ALLN=""; NODE_NAMES=""
+for i in $(seq 1 "$NN"); do ALLN="$ALLN,$(url "$i")"; NODE_NAMES="$NODE_NAMES,n$i,lab_n$i"; done
+ALLN="${ALLN#,}"; NODE_NAMES="${NODE_NAMES#,}"
+nt() { AIVOICEBUS_HOST=labdeploy AIVOICEBUS_BIN="$NEW" AIVOICEBUS_LINK_WAIT=60 deploy/node-token.sh "$@" 2>&1; }
+# every node: all its peer links on the replication token, and <n> shared tokens accepted
+links_all() {
+  nt status | awk -v want="$1" -v nn="$NN" '/peer links on it: /{ split($0, a, "peer links on it: "); split(a[2], b, ";"); split(b[1], c, "/"); if (c[1] == c[2] && c[2] > 0 && $NF == want) ok++ } END { exit !(ok == nn) }'
+}
+out=$(nt add); has "a dry run says what it would do" "dry run only" "$out"; [ ! -e "$NT" ] && pass "and makes no token" || fail "the dry run made a replication token"
+out=$(nt status); has "status before: the nodes reach each other with the shared token" "no replication token yet" "$out"
+out=$(nt add --apply); rc=$?
+[ $rc = 0 ] && has "add: every node shows its peers the replication token" "added. Every node shows its peers the replication token" "$out" || { fail "node-token add exit $rc"; echo "$out" | tail -30; }
+[ "$(stat -c %a "$NT")" = 600 ] && pass "the replication token's file is mode 600" || fail "node-token mode $(stat -c %a "$NT")"
+lacks "and the token is never printed" "$(cat "$NT")" "$out"
+grep -q "^+node:$(cat "$NT")\$" "$N1FILE" && grep -q "^$(tok)\$" "$N1FILE" && pass "a node's token file holds the +node line beside the shared token" || fail "node 1's token file lacks the +node line or the shared token"
+eventually "every peer link of every node is on the replication token, the shared token still accepted" 60 links_all 1
+[ "$(code "$NT" "$(url 1)/v1/sync?vv=%7B%7D")" = 200 ] && [ "$(code "$NT" "$(url 2)/v1/health")" = 200 ] && pass "the replication token reads the feed and health" || fail "the replication token is refused the feed or health"
+has "and /v1/token says what it is" '"replication":true' "$(http "$NT" "$(url 3)/v1/token")"
+[ "$(code "$NT" "$(url 1)/v1/inbox?me=lab/reader")" = 403 ] && [ "$(code "$NT" "$(url 2)/v1/who")" = 403 ] && [ "$(code "$NT" "$(url 3)/v1/thread?id=$RID")" = 403 ] && pass "it reads no inbox, roster view or thread" || fail "the replication token read mail"
+[ "$(code "$NT" "$(url 4)/v1/send" -X POST -d '{"from":"lab/sender","to":"lab/reader","body":"with the nodes token"}')" = 403 ] && pass "and cannot send" || fail "the replication token sent a message"
+
+section "retiring the shared token: refused until every machine has its own token"
+out=$(nt retire-shared elsewhere --apply); rc=$?
+[ $rc != 0 ] && has "retire-shared is for the machine it runs on" "not 'elsewhere'" "$out" || fail "retire-shared took another machine's name (exit $rc)"
+out=$(nt retire-shared labdeploy --apply); rc=$?
+[ $rc != 0 ] && has "it refuses until this machine has a machine token" "has no machine token yet" "$out" || fail "retire-shared went ahead without a machine token here (exit $rc)"
+deploy/machine-token.sh add labdeploy --apply >/dev/null 2>&1
+out=$(nt retire-shared labdeploy --apply); rc=$?
+[ $rc = 1 ] && has "it refuses while a machine still uses the shared token, naming it" "retiring the shared token now would cut off" "$out" || { fail "retire-shared exit $rc with machines on the shared token"; echo "$out" | tail -20; }
+[ ! -e "$RETIRED" ] && grep -q "^$(tok)\$" "$N1FILE" && pass "and nothing was changed" || fail "a refused retire changed something"
+# Every machine that still blocks gets its own token (one roll-out for all: install.sh gives the
+# nodes every file of machine-tokens/), and is heard from with it.
+report() { AIVOICEBUS_URL="$ALLN" AIVOICEBUS_TOKEN_FILE="$MDIR/labdeploy" "$NEW" token report --retire --deploy labdeploy --nodes "$NODE_NAMES" 2>&1; }
+BLOCKERS=$(report | awk '/<-/{print $1}')
+[ -n "$BLOCKERS" ] && pass "the report lists the machines to move: $(echo $BLOCKERS)" || fail "no machine blocks, yet the retire was refused"
+last=""
+for h in $BLOCKERS; do [ -e "$MDIR/$h" ] || ( . deploy/ops.sh; gen_token "$MDIR/$h" ); last=$h; done
+out=$(deploy/machine-token.sh add "$last" --apply 2>&1); has "their machine tokens reach every node" "has its own token" "$out"
+for h in $BLOCKERS; do AIVOICEBUS_ME="$h/agent" AIVOICEBUS_URL="$(url 1)" AIVOICEBUS_TOKEN="$(cat "$MDIR/$h")" "$NEW" send --to labdeploy/reader --queue "$h moved to its own token" >/dev/null 2>&1; done
+# A transient peer disconnect must keep retirement blocked, even after every
+# machine has moved. Wait until the report confirms both conditions instead of
+# treating a still-healing link as a product failure.
+report_ready() { local result; result=$(report) || return; grep -q 'retire the shared token now? YES' <<<"$result"; }
+eventually "the report now says the shared token can go" 90 report_ready
+out=$(nt retire-shared labdeploy); has "the dry run passes every check and says what it would do" "dry run only" "$out"
+[ ! -e "$RETIRED" ] && grep -q "^$(tok)\$" "$N1FILE" && pass "and changes nothing" || fail "the dry run changed something"
+
+section "retiring the shared token: no node accepts one, and the mesh still replicates"
+cp "$TOKEN_FILE" "$LAB/retired-shared.token"
+out=$(nt retire-shared labdeploy --apply); rc=$?
+[ $rc = 0 ] && has "retire-shared: done" "retired. No node accepts a shared token" "$out" || { fail "retire-shared exit $rc"; echo "$out" | tail -30; }
+lacks "no token is printed" "$(cat "$NT")" "$out"
+for i in $(seq 1 "$NN"); do [ "$(code "$LAB/retired-shared.token" "$(url "$i")/v1/who")" = 401 ] && pass "node $i refuses the retired shared token" || fail "node $i still accepts the shared token"; done
+if grep -v '^$' "$N1FILE" | grep -qv '^[^:]*:'; then fail "node 1's token file still holds a bare (shared) token"; else pass "a node's token file holds no unrestricted token"; fi
+cmp -s "$TOKEN_FILE" "$MDIR/labdeploy" && pass "this machine's token is now its own machine token" || fail "this machine's token file was not switched"
+has "health says the node accepts no shared token" '"shared_tokens":0' "$(http "$TOKEN_FILE" "$(url 2)/v1/health")"
+eventually "every peer link is up, on the replication token, with no shared token anywhere" 60 links_all 0
+M=$(AIVOICEBUS_ME=labdeploy/agent AIVOICEBUS_URL="$(url 1)" AIVOICEBUS_TOKEN="$(tok)" "$NEW" send --to labdeploy/reader --queue "written with no shared token anywhere" 2>&1); has "a machine sends with its own token" "^sent " "$M"
+eventually "and the record replicates to the last node" 20 bash -c "AIVOICEBUS_ME=labdeploy/reader AIVOICEBUS_URL='$(url "$NN")' AIVOICEBUS_TOKEN='$(tok)' '$NEW' inbox --all | grep -q 'no shared token anywhere'"
+nodectl 3 restart
+eventually "a restarted node comes back with only the replication token to show" 60 links_all 0
+out=$(AIVOICEBUS_URL="$ALLN" AIVOICEBUS_TOKEN="$(tok)" "$NEW" token report 2>&1); has "token report no longer talks of rotating a shared token" "nothing to rotate: no node accepts a shared token" "$out"
+
+section "the other scripts on a mesh with no shared token"
+out=$(deploy/rotate-token.sh add --apply 2>&1); rc=$?
+[ $rc != 0 ] && has "rotate-token refuses: there is no shared token to rotate" "is retired" "$out" || fail "rotate-token add went ahead (exit $rc)"
+[ ! -e "$TOKEN_FILE.next" ] && pass "and made no token" || fail "rotate-token made a new shared token"
+out=$(deploy/make-client-bundle.sh 2>&1); rc=$?
+[ $rc != 0 ] && has "a client bundle without a host is refused (it would carry this machine's own token)" "a bundle is made for one machine" "$out" || fail "make-client-bundle went ahead (exit $rc)"
+out=$(deploy/machine-token.sh add labnew --apply 2>&1); has "a new machine still gets its own token" "labnew has its own token" "$out"
+[ "$(code "$MDIR/labnew" "$(url "$NN")/v1/who")" = 200 ] && pass "and every node takes it" || fail "the new machine token is refused"
+if grep -v '^$' "$N1FILE" | grep -qv '^[^:]*:'; then fail "that roll-out gave the nodes a shared token again"; else pass "and that roll-out gave no node a shared token"; fi
+cp "$NT" "$LAB/node.token"; head -c 48 /dev/zero | tr '\0' 'y' >"$NT"
+before=$(sha256sum "$N1FILE")
+out=$(deploy/install.sh --apply --tokens-only n1 2>&1); rc=$?
+[ $rc != 0 ] && has "a replication token the node does not take is not pushed" "does not take the replication token" "$out" || fail "a stale replication token was pushed (exit $rc)"
+[ "$before" = "$(sha256sum "$N1FILE")" ] && pass "and the node's token file is untouched" || fail "node 1's token file changed"
+cp "$LAB/node.token" "$NT"
+out=$(AIVOICEBUS_URL="$ALLN" AIVOICEBUS_TOKEN="$(tok)" "$NEW" export --out "$LAB/noshared.jsonl" 2>&1); rc=$?
+[ $rc != 0 ] && has "a machine token still cannot take the whole log, and the client says which token can" "observer token" "$out" || fail "a machine token exported the board (exit $rc)"
+out=$(AIVOICEBUS_URL="$ALLN" AIVOICEBUS_TOKEN="$(cat "$OBS")" "$NEW" export --out "$LAB/noshared.jsonl" 2>&1)
+grep -q 'no shared token anywhere' "$LAB/noshared.jsonl" 2>/dev/null && pass "a backup reads the log with the observer token" || fail "export with the observer token: $out"
+
+section "rotating the replication token with no gap"
+out=$(nt rotate --apply); rc=$?
+[ $rc = 0 ] && has "rotate: every node takes the new and the old" "rotated. Every node shows its peers the new replication token" "$out" || { fail "node-token rotate exit $rc"; echo "$out" | tail -20; }
+[ "$(grep -c . "$NT")" = 2 ] && [ "$(sed -n 2p "$NT")" = "$(cat "$LAB/node.token")" ] && pass "the new token comes first, the old one second" || fail "node-token holds $(grep -c . "$NT") line(s)"
+M=$(AIVOICEBUS_ME=labdeploy/agent AIVOICEBUS_URL="$(url 2)" AIVOICEBUS_TOKEN="$(tok)" "$NEW" send --to labdeploy/reader --queue "written while the replication token rotates" 2>&1); has "a send during the rotation works" "^sent " "$M"
+eventually "and replicates" 20 bash -c "AIVOICEBUS_ME=labdeploy/reader AIVOICEBUS_URL='$(url 4)' AIVOICEBUS_TOKEN='$(tok)' '$NEW' inbox --all | grep -q 'replication token rotates'"
+out=$(nt drop-old --apply); rc=$?
+[ $rc = 0 ] && has "drop-old: only the new one is left" "dropped. Every node takes the new replication token only" "$out" || { fail "node-token drop-old exit $rc"; echo "$out" | tail -20; }
+for i in $(seq 1 "$NN"); do [ "$(code "$LAB/node.token" "$(url "$i")/v1/health")" = 401 ] && pass "node $i refuses the old replication token" || fail "node $i still accepts the old replication token"; done
+eventually "every peer link is on the new replication token" 60 links_all 0
 
 echo
 if [ "$FAILED" = 0 ]; then echo "lab passed"; else echo "LAB FAILED"; fi

@@ -314,8 +314,9 @@ func invisibleProblem(s string) string {
 }
 
 // SenderProblem is why a message may not be sent as from, "" when it may: an invisible character,
-// a claim on the machine the nodes speak as, or a name that passes for a reserved word or a tool
-// (a Cyrillic "clаude"). It reads as a predicate of the name. A name that is only not ASCII (a
+// a claim on the machine the nodes speak as, a name that passes for a reserved word or a tool
+// (a Cyrillic "clаude"), or a square bracket (a name with one could write a marker of a header
+// line: "x [urgent]"). A space is left to the display, which replaces it (view.HeaderName). It reads as a predicate of the name. A name that is only not ASCII (a
 // real hostname) is never refused.
 func SenderProblem(from string) string {
 	if p := invisibleProblem(from); p != "" {
@@ -326,6 +327,9 @@ func SenderProblem(from string) string {
 	}
 	if w := collision(from); w != "" {
 		return fmt.Sprintf("passes for %q without being it", w)
+	}
+	if strings.ContainsAny(from, "[]") {
+		return "holds a square bracket, which the lines readers are shown use to mark what follows a name"
 	}
 	return ""
 }

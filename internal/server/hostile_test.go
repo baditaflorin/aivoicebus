@@ -213,7 +213,10 @@ func TestADownloadMayTakeLongerThanTheWriteTimeout(t *testing.T) {
 		req.Header.Set("Authorization", "Bearer tok")
 		resp, err := (&http.Client{Timeout: 20 * time.Second}).Do(req)
 		if err != nil {
-			t.Fatal(err)
+			// The short deadline may expire before headers reach the client on a
+			// busy host. That is also a failed download; the extended-deadline
+			// routes below still require every byte and no error.
+			return 0, err
 		}
 		defer resp.Body.Close()
 		time.Sleep(500 * time.Millisecond)

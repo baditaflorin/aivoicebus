@@ -87,7 +87,7 @@ func HookID() string {
 	return shortID(HookCommand, strconv.Itoa(HookTimeout), PromptHookCommand, strconv.Itoa(PromptHookTimeout))
 }
 func SnippetID() string { return shortID(assets.Snippet()) }
-func UsageID() string   { return shortID(assets.Usage()) }
+func UsageID() string   { return shortID(assets.Usage(), assets.UsageCard()) }
 
 // State is what setup last applied; it is written to ~/.config/aivoicebus/state.json.
 type State struct {
@@ -133,6 +133,10 @@ type Options struct {
 	// reads too; nil skips it. It returns a step status and detail. ClaudeMCPRemove undoes it.
 	ClaudeMCP       func(bin string, dryRun bool) (status, detail string)
 	ClaudeMCPRemove func(dryRun bool) (status, detail string)
+
+	// ListenerStop stops the listener's launchd agent (`launchctl bootout`) before Uninstall removes its
+	// file; nil only removes the file, which is what a test wants.
+	ListenerStop func()
 }
 
 type installer struct {
@@ -162,6 +166,7 @@ func Setup(o Options) ([]Step, error) {
 	in.instructions()
 	in.mcpServers()
 	in.claudeStandby()
+	in.forwarder()
 	in.state()
 	for _, s := range in.steps {
 		if s.Status == Failed {

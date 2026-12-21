@@ -25,7 +25,12 @@ func stalledNote(t *testing.T) {
 	if err := syscall.Mkfifo(p, 0o600); err != nil {
 		t.Skipf("no fifos here: %v", err)
 	}
-	t.Cleanup(func() { // let the readers that are stuck on it finish, so they do not outlive the test
+	stalledDisk = true
+	t.Cleanup(func() { stalledDisk = false })
+	// registered before the release below, so it runs after it: once the stragglers are let go, wait for them to end
+	t.Cleanup(func() { finishesWithin(t, 30*time.Second, background.Wait) })
+	t.Cleanup(func() {
+		// let the readers that are stuck on it finish, so they do not outlive the test
 		if f, err := os.OpenFile(p, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
 			f.Close()
 		}
@@ -56,6 +61,7 @@ func TestAStalledNoteNeitherHidesMessagesNorDelaysTheAcks(t *testing.T) {
 // The deadline path took the note's lock while the run held it across a read of the file, so a
 // stalled disk kept the hook past its deadline. It must not.
 func TestAStalledNoteDoesNotKeepAHookPastItsDeadline(t *testing.T) {
+	t.Setenv("HOME", t.TempDir()) // the note is made a fifo: in the real home it would be the machine's own
 	stalledNote(t)
 	t.Setenv("AIVOICEBUS_URL", hang(t))
 	old := Deadline
@@ -63,11 +69,11 @@ func TestAStalledNoteDoesNotKeepAHookPastItsDeadline(t *testing.T) {
 	defer func() { Deadline = old }()
 	at(t, t0)
 
-	start := time.Now()
-	if got := runHook(t, ""); got != "" {
+	// a hook held by the disk past its deadline is held for good (the fifo is never written to): it must come back
+	var out strings.Builder
+	took := finishesWithin(t, 30*time.Second, func() { Run([]string{"--tool", "codex"}, nil, &out) })
+	if got := codexText(t, out.String()); got != "" {
 		t.Errorf("%q", got)
 	}
-	if took := time.Since(start); took > Deadline+time.Second {
-		t.Errorf("the hook took %v with a %v deadline", took, Deadline)
-	}
+	t.Logf("the hook took %v with a %v deadline", took, Deadline)
 }

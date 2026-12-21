@@ -46,7 +46,7 @@ func TestTheHookDeclaresTheModelAsALabelButDoesNotPinIt(t *testing.T) {
 	p := transcript(t, assistant("claude-opus-5-5", "a1b2c3"))
 	in, _ := json.Marshal(map[string]string{"session_id": "a1b2c3", "cwd": t.TempDir(), "transcript_path": p})
 	var out strings.Builder
-	Run([]string{"--tool", "claude"}, strings.NewReader(string(in)), &out)
+	runSettled(t, []string{"--tool", "claude"}, strings.NewReader(string(in)), &out)
 	found := false
 	for _, e := range s.Roster() {
 		if strings.HasSuffix(e.Me, "/claude.a1b2") {

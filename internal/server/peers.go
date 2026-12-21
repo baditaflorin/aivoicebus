@@ -58,8 +58,8 @@ func (b *PeerBoard) Snapshot() []peerHealth {
 }
 
 // ok marks a successful look at the peer.
-func okPeer(p *peerHealth, now time.Time, pulled int, lag int64, skewMs int64, version string) {
-	p.OK, p.Error, p.LastOK = true, "", now
+func okPeer(p *peerHealth, now time.Time, pulled int, lag int64, skewMs int64, version, auth string) {
+	p.OK, p.Error, p.LastOK, p.Auth = true, "", now, auth
 	p.Pulled += int64(pulled)
 	p.Lag, p.SkewMs = lag, skewMs
 	if version != "" {

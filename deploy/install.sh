@@ -12,9 +12,10 @@
 # The binary: set AIVOICEBUS_BIN to a prebuilt linux/amd64 aivoicebus (the one from the
 # signed release, so the nodes run exactly what was released). Without it the script
 # builds one on THIS machine, which belongs on a build host, not a laptop.
-# Each node keeps its previous binary as /usr/local/bin/aivoicebus.prev; to roll back:
-#   ssh <node> 'install -m 755 /usr/local/bin/aivoicebus.prev /usr/local/bin/aivoicebus && systemctl restart aivoicebus'
-# (install, not cp: it replaces the file, so a running binary does not fail with "Text file busy"; or use deploy/rollout.sh, which rolls back by itself)
+# Each node keeps its previous binary and paired service unit. Use deploy/rollout.sh
+# for automatic rollback, or restore BOTH previous binary and previous unit, then
+# daemon-reload before restarting. A binary-only rollback can feed unsupported
+# retention flags to the old binary. Use install, not cp, to replace a running binary.
 # Observers (a dashboard or exporter): if ~/.config/aivoicebus/observer-token exists (make it with
 # --gen-observer-token), every node also accepts that second, READ-ONLY token (replication
 # feed, roster, threads; it cannot send, ack, read an inbox or fetch a release). Without the
@@ -25,6 +26,9 @@
 # Signed messages only: AIVOICEBUS_NODE_REQUIRE_SIGNED=1 puts AIVOICEBUS_REQUIRE_SIGNED=1 in each
 # node's node.env (serve --require-signed: a message without a valid signature is refused), =0 takes
 # it out; unset, every install keeps what the node has. Check first: aivoicebus mesh --signed-check.
+# AIVOICEBUS_NODE_LEASE_RETENTION_ARGS sets the optional canonical off/observe/on
+# arguments (on requires explicit comma-separated machine hosts). Unset preserves
+# each node's validated LEASE_RETENTION_ARGS; empty clears it. No arbitrary flags.
 # Leaving the mesh: AIVOICEBUS_NODE_LEAVING=1 ... --peers-only <node> puts AIVOICEBUS_LEAVING=1 in that
 # node's node.env (serve --leaving: client writes are refused, so clients write to another node, while
 # its peers still pull what it holds), =0 takes it out; unset, every install keeps what the node has.
@@ -34,6 +38,12 @@
 # files and restarts each node (one at a time) without touching its binary or unit. If
 # ~/.config/aivoicebus/token.nodes exists it is what nodes get as their token file (one or two
 # tokens, see rotate-token.sh); otherwise the token file itself.
+# The nodes' own token: if ~/.config/aivoicebus/node-token exists (deploy/node-token.sh add makes it),
+# every node's token file also gets a "+node:TOKEN" line for it: the replication token, which the
+# nodes show each other and which is good for nothing else. Once deploy/node-token.sh retire-shared
+# has run (it leaves ~/.config/aivoicebus/shared-token-retired), the nodes get NO shared token:
+# their file is the replication token and the machine tokens, and ~/.config/aivoicebus/token here
+# is this machine's own machine token, used only to check on the nodes.
 # A node that cannot be reached is skipped with a message and the script ends with status 3, so a
 # caller (rotate-token.sh, machine-token.sh) never mistakes "skipped" for "done".
 # Idempotent: re-running upgrades the binary/unit and restarts one node at a time,
@@ -52,13 +62,25 @@ NODE_TOKENS_FILE="${AIVOICEBUS_NODE_TOKENS_FILE:-$HOME/.config/aivoicebus/token.
 MACHINE_DIR="${AIVOICEBUS_MACHINE_TOKENS_DIR:-$HOME/.config/aivoicebus/machine-tokens}"
 STAGE=/etc/aivoicebus/stage   # root-only: files are staged here, never in /tmp
 
-# node_tokens prints the whole token file a node gets: the shared token(s), then one
+# node_tokens prints the whole token file a node gets: the shared token(s), unless the shared
+# token is retired; one "+node:token" line per replication token (deploy/node-token.sh); then one
 # "host:token" line per machine token (deploy/machine-token.sh), each bound to that machine.
 # A file that is not a valid machine token stops everything: a node refuses a token file it
 # cannot parse, and would then not start.
 node_tokens() {
-  cat "$NODE_TOKENS_FILE"; echo
-  local f name tok
+  local f name tok had=0
+  shared_retired || { cat "$NODE_TOKENS_FILE"; echo; }
+  while IFS= read -r tok; do
+    [ -n "$tok" ] || continue
+    case "$tok" in *[[:space:]:]*) echo "a line of $NODE_TOKEN_FILE is not a token (one token per line, nothing else)" >&2; return 1 ;; esac
+    [ "${#tok}" -ge 24 ] || { echo "a replication token in $NODE_TOKEN_FILE is shorter than 24 characters" >&2; return 1; }
+    printf '+node:%s\n' "$tok"; had=1
+  done <<EOF_TOKENS
+$(node_token_lines)
+EOF_TOKENS
+  if shared_retired && [ "$had" = 0 ]; then
+    echo "the shared token is retired ($SHARED_RETIRED_FILE) and there is no replication token at $NODE_TOKEN_FILE: the nodes would have nothing to show each other. Nothing was changed." >&2; return 1
+  fi
   for f in "$MACHINE_DIR"/*; do
     [ -e "$f" ] || continue
     name=$(basename "$f"); tok=$(tr -d '\n' <"$f" 2>/dev/null || true)
@@ -79,11 +101,19 @@ check_tokens() {
     tok="${line##*:}"
     [ "${#tok}" -ge 24 ] || { echo "a token in the node token file is shorter than 24 characters" >&2; return 1; }
     case "$seen" in
-      *$'\n'"$tok"$'\n'*) echo "the same token appears twice in what nodes would get. Is $TOKEN_FILE a machine token (one of $MACHINE_DIR)? It must be the shared token." >&2; return 1 ;;
+      *$'\n'"$tok"$'\n'*) echo "the same token appears twice in what nodes would get. Is $TOKEN_FILE a machine token (one of $MACHINE_DIR)? It must be the shared token (or, once that is retired, the mark $SHARED_RETIRED_FILE must be there: deploy/node-token.sh retire-shared)." >&2; return 1 ;;
     esac
     seen="$seen$tok"$'\n'
   done <<<"$all"
   return 0
+}
+
+# Validate caller input before --gen-token or any other credential/unit write.
+RETENTION_SET=${AIVOICEBUS_NODE_LEASE_RETENTION_ARGS+x}
+RETENTION_ARGS=${AIVOICEBUS_NODE_LEASE_RETENTION_ARGS:-}
+if [ "$RETENTION_SET" = x ]; then deploy/lease-retention.sh validate "$RETENTION_ARGS"; fi
+retention_config() {
+  ssh "$1" 'bash -s -- check-env /etc/aivoicebus/node.env' <deploy/lease-retention.sh
 }
 
 APPLY=0; ONLY=""; PEERS_ONLY=0; TOKENS_ONLY=0
@@ -144,6 +174,15 @@ else
 fi
 [ -z "$BIN" ] || echo "  sha256 $(shasum -a 256 "$BIN" | cut -c1-16)  size $(wc -c < "$BIN")"
 
+# Refuse malformed retained values on every currently reachable selected target
+# before staging any node's credential or unit. Recheck each node before its writes.
+if [ "$APPLY" = 1 ]; then
+  for n in "${NODES[@]}"; do IFS=: read -r name alias _ <<<"$n"
+    [ -z "$ONLY" ] || [ "$ONLY" = "$name" ] || continue
+    if ssh_ok "$alias"; then retention_config "$alias" >/dev/null; fi
+  done
+fi
+
 SKIPPED=()
 for n in "${NODES[@]}"; do IFS=: read -r name alias ip <<<"$n"
   [ -z "$ONLY" ] || [ "$ONLY" = "$name" ] || continue
@@ -166,7 +205,14 @@ for n in "${NODES[@]}"; do IFS=: read -r name alias ip <<<"$n"
   # Never overwrite a running node's token file with a token the node does not accept as the
   # shared one: that is how a machine's own token, or a stale file on another admin's laptop,
   # would take every other machine's access away.
-  if { [ "$PEERS_ONLY" = 0 ] || [ "$TOKENS_ONLY" = 1 ]; } && [ -z "${AIVOICEBUS_FORCE_TOKEN:-}" ]; then
+  if { [ "$PEERS_ONLY" = 0 ] || [ "$TOKENS_ONLY" = 1 ]; } && [ -z "${AIVOICEBUS_FORCE_TOKEN:-}" ] && shared_retired; then
+    # No shared token to know the node by: it must already take a replication token kept here, or
+    # a stale node-token file on another admin's machine would cut this node off from its peers.
+    rc=0; node_token_known "$ip" || rc=$?
+    if [ "$rc" = 1 ] && [ "$(http_code "$TOKEN_FILE" "http://$ip:$PORT/healthz")" != 000 ]; then
+      echo "   $name does not take the replication token in $NODE_TOKEN_FILE. Refusing to overwrite its token file. AIVOICEBUS_FORCE_TOKEN=1 overrides, for a node whose tokens you are deliberately replacing." >&2; exit 1
+    fi
+  elif { [ "$PEERS_ONLY" = 0 ] || [ "$TOKENS_ONLY" = 1 ]; } && [ -z "${AIVOICEBUS_FORCE_TOKEN:-}" ]; then
     trusted=0; answered=0
     for probe in "$TOKEN_FILE" "$TOKEN_FILE.next"; do # the staged next token counts: a rotation may be half done
       [ -s "$probe" ] || continue
@@ -179,6 +225,9 @@ for n in "${NODES[@]}"; do IFS=: read -r name alias ip <<<"$n"
       echo "   $name does not accept $TOKEN_FILE as the shared token (or it is a machine token). Refusing to overwrite its token file. AIVOICEBUS_FORCE_TOKEN=1 overrides, for a node whose token you are deliberately replacing." >&2; exit 1
     fi
   fi
+
+  keepret=$(retention_config "$alias")
+  if [ "$RETENTION_SET" = x ]; then keepret="LEASE_RETENTION_ARGS=$RETENTION_ARGS"; fi
 
   TOKSTEP=':'; TOKFAIL=':'
   if [ "$PEERS_ONLY" = 0 ] || [ "$TOKENS_ONLY" = 1 ]; then
@@ -210,6 +259,7 @@ for n in "${NODES[@]}"; do IFS=: read -r name alias ip <<<"$n"
     keepleave=\$(grep '^AIVOICEBUS_LEAVING=' /etc/aivoicebus/node.env 2>/dev/null || true)
     printf 'NODE=%s\nADDR=%s\nPEERS=%s\nRELEASE_ARGS=--release-dir /srv/aivoicebus-release\n' '$name' '$ip:$PORT' '$peers' > /etc/aivoicebus/node.env
     [ -z \"\$keep\" ] || echo \"\$keep\" >> /etc/aivoicebus/node.env
+    [ -z '$keepret' ] || printf '%s\n' '$keepret' >> /etc/aivoicebus/node.env
     case '$REQSIG' in   # signed messages only: set, taken out, or kept as the node has it
       1) echo 'AIVOICEBUS_REQUIRE_SIGNED=1' >> /etc/aivoicebus/node.env ;;
       0) ;;
