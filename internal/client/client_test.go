@@ -435,13 +435,18 @@ func TestADeadFirstNodeIsReplacedImmediatelyNotAfterTheHedgeDelay(t *testing.T) 
 	deadURL := dead.URL
 	dead.Close()
 	b, _ := node(t, "b", nil)
-	c := &client.Client{URLs: []string{deadURL, b.URL}, Token: "t", HedgeDelay: 5 * time.Second}
-	start := time.Now()
-	if _, err := c.Inbox("x/y", false); err != nil {
-		t.Fatal(err)
-	}
-	if took := time.Since(start); took > 500*time.Millisecond {
-		t.Errorf("a refused connection should fail over at once, took %v", took)
+	// the hedge delay is an hour: only failing over on the refused connection can have the answer back, and it being
+	// back at all is the check, with a limit that a slow machine does not reach
+	c := &client.Client{URLs: []string{deadURL, b.URL}, Token: "t", HedgeDelay: time.Hour}
+	done := make(chan error, 1)
+	go func() { _, err := c.Inbox("x/y", false); done <- err }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("a refused connection did not fail over: the read waited for the hedge delay")
 	}
 }
 
