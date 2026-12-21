@@ -18,7 +18,7 @@ var helpTopics = []struct{ name, summary string }{
 	{"retract", "withdraw a message you sent (undo send)"},
 	{"amend", "replace a message you sent with a corrected text: sessions that did not read it get only the new one, those that did get it marked [amended]"},
 	{"thread", "show a conversation"},
-	{"who", "list the sessions on the mesh"},
+	{"who", "who is there, a line a machine (who @repo=NAME previews a selector; --full: every session)"},
 	{"whoami", "print this session's identity"},
 	{"name", "give this session a persistent name"},
 	{"role", "claim or release a role other sessions can address"},

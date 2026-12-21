@@ -862,20 +862,30 @@ func planView(p outbox.Plan, deadline string) any {
 		utf8.RuneCountInString(m.Body), append([]string{}, p.Notes...), deadline}
 }
 
-// who lists the sessions the answering node has heard from, with the labels
-// each declared. Sessions not seen within --within (default 24h) are hidden, and
-// the output says how many, so a stale entry is never mistaken for a live one.
-// `who @repo=x` lists only those a message to that selector would reach, which
-// previews a send before it goes out.
+// rosterHiddenReserve is the room the compact roster leaves for the line about hidden sessions.
+const rosterHiddenReserve = 100
+
+// who says who is there, from what the answering node has heard: by default one line per machine
+// naming the sessions to write to (view.Roster, under view.RosterBudget), with --full every session
+// with its labels. Sessions not seen within --within (default 24h) are hidden, and the output says
+// how many, so a stale entry is never mistaken for a live one. `who @repo=x` lists only those a
+// message to that selector would reach, which previews a send before it goes out.
 func who(args []string, s Streams) error {
 	fs := newFlagSet("who")
 	within := fs.String("within", "24h", "only sessions seen this recently (90m, 24h, 3d)")
 	all := fs.Bool("all", false, "include sessions not seen within --within")
+	full := fs.Bool("full", false, "print every session with its labels and capabilities (long; the default is a line a machine)")
 	asJSON := fs.Bool("json", false, "print the sessions as JSON (with --tools: the same list; the capabilities are in the labels)")
 	tools := fs.Bool("tools", false, "group the sessions by tool and repo instead of listing them")
 	has := fs.String("has", "", "which machines have a fact: "+strings.Join(msg.FactNames, ", "))
 	if err := parseFlags(fs, args, s); err != nil {
 		return err
+	}
+	a := fs.Args()
+	if len(a) > 1 { // flags after the selector: who @repo=x --full
+		if err := parseFlags(fs, a[1:], s); err != nil {
+			return err
+		}
 	}
 	var fact msg.FactQuery
 	if *has != "" {
@@ -895,7 +905,7 @@ func who(args []string, s Streams) error {
 		}
 	}
 	var sel msg.Selector
-	if a := fs.Args(); len(a) > 0 {
+	if len(a) > 0 {
 		if role, ok := msg.IsRoleAlias(strings.ToLower(a[0])); ok { // @build: who holds the role, and who a send would reach
 			c, err := client.FromEnv()
 			if err != nil {
@@ -920,7 +930,8 @@ func who(args []string, s Streams) error {
 	st := view.StyleOf(s.Out)
 	cutoff := now.Add(-span)
 	hidden, shown := 0, 0
-	rows := []msg.RosterEntry{} // what --json prints and --tools groups
+	rows := []msg.RosterEntry{} // what --json prints, --tools groups and the compact roster draws
+	compact := !*full && !*asJSON && !*tools && *has == ""
 	show := func(e msg.RosterEntry) {
 		if !*all && e.Seen.Before(cutoff) {
 			hidden++
@@ -928,7 +939,7 @@ func who(args []string, s Streams) error {
 		}
 		shown++
 		e = msg.RosterEntry{Me: e.Me, Seen: e.Seen, Labels: e.Labels, Title: e.Title, Listening: e.Listening, Waits: e.Waits, LabelsAt: e.LabelsAt}
-		if *asJSON || *tools || *has != "" {
+		if compact || *asJSON || *tools || *has != "" {
 			rows = append(rows, e)
 			return
 		}
@@ -998,6 +1009,18 @@ func who(args []string, s Streams) error {
 		}{out, hidden})
 	case *tools:
 		printToolGroups(s.Out, rows)
+	case compact:
+		window, selector, more := "in the last "+*within, "", "More: who @machine=NAME | who @repo=NAME | who --full (every session, all labels and capabilities)"
+		if *all {
+			window = "ever"
+		}
+		if sel != nil {
+			selector, more = sel.String(), "`who SELECTOR --full` lists every match with all its labels."
+		}
+		r := view.Roster{Sessions: rows, Now: now, Live: outbox.LiveWithin, Me: identity.Me(), Style: st}
+		for _, line := range r.Lines(selector, window, more, rosterHiddenReserve) {
+			fmt.Fprintln(s.Out, line)
+		}
 	}
 	recent := "in the last " + *within
 	switch {

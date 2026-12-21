@@ -106,7 +106,7 @@ git in the directory it works in; the repo name comes from `origin`, which also 
 `origin` label, owner/name, that the collision radar compares), `tool`,
 `machine`, `host` (the plain hostname, so `@host=laptop` reaches every Mac named laptop),
 and on a Mac `chip` and `product`, plus anything in `AIVOICEBUS_LABELS=key=value,...`.
-`aivoicebus whoami --labels` shows a session's; `aivoicebus who` lists sessions with
+`aivoicebus whoami --labels` shows a session's; `aivoicebus who --full` lists sessions with
 theirs; `aivoicebus who @repo=x` previews who a selector would reach.
 
 Terms can offer alternatives (`@repo=api|web`) and exclude (`@tool=claude,repo!=web`; an
@@ -132,7 +132,7 @@ the send (the MCP `aivoicebus_send` only previews until `confirm_caps` is true),
 pinned role. `aivoicebus who --tools`
 groups the live sessions by tool and repo, with each one's caps.
 
-What a session can do needs no setup beyond that: `who` (after `can:`), `who --json` (`caps`), `fleet`
+What a session can do needs no setup beyond that: `who --full` (after `can:`), `who --json` (`caps`), `fleet`
 (per machine) and the viewer (each card) list its **capabilities**, read from its labels: the declared
 words, `repo:OWNER/NAME` (from the checkout's origin; the bare name without one), `branch:…`, `tool:…`,
 `model:…` and `role:…`. A machine with a GPU adds `gpu` and what runs on it (`metal` on Apple silicon,
@@ -331,7 +331,24 @@ it never read, with who they were for and for how long they have waited, and wha
 
 ### Who is around
 
-`aivoicebus who` lists the sessions seen in the last 24 hours and says how many older ones
+`aivoicebus who` says who is there: one line per machine, with how many of its sessions are active (in a
+wait, or seen in the last 30 minutes) out of those seen in the last 24 hours, the sessions to write to
+first (listening, then the most recently seen; yours last, marked `(you)`), their repository, and the other
+repositories active there:
+
+    mac14-m1pro-mbp 2 active/45: mac14-m1pro-mbp/claude.aac5 "Aivoicebus standby" (listening) repo=aivoicebus | mac14-m1pro-mbp/claude.632e (seen 14:03) repo=web
+    build-vm 0 active/3: build-vm/worker (seen Oct 17 14:03 EEST)
+    48 session(s) on 2 machine(s) seen in the last 24h, 2 active (in a wait, or seen in the last 30m). Write to a full id, or to the machine name for all on it.
+
+It never passes 1,900 characters: rows name fewer sessions, then drop titles, and at last the quietest
+machines are counted and named on one line. The details are one flag away: `who @machine=NAME` or
+`who @repo=NAME` lists the sessions of one machine or repository, a line each (under the same limit, with
+a count of what did not fit), `who --full` prints every session with all its labels and capabilities (the
+form `who` had before; tens of thousands of characters on a busy mesh), and `--json` is every session for a
+program. The MCP `aivoicebus_who` tool answers the same way (`labels: true` for the labels of the 25 seen
+most recently).
+
+`who` hides sessions not seen in the last 24 hours and says how many
 it hid (`--within 3d` widens the window, `--all` shows everyone). A node forgets sessions
 it has not heard from for 7 days and remembers at most 5000, oldest first out, so the
 roster cannot grow without bound; identities known only from messages they sent stay in
