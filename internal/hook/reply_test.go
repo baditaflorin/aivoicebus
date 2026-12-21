@@ -227,7 +227,7 @@ func TestAReplyIsAcknowledgedOnlyAfterItWasWrittenOut(t *testing.T) {
 	q := asked(t, s)
 	s.Send(msg.Message{From: "other/agent", To: "air/codex", Re: q.ID, Body: "done"})
 	spy := &ackSpy{s: s}
-	Run([]string{"--tool", "codex", "--event", "prompt"}, nil, spy)
+	runSettled(t, []string{"--tool", "codex", "--event", "prompt"}, nil, spy)
 	if !spy.written || spy.unread != 1 {
 		t.Fatalf("the reply must still be unread when the hook writes it: written=%v unread=%d", spy.written, spy.unread)
 	}

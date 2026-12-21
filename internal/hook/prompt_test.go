@@ -17,7 +17,7 @@ import (
 func promptHook(t *testing.T, stdin string) string {
 	t.Helper()
 	var out strings.Builder
-	Run([]string{"--tool", "claude", "--event", "prompt"}, strings.NewReader(stdin), &out)
+	runSettled(t, []string{"--tool", "claude", "--event", "prompt"}, strings.NewReader(stdin), &out)
 	return out.String()
 }
 
@@ -94,36 +94,35 @@ func TestASlowAckNeverSwallowsAnUrgentMessage(t *testing.T) {
 }
 
 func TestSessionStartPrintsFirstAndOnlyThenAcknowledgesABacklog(t *testing.T) {
+	// What is counted is how the acknowledgements go out, not how many fit in the 600 ms budget: that says how fast the
+	// machine is. With the budget out of the way no request is given up on, so the node's count of what it waits on is
+	// the hook's own (a request the hook gave up on is still being served, and a new one would add to it).
+	old := ackBudget
+	ackBudget = 30 * time.Second
+	defer func() { ackBudget = old }()
 	s, load := slowAckNode(t, 250*time.Millisecond)
 	s.SetSendLimit(1 << 30)
 	for i := 0; i < 30; i++ {
 		s.Send(msg.Message{From: "other/agent", To: "air/codex", Body: fmt.Sprintf("low value %d", i), Prio: msg.PrioFYI})
 	}
 	s.Send(msg.Message{From: "other/agent", To: "air/codex", Body: "please review", Prio: msg.PrioAsk})
-	start := time.Now()
 	got := runHook(t, "")
 	if !strings.Contains(got, "please review") || !strings.Contains(got, "30 low-priority (fyi)") {
 		t.Fatalf("%q", got)
 	}
-	if d := time.Since(start); d > 2*time.Second {
-		t.Errorf("30 acks at 250ms each must run in parallel, within the budget: %v", d)
-	}
-	// They go out in parallel, at most 8 at a time (ackSet.send). How many are confirmed inside the 600 ms budget says
-	// how fast the machine is, not whether they are parallel (two rounds of 250 ms leave 100 ms), so that is not what is
-	// counted: it is how many the node was waiting on at once.
+	// They go out in parallel (more than one at a time: serial would be 1), at most 8 at a time (ackSet.send).
 	if peak := load.peak.Load(); peak < 2 || peak > 8 {
 		t.Errorf("acknowledgements are sent in parallel, 8 at a time at most: the node waited on %d at once", peak)
 	}
-	// Every acknowledgement that reached the node is applied, even one the hook stopped waiting for; the rest were
-	// not sent, and are shown next time.
-	deadline := time.Now().Add(5 * time.Second)
-	for load.inflight.Load() > 0 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
+	// Every acknowledgement was sent and applied: the hook waited for them (that is what the budget is for), and the
+	// backlog is cleared.
+	if n := load.received.Load(); n != 31 {
+		t.Errorf("%d acknowledgements reached the node, want 31", n)
+	}
+	if left := len(s.Inbox("air/codex", false)); left != 0 {
+		t.Errorf("%d messages are still unread", left)
 	}
 	t.Logf("peak %d at once, %d acknowledgements reached the node", load.peak.Load(), load.received.Load())
-	if left, want := len(s.Inbox("air/codex", false)), 31-int(load.received.Load()); left != want {
-		t.Errorf("%d acknowledgements reached the node, so %d messages should be left unread: %d are", load.received.Load(), want, left)
-	}
 }
 
 func TestThePromptHookIsSilentUnlessSomethingIsUrgent(t *testing.T) {

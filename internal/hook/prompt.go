@@ -44,7 +44,9 @@ func runPromptEvent(args []string, stdin io.Reader, out io.Writer) {
 	var pending *ackSet
 	note := meshNote{prompt: true}
 	done := make(chan struct{})
+	background.Add(1)
 	go func() {
+		defer background.Done()
 		defer close(done)
 		defer func() { _ = recover() }()
 		pending = promptCheck(args, stdin, &buf, deadline, every, &note)

@@ -156,29 +156,27 @@ func TestTheRadarTakesASessionWithoutAnIdSuffixForItself(t *testing.T) {
 	}
 }
 
-// The wait for the roster is bounded and skipped when waiting cannot help.
+// The wait for the roster is bounded and skipped when waiting cannot help. It is the value that is checked, not
+// how long a call took: a bound on elapsed time fails on a busy machine.
 func TestTheRadarWaitsOnlyAsLongAsItShould(t *testing.T) {
-	never := func() *radar { return &radar{got: make(chan radarSeen, 1), start: time.Now()} }
-	took := func(inboxFailed bool, inboxTook, deadline time.Duration) time.Duration {
-		var b strings.Builder
-		start := time.Now()
-		never().print(&b, "air/codex", mine, deadline, inboxFailed, inboxTook)
-		if b.Len() != 0 {
-			t.Errorf("a roster that never arrives prints nothing: %q", b.String())
-		}
-		return time.Since(start)
-	}
-	if d := took(false, 10*time.Millisecond, 2500*time.Millisecond); d < radarGrace || d > radarGrace+200*time.Millisecond {
+	r := &radar{got: make(chan radarSeen, 1), start: time.Now()}
+	if d := r.wait(2500*time.Millisecond, false, 10*time.Millisecond); d != radarGrace {
 		t.Errorf("a healthy, quick inbox read leaves the roster the grace and no more: %v", d)
 	}
-	if d := took(true, 10*time.Millisecond, 2500*time.Millisecond); d > 50*time.Millisecond {
+	if d := r.wait(2500*time.Millisecond, true, 10*time.Millisecond); d != 0 {
 		t.Errorf("a failed inbox read means the nodes are not answering: no wait: %v", d)
 	}
-	if d := took(false, radarSlow, 2500*time.Millisecond); d > 50*time.Millisecond {
+	if d := r.wait(2500*time.Millisecond, false, radarSlow); d != 0 {
 		t.Errorf("a slow inbox read has cost enough already: %v", d)
 	}
-	if d := took(false, 10*time.Millisecond, radarGrace); d > 50*time.Millisecond {
+	if d := r.wait(radarGrace, false, 10*time.Millisecond); d != 0 {
 		t.Errorf("never past the hook's own deadline: %v", d)
+	}
+	// and print does what wait says: a roster that never arrives prints nothing, and a roster already there is printed
+	var b strings.Builder
+	(&radar{got: make(chan radarSeen, 1), start: time.Now()}).print(&b, "air/codex", mine, 2500*time.Millisecond, true, 10*time.Millisecond)
+	if b.Len() != 0 {
+		t.Errorf("a roster that never arrives prints nothing: %q", b.String())
 	}
 }
 
@@ -229,15 +227,18 @@ func TestTheSessionStartHookPrintsTheRadarAfterTheInbox(t *testing.T) {
 }
 
 func TestASlowOrBrokenRosterNeitherDelaysNorBreaksTheHook(t *testing.T) {
-	s := radarMesh(t, func(w http.ResponseWriter, r *http.Request) { time.Sleep(3 * time.Second) })
+	// A roster that never answers. If the hook waited for it, it would run into its deadline and print nothing at all,
+	// so the inbox being printed is what says the wait is bounded (a time limit would fail on a busy machine).
+	old := Deadline
+	Deadline = 10 * time.Second
+	defer func() { Deadline = old }()
+	release := make(chan struct{})
+	s := radarMesh(t, func(w http.ResponseWriter, r *http.Request) { <-release })
+	t.Cleanup(func() { close(release) }) // before the node is closed, which waits for its handlers
 	s.Send(msg.Message{From: "other/agent", To: "air/codex", Body: "please review"})
-	start := time.Now()
 	got := runHook(t, "")
 	if !strings.Contains(got, "please review") || strings.Contains(got, "session(s) on this repo") {
 		t.Errorf("the inbox is printed, the radar is not:\n%s", got)
-	}
-	if d := time.Since(start); d > radarGrace+700*time.Millisecond { // the grace, and the inbox read and acknowledgements around it
-		t.Errorf("a slow roster costs at most the grace (%v): %v", radarGrace, d)
 	}
 
 	s = radarMesh(t, func(w http.ResponseWriter, r *http.Request) { http.Error(w, "boom", http.StatusInternalServerError) })
