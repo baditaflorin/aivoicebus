@@ -23,6 +23,7 @@ type hookSpec struct {
 	command string
 	timeout int    // in the unit the tool reads (seconds for Claude and Codex, milliseconds for Gemini)
 	name    string // a handler name, for tools that show one (Gemini CLI); "" for none
+	sound   bool   // an entry of `aivoicebus sound hooks install` (soundhooks.go), not of the session hooks
 }
 
 // hookSpecs: a session start reads and shows the inbox; a prompt submit is a silent,
@@ -50,6 +51,27 @@ func secondsOf(v any) int {
 }
 
 func isAiVoiceBus(h any) bool { return strings.Contains(commandOf(h), "aivoicebus") }
+
+// soundHookMarker is in the command of every hook `aivoicebus sound hooks install` writes, and in none of the
+// session hooks'. It is what tells the two apart, because both run the same binary and sit under the same
+// events (UserPromptSubmit holds one of each): setup keeps exactly one session hook per event and must not
+// take the person's opt-in taps for a stale copy of it, and `sound hooks uninstall` must not take the session
+// hooks. `aivoicebus uninstall` removes both, as it removes everything of ours.
+const soundHookMarker = " sound hook "
+
+func isSoundHook(h any) bool {
+	return isAiVoiceBus(h) && strings.Contains(commandOf(h), soundHookMarker)
+}
+
+func isSessionHook(h any) bool { return isAiVoiceBus(h) && !isSoundHook(h) }
+
+// owns reports whether h is a hook of the kind this spec installs.
+func (sp hookSpec) owns(h any) bool {
+	if sp.sound {
+		return isSoundHook(h)
+	}
+	return isSessionHook(h)
+}
 
 // ensureHook makes doc contain exactly one aivoicebus entry, the canonical one, for
 // each event in hookSpecs, and leaves every other hook and setting alone. Old
@@ -95,7 +117,7 @@ func (sp hookSpec) ensure(hooks map[string]any) (bool, error) {
 	found, canonical := 0, 0
 	for _, e := range entries {
 		for _, h := range hooksOf(e) {
-			if isAiVoiceBus(h) {
+			if sp.owns(h) {
 				found++
 				if sp.isCanonical(h) {
 					canonical++
@@ -117,7 +139,7 @@ func (sp hookSpec) ensure(hooks map[string]any) (bool, error) {
 		}
 		var rest []any
 		for _, h := range hs {
-			if !isAiVoiceBus(h) {
+			if !sp.owns(h) {
 				rest = append(rest, h)
 			}
 		}
@@ -148,7 +170,7 @@ func hookStatus(doc map[string]any) string {
 		found, canonical := 0, 0
 		for _, e := range entries {
 			for _, h := range hooksOf(e) {
-				if isAiVoiceBus(h) {
+				if sp.owns(h) {
 					found++
 					if sp.isCanonical(h) {
 						canonical++

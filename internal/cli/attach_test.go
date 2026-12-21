@@ -251,7 +251,7 @@ func TestTailAnnouncePushAndGet(t *testing.T) {
 	}
 
 	t.Setenv("AIVOICEBUS_ME", "air/codex")
-	_, inbox, _ := run(t, "", "inbox")
+	_, inbox, _ := run(t, "", "inbox", "--full") // the id is read from the full header
 	if !strings.Contains(inbox, "following the build") || !strings.Contains(inbox, "live log") {
 		t.Fatalf("inbox:\n%s", inbox)
 	}

@@ -45,6 +45,7 @@ func init() {
 		"whoami":  whoami,
 		"name":    nameCmd,
 		"role":    roleCmd,
+		"owner":   ownerCmd,
 		"hook":    hookCmd,
 		"setup":   setup,
 		"doctor":  doctor,
@@ -53,6 +54,10 @@ func init() {
 		"mesh":    meshCmd,
 		"nodes":   nodesCmd,
 		"quiet":   quietCmd,
+		"sound":   soundCmd,
+		"tap":     tapCmd,
+		"light":   lightCmd,
+		"listen":  listenCmd,
 		"reply":   reply,
 		"mcp":     mcpCmd,
 		"export":  exportCmd,
@@ -73,6 +78,7 @@ func init() {
 		"task":      taskCmd,
 		"ask":       askCmd,
 		"claim":     claimCmd,
+		"decline":   declineCmd,
 		"queue":     queueCmd,
 		"wait":      waitCmd,
 		"ping":      pingCmd,
@@ -81,7 +87,10 @@ func init() {
 		"lease":     leaseCmd,
 		"room":      roomCmd,
 		"keys":      keysCmd,
+		"ssh-keys":  sshKeysCmd,
 		"worker":    workerCmd,
+		"forward":   forwardCmd,
+		"run":       runCmd,
 
 		"trust-codex": trustCodexCmd,
 		"watch":       watchCmd,
@@ -90,6 +99,8 @@ func init() {
 		"cancel":      cancelCmd,
 		"pause":       pauseCmd,
 		"held":        heldCmd,
+		"needs":       needsCmd,
+		"done":        doneCmd,
 		"ask-human":   askHumanCmd,
 		"answer":      answerCmd,
 		"progress":    progressCmd,
@@ -103,10 +114,13 @@ func init() {
 		"token":       tokenCmd,
 		"resume":      resumeCmd,
 		"approver":    approverCmd,
+		"person":      personCmd,
+		"say":         sayCmd,
 		"deny":        denyCmd,
 		"incident":    incidentCmd,
 		"state":       stateCmd,
 		"share":       shareCmd,
+		"after":       afterCmd,
 	}
 }
 
@@ -118,6 +132,12 @@ func (e exitError) Error() string { return fmt.Sprintf("exit %d", e.code) }
 
 // Run executes one aivoicebus invocation and returns its exit code.
 func Run(args []string, s Streams) int {
+	args, colour, err := takeColour(args)
+	if err != nil {
+		fmt.Fprintln(s.Err, "error:", err)
+		return exitCode(err)
+	}
+	setLaunchEnv(os.Environ()) // what `after` hands its command: the environment as typed, before the settings file adds to it
 	config.LoadEnvFile()
 	client.SetRelease(version.Release) // every request says which release this machine runs (aivoicebus fleet)
 	if len(args) < 1 {
@@ -136,12 +156,13 @@ func Run(args []string, s Streams) int {
 		fmt.Fprintln(s.Err, "error:", fmt.Errorf("unknown command %q: `aivoicebus help` lists the commands", args[0]))
 		return 1
 	}
+	s = withColour(args[0], colour, s)
 	var counted *countingWriter
 	if agentReads[args[0]] && os.Getenv("AIVOICEBUS_AGENT") != "" { // an agent session ran it: its output is context
 		counted = &countingWriter{w: s.Out}
 		s.Out = counted
 	}
-	err := cmd(args[1:], s)
+	err = cmd(args[1:], s)
 	if counted != nil {
 		config.NoteUsage(identity.Me(), "cli:"+args[0], counted.n)
 	}
@@ -161,9 +182,16 @@ func Run(args []string, s Streams) int {
 }
 
 // agentReader reports whether an agent reads what command prints: the hooks and the MCP server
-// always, other commands when run in an agent's session (its hook exported AIVOICEBUS_AGENT).
+// always, other commands when run in an agent's session. Only Claude Code's hook exports
+// AIVOICEBUS_AGENT, so the session is found the way the person's own commands find it
+// (identity.AgentCaller: the variable, or an agent tool above this process): a Codex or Gemini
+// shell is an agent's session too.
 func agentReader(command string) bool {
-	return command == "hook" || command == "mcp" || os.Getenv("AIVOICEBUS_AGENT") != ""
+	if command == "hook" || command == "mcp" {
+		return true
+	}
+	agent, _ := identity.AgentCaller()
+	return agent
 }
 
 // screenForAgent holds back a message msg.HoldReason objects to, unless the person released it,
@@ -178,7 +206,7 @@ func screenForAgent(m msg.Message) string {
 }
 
 // agentReads are the commands whose output an agent reads into its context.
-var agentReads = map[string]bool{"inbox": true, "wait": true, "thread": true, "queue": true, "status": true, "ping": true, "who": true, "usage": true, "ask": true, "share": true}
+var agentReads = map[string]bool{"inbox": true, "wait": true, "thread": true, "queue": true, "status": true, "needs": true, "ping": true, "who": true, "usage": true, "ask": true, "share": true}
 
 type countingWriter struct {
 	w io.Writer

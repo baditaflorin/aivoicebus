@@ -10,15 +10,16 @@ import (
 	"fmt"
 	"net/url"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/baditaflorin/aivoicebus/internal/client"
 	"github.com/baditaflorin/aivoicebus/internal/config"
 	"github.com/baditaflorin/aivoicebus/internal/msg"
+	"github.com/baditaflorin/aivoicebus/internal/needs"
 	"github.com/baditaflorin/aivoicebus/internal/release"
 	"github.com/baditaflorin/aivoicebus/internal/view"
+	"github.com/baditaflorin/aivoicebus/internal/wants"
 )
 
 // DefaultBudget is how long the screen waits for its parts. A hedged read gets past one hung node
@@ -48,8 +49,11 @@ type Options struct {
 	Held   func() int     // messages held back from agents and not released by the person
 	Worker func() *Worker // this machine's worker, from the service manager and the worker's lock
 	// Deploy counts the machine tokens kept here: the machine you deploy from, which keeps the
-	// shared token (machine tokens cannot replicate or deploy). nil or 0: not the deploy machine.
+	// shared token while the mesh has one (the deploy scripts push it to the nodes). nil or 0: not
+	// the deploy machine.
 	Deploy func() int
+	// Auto is this machine's automatic update (`aivoicebus update --auto`): the setting and the last run.
+	Auto func() *Auto
 
 	// Retired are configured nodes the signed node list retired (config.Resolve). They are not
 	// among the Client's nodes, unless RetiredKept: AIVOICEBUS_URL names no node of the list.
@@ -98,7 +102,22 @@ type Release struct {
 	Nodes  map[string]int `json:"nodes"`  // release -> how many answering nodes run it
 	Latest string         `json:"latest"` // the newest release a node announced ("" if none did)
 	Update bool           `json:"update"` // Latest is newer than Here: `aivoicebus update` installs it
+	Auto   *Auto          `json:"auto,omitempty"`
 }
+
+// Auto is this machine's automatic update: whether the person turned it on and what its last run did.
+type Auto struct {
+	On     bool       `json:"on"`
+	Since  *time.Time `json:"since,omitempty"`
+	Tried  *time.Time `json:"tried,omitempty"`  // when the last run started
+	Result string     `json:"result,omitempty"` // installed, rolled back, failed, up to date, skipped; "" while a run is under way
+	To     string     `json:"to,omitempty"`     // the release it went for
+	Error  string     `json:"error,omitempty"`
+	Skip   string     `json:"skip,omitempty"` // the release rolled back from here: never installed by itself
+}
+
+// Failed reports whether the last run ended without the release it went for.
+func (a *Auto) Failed() bool { return a != nil && (a.Result == "failed" || a.Result == "rolled back") }
 
 // Nodes is the mesh in one line.
 type Nodes struct {
@@ -142,12 +161,18 @@ type Tasks struct {
 }
 
 // Person is what waits for this machine's person: questions (ask-human), approvals, and agents
-// that are stuck and asked for the person (aivoicebus stuck).
+// that are stuck and asked for the person (aivoicebus stuck). It is classified and filtered by
+// package needs, so it counts what `aivoicebus needs` lists.
 type Person struct {
 	Questions []string `json:"questions"` // message ids
 	Approvals []string `json:"approvals"`
-	Stuck     []string `json:"stuck"` // agents here that said they are blocked and need the person
-	Tasks     []string `json:"tasks"` // tasks meant for the person (token hand, task --person)
+	Stuck     []string `json:"stuck"`     // agents here that said they are blocked and need the person
+	Tasks     []string `json:"tasks"`     // tasks meant for the person (token hand, task --person)
+	Escalated []string `json:"escalated"` // tasks nobody took, told to the person
+	Messages  []string `json:"messages"`  // plain messages to the person
+	// OldestSec is how long the one that waited longest has waited.
+	OldestSec int64 `json:"oldest_age_seconds"`
+	tokens    int   // how many of Tasks are a [token hand]: a count for the summary line
 	// NotChecked says why the person's inbox was not looked at ("" when it was).
 	NotChecked string `json:"not_checked,omitempty"`
 }
@@ -311,6 +336,7 @@ func Gather(o Options) Report {
 				return nil
 			}
 			in, ts := &Inbox{}, &Tasks{IDs: []string{}}
+			ms, _ = wants.Split(wants.Local(), ms) // what its sender's condition already settled is nobody's
 			for _, m := range ms {
 				if m.Kind == msg.KindTask && msg.PersonOnly(m) {
 					continue // the person's to take, not this session's: the person part counts it
@@ -353,7 +379,7 @@ func Gather(o Options) Report {
 			if err != nil {
 				return nil
 			}
-			p := &Person{Questions: []string{}, Approvals: []string{}, Stuck: []string{}, Tasks: []string{}}
+			p := &Person{Questions: []string{}, Approvals: []string{}, Stuck: []string{}, Tasks: []string{}, Escalated: []string{}, Messages: []string{}}
 			if !h.Has(msg.FeatureInboxPeek) {
 				p.NotChecked = "the nodes are too old to look without marking the person present"
 				return func(r *Report) { r.Person = p }
@@ -362,17 +388,26 @@ func Gather(o Options) Report {
 			if err != nil {
 				return nil
 			}
-			for _, m := range ms {
-				switch {
-				case strings.HasPrefix(m.Body, msg.AskPrefix):
+			ms, _ = wants.Split(wants.Local(), ms)
+			t := now()
+			for _, m := range needs.Waiting(ms, o.Here) {
+				switch needs.Classify(m) {
+				case needs.KindQuestion:
 					p.Questions = append(p.Questions, m.ID)
-				case strings.HasPrefix(m.Body, msg.ApprovalTag):
+				case needs.KindApproval:
 					p.Approvals = append(p.Approvals, m.ID)
-				case msg.IsStuck(m.Body):
+				case needs.KindStuck:
 					p.Stuck = append(p.Stuck, m.ID)
-				case m.Kind == msg.KindTask && msg.PersonOnly(m):
+				case needs.KindEscalated:
+					p.Escalated = append(p.Escalated, m.ID)
+				case needs.KindMessage:
+					p.Messages = append(p.Messages, m.ID)
+				case needs.KindToken:
+					p.Tasks, p.tokens = append(p.Tasks, m.ID), p.tokens+1
+				default: // a task for the person (task --person)
 					p.Tasks = append(p.Tasks, m.ID)
 				}
+				p.OldestSec = max(p.OldestSec, int64(t.Sub(m.At).Seconds()))
 			}
 			return func(r *Report) { r.Person = p }
 		})
@@ -422,6 +457,9 @@ func Gather(o Options) Report {
 		}
 	}
 	rel.Update = release.Newer(rel.Latest, rel.Here)
+	if o.Auto != nil {
+		rel.Auto = o.Auto()
+	}
 	r.Release = rel
 	r.Unknown = []string{}
 	for _, s := range Sections {

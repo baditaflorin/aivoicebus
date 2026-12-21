@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -38,8 +39,19 @@ func versionCmd(args []string, s Streams) error {
 	return nil
 }
 
-func usageCmd(_ []string, s Streams) error {
-	fmt.Fprint(s.Out, assets.Usage())
+// usageCmd prints the card an agent reads before it sends; --full prints the whole how-to (what
+// this command printed before the one-line form).
+func usageCmd(args []string, s Streams) error {
+	fs := newFlagSet("usage")
+	full := fs.Bool("full", false, "print the whole how-to (about 30 KB) instead of the short card")
+	if err := parseFlags(fs, args, s); err != nil {
+		return err
+	}
+	if *full || slices.Contains(fs.Args(), "--full") { // `usage send --full`: a word before the flag stops flag parsing
+		fmt.Fprint(s.Out, assets.Usage())
+		return nil
+	}
+	fmt.Fprint(s.Out, assets.UsageCard())
 	return nil
 }
 
@@ -47,7 +59,7 @@ func usageCmd(_ []string, s Streams) error {
 func setup(args []string, s Streams) error {
 	fs := newFlagSet("setup")
 	url := fs.String("url", "", "node URLs (comma-separated) to write to the env file")
-	tools := fs.String("tools", "", "tools to configure: claude,codex,gemini (default: all that are installed)")
+	tools := fs.String("tools", "", "tools to configure: claude,codex,gemini,grok (default: all that are installed); grokbot (only when named) sets up the webhook forwarder's start-up line, see `forward`")
 	dry := fs.Bool("dry-run", false, "show what would change; write nothing")
 	yes := fs.Bool("yes", false, "do not ask before the first setup changes files outside ~/.config/aivoicebus (the tools' settings and instruction files, ~/.zshrc)")
 	asJSON := fs.Bool("json", false, "print the steps as JSON")
@@ -191,6 +203,9 @@ func doctor(args []string, s Streams) error {
 		}
 	}
 	checks := append(agentcfg.Doctor(opts), approvalCheck(isTerminal(s.In)))
+	if c, ok := signingKeyCheck(); ok {
+		checks = append(checks, c)
+	}
 	if latest != "" {
 		checks = append(checks, releaseCheck(latest))
 	}
@@ -322,6 +337,22 @@ func approvalCheck(atTerminal bool) agentcfg.Check {
 	return agentcfg.Check{Name: name, Level: agentcfg.LevelWarn, Detail: "nothing on this machine can be approved by a person (no approver key, no notify URL, no terminal): a token install or a write-mode task waits for nobody. Fix: " + fix}
 }
 
+// signingKeyCheck warns about a release signing key kept in plain text at the default path: any
+// process running as the user, a prompt-injected agent included, can read it and sign a release.
+// A machine with no key there, or a sealed one, gets no line.
+func signingKeyCheck() (agentcfg.Check, bool) {
+	path := defaultKeyPath()
+	fi, err := os.Stat(path)
+	if err != nil || !fi.Mode().IsRegular() {
+		return agentcfg.Check{}, false
+	}
+	if sealed, err := release.KeyFileSealed(path); err != nil || sealed {
+		return agentcfg.Check{}, false
+	}
+	return agentcfg.Check{Name: "signing key", Level: agentcfg.LevelWarn,
+		Detail: path + " holds the release signing key in plain text: any process running as you can read it and sign a release. Fix: " + sealKeyCommand(path)}, true
+}
+
 // tokenKindCheck says whether this machine still uses the mesh's shared token, with which anyone
 // holding it can send as this machine; a machine token binds its messages to its name.
 func tokenKindCheck() (agentcfg.Check, bool) {
@@ -337,10 +368,13 @@ func tokenKindCheck() (agentcfg.Check, bool) {
 		return agentcfg.Check{Name: "token kind", Level: agentcfg.LevelOK, Detail: "a machine token, bound to " + host}, true
 	case kind == "observer":
 		return agentcfg.Check{Name: "token kind", Level: agentcfg.LevelWarn, Detail: "the observer token: read-only, this machine cannot send"}, true
+	case kind == msg.TokenReplication:
+		return agentcfg.Check{Name: "token kind", Level: agentcfg.LevelWarn, Detail: "the nodes' replication token: it is for the nodes only, this machine can neither send nor read mail with it. The operator gives this machine its own: deploy/machine-token.sh add " + msg.HostOf(identity.Me()) + " --apply (from the root of an aivoicebus checkout)"}, true
 	}
 	if n := deployTokens(); n > 0 {
-		// The machine you deploy from keeps the shared token (machine tokens cannot replicate or deploy);
-		// it is the one machine where that is right, and it is the one holding machine-tokens/.
+		// The machine you deploy from keeps the shared token for as long as the mesh has one (the deploy
+		// scripts push it to the nodes; deploy/node-token.sh retire-shared ends that and gives this machine
+		// its own); it is the one machine where that is right, and it is the one holding machine-tokens/.
 		return agentcfg.Check{Name: "token kind", Level: agentcfg.LevelOK, Detail: fmt.Sprintf("the mesh's shared token: right here, this machine deploys (it holds machine tokens for %d machine(s) in %s)", n, machineTokensDir())}, true
 	}
 	return agentcfg.Check{Name: "token kind", Level: agentcfg.LevelWarn, Detail: "the mesh's shared token: whoever holds it can send as this machine. Unless this is the machine you deploy from (which keeps it), the operator gives it its own: deploy/machine-token.sh add " + msg.HostOf(identity.Me()) + " --apply (from the root of an aivoicebus checkout), then aivoicebus token hand " + msg.HostOf(identity.Me())}, true

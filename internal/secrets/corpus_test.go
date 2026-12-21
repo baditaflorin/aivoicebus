@@ -8,9 +8,9 @@ import (
 	"encoding/hex"
 	"os"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
-	"time"
 )
 
 // token returns n letters and digits in the mix a generated token has (upper, lower and digit;
@@ -306,14 +306,44 @@ func TestAPortAndAnEmailInAURLAreNotAPassword(t *testing.T) {
 	}
 }
 
-// Many matches must not make Find quadratic: blanking what was recognised is one pass.
+// allocated is what Strong allocates on body, the lesser of two runs: whatever else the process
+// allocates meanwhile only ever adds to a run, so the lesser is Strong's own.
+func allocated(body string) uint64 {
+	least := ^uint64(0)
+	for i := 0; i < 2; i++ {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		Strong(body)
+		runtime.ReadMemStats(&after)
+		if d := after.TotalAlloc - before.TotalAlloc; d < least {
+			least = d
+		}
+	}
+	return least
+}
+
+// Many matches must not make Find quadratic: blanking what was recognised is one pass over the
+// body, not a copy of it for each match.
+//
+// This counts what Find allocates for N matches and for 4N: 4 times as much is linear, 16 times as
+// much is a copy of the body per match. It does not time anything, so a busy machine cannot fail it.
+// The check it replaces, 2 s for 3000 matches, did: the same call takes 0.6 s under the race detector
+// on a free host and took 2.2 s on a loaded one, and it passed a Find that copied the body for each
+// match, because a match costs about 200 us in rules under the race detector (14 us without) before
+// the copying is worth anything.
 func TestFindStaysLinearWithManyCredentials(t *testing.T) {
-	body := strings.Repeat("x://a:bcd@h ", 3000)
-	start := time.Now()
-	if _, ok := Strong(body); !ok {
-		t.Fatal("a connection string with a password is refused")
+	const few, factor = 2000, 4
+	one := strings.Repeat("x://a:bcd@h ", few)
+	many := strings.Repeat("x://a:bcd@h ", few*factor)
+	for _, body := range []string{one, many} {
+		if _, ok := Strong(body); !ok { // also the warm-up: the first call builds what the regexps reuse
+			t.Fatal("a connection string with a password is refused")
+		}
 	}
-	if d := time.Since(start); d > 2*time.Second {
-		t.Errorf("%d matches took %v", 3000, d)
+	a, b := allocated(one), allocated(many)
+	// twice what linear allocates, half what quadratic does
+	if b > 2*factor*a {
+		t.Errorf("%d matches allocated %d bytes and %d matches %d (%.1f times as much): not linear", few, a, few*factor, b, float64(b)/float64(a))
 	}
+	t.Logf("%d matches: %d bytes, %d matches: %d bytes (%.1f times as much, linear is %d)", few, a, few*factor, b, float64(b)/float64(a), factor)
 }

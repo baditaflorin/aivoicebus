@@ -7,6 +7,8 @@
 #   scripts/compat.sh --dir /path/to/releases --keep   # release-X dirs elsewhere; keep the scratch dir
 #   scripts/compat.sh --new dist/release/aivoicebus-linux-amd64 --record dist/release/compat-pass.txt
 #       # test the RELEASE binary (not a fresh go build) and, on a full pass, write the record `release.sh sign` demands
+#   scripts/compat.sh --new BINARY --new-retention-mode on --retention-record compat-on-pass.txt
+#       # additional On mesh/indexed-reader proof; default-Off --record is still required separately
 #   (--dir, --new and --record are relative to where you run it)
 #
 # For each old VERSION it takes DIR/release-VERSION (a signed release dir as release.sh writes it)
@@ -27,7 +29,7 @@ cd "$(dirname "$0")/.." || exit 2
 REPO=baditaflorin/aivoicebus
 
 die() { echo "compat: $*" >&2; exit 2; }
-DIR=dist; KEEP=; OLDV=(); RECORD=; NEWBIN=
+DIR=dist; KEEP=; OLDV=(); RECORD=; NEWBIN=; NEW_RETENTION_MODE=off; RETENTION_RECORD=
 abs() { case $1 in /*) echo "$1" ;; *) echo "$START/$1" ;; esac; } # the user's paths mean where they ran it
 while [ $# -gt 0 ]; do
   case $1 in
@@ -36,10 +38,19 @@ while [ $# -gt 0 ]; do
     --keep) KEEP=1; shift ;;
     --record) [ $# -ge 2 ] || die "--record needs a file"; RECORD=$(abs "$2"); shift 2 ;;
     --new) [ $# -ge 2 ] || die "--new needs a binary"; NEWBIN=$(abs "$2"); shift 2 ;;
+    --new-retention-mode) [ $# -ge 2 ] || die "--new-retention-mode needs off or on"; NEW_RETENTION_MODE=$2; shift 2 ;;
+    --retention-record) [ $# -ge 2 ] || die "--retention-record needs a file"; RETENTION_RECORD=$(abs "$2"); shift 2 ;;
     -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
     *) die "unknown argument $1 (see --help)" ;;
   esac
 done
+case $NEW_RETENTION_MODE in off|on) ;; *) die "--new-retention-mode must be off or on" ;; esac
+if [ "$NEW_RETENTION_MODE" = on ]; then
+  [ -z "$RECORD" ] || die "On is an additional gate: use --retention-record, and retain the separate default-Off --record"
+else
+  [ -z "$RETENTION_RECORD" ] || die "--retention-record requires --new-retention-mode on"
+fi
+[ -z "$RETENTION_RECORD" ] || scripts/compat-retention.sh begin "$RETENTION_RECORD" || exit 2
 [ -z "$RECORD" ] || scripts/compat-record.sh begin "$RECORD" || exit 2 # a stale pass must never outlive a run that did not pass
 [ "$(uname -s)" = Linux ] || die "Linux only: run it on a build host (see docs/releasing.md), never on a laptop"
 for t in curl python3; do command -v "$t" >/dev/null 2>&1 || die "$t is not installed"; done
@@ -65,6 +76,10 @@ feature_since() {
     brakes) echo 0.12.0 ;;    # repeats judged by similarity: new replies pass the pair brake to 48, numbers are words, rewordings are repeats
     signing) echo 0.7.0 ;;    # keeps a message's signature; a client signs only when every node does
     budget) echo 0.12.0 ;;    # a conversation's --budget-chars: a message that would pass it is refused, an [end] goes
+    inboxwait) echo 0.4.0 ;;  # holds an inbox read open (wait=S&gen=G) and calls the session listening meanwhile
+    wants) echo 0.15.0 ;;     # a message with [key: K] or [supersedes: ID] last in its body replaces an earlier one of the same sender machine (and target) for every reader that has not read it
+    settle) echo 0.15.0 ;;    # a settle ack by <machine>/human hides a message from every session on that machine (a message that must be answered is refused)
+    waitscope) echo 0.13.1 ;; # a held read says what its wait takes (wscope=1&wthread=T): a wait for one thread is busy, not listening
     *) echo "compat: unknown feature $1" >&2; return 1 ;;
   esac
 }
@@ -129,10 +144,16 @@ up() { # PORT
 }
 start() { # INDEX [BINARY]: a node keeps its data dir whichever binary runs on it
   local i=$1 bin=${2:-${BIN[$1]}} peers="" j
+  local retention_flags=()
+  # Old binaries never receive unknown flags, including rollback starts. The
+  # copied NEW path also identifies in-place upgrades, rather than version text.
+  if [ "$NEW_RETENTION_MODE" = on ] && [ "$bin" = "$NEW" ]; then
+    retention_flags=(--lease-retention on --lease-retention-hosts fixture-builder)
+  fi
   for j in "${!NAME[@]}"; do [ "$j" != "$i" ] && peers="$peers,http://127.0.0.1:${PORT[$j]}"; done
-  mkdir -p "$W/d$i"
+  (umask 077; mkdir -p "$W/d$i")
   "$bin" serve --addr "127.0.0.1:${PORT[$i]}" --data "$W/d$i" --token-file "$W/tok" --node "${NAME[$i]}" \
-    --peers "${peers#,}" >>"$W/${NAME[$i]}.log" 2>&1 &
+    --peers "${peers#,}" "${retention_flags[@]}" >>"$W/${NAME[$i]}.log" 2>&1 &
   PID[$i]=$!
   up "${PORT[$i]}" || { echo "compat: node ${NAME[$i]} did not come up; its log:"; tail -20 "$W/${NAME[$i]}.log"; exit 1; }
 }
@@ -435,7 +456,9 @@ check "$(py 'import json,sys; print(json.load(open(sys.argv[1]))["ver"]["num"])'
 check "$(post "${PORT[0]}" "/v1/share/upload?thread=$ST" '{"data":"cGxhaW4gdGV4dCBwbGFpbiB0ZXh0IHBsYWluIHRleHQ="}')" 400 "new refuses a plaintext chunk"
 # The CLI: through this tree's node it shares and reads back; through an older node it says the
 # node holds no shared spaces and points at --via pipe, and stores nothing.
-cli 0 "$NEW" h0/compat.sh1 send --to h9/compat.sh9 "share root MARK-SH-root" >"$W/sh.out" 2>/dev/null
+# --queue: since 0.12.1 (#97) a send to an exact session no node has heard of is refused as a likely
+# typo unless it says it is for a session yet to come; these scenarios address made-up sessions.
+cli 0 "$NEW" h0/compat.sh1 send --to h9/compat.sh9 --queue "share root MARK-SH-root" >"$W/sh.out" 2>/dev/null
 SR=$(awk '$1=="sent"{print $2; exit}' "$W/sh.out")
 printf 'shared text MARK-SH-text\n' >"$W/sh.txt"
 # Who is in a thread is read from signed messages: with a node from before signing in the mesh no
@@ -451,6 +474,10 @@ fi
 converge
 for ((i = 1; i < N; i++)); do
   out=$(cli "$i" "$NEW" h0/compat.sh1 share ls "$SR" 2>&1); rc=$?
+  if has "$i" share; then # an older release that has shared spaces (0.12.0 on) must not be called one without
+    check "$(grep -c 'holds no shared spaces' <<<"$out")" 0 "new CLI through ${NAME[$i]} (${VER[$i]}) treats it as a node with shared spaces"
+    continue
+  fi
   check "$rc $(grep -c 'holds no shared spaces' <<<"$out") $(grep -c -- '--via pipe' <<<"$out")" "1 1 1" "new CLI through ${NAME[$i]} (${VER[$i]}) says it holds no shared spaces, and what to do"
 done
 check_converged "message logs stay equal on all $N nodes"
@@ -463,7 +490,7 @@ scenario "a conversation's character budget"
 # reply that would pass one with 409 and takes one that fits and an [end]; an older node ignores
 # the field it does not know, and takes the reply.
 for k in "${!NAME[@]}"; do
-  cli "$k" "$NEW" "bc-${NAME[$k]}/claude.a1" send --to "bc-${NAME[$k]}/codex.b2" --budget-chars 80 "budget by CLI MARK-BC-${NAME[$k]}" >"$W/bg.out" 2>"$W/bg.err"; rc=$?
+  cli "$k" "$NEW" "bc-${NAME[$k]}/claude.a1" send --to "bc-${NAME[$k]}/codex.b2" --queue --budget-chars 80 "budget by CLI MARK-BC-${NAME[$k]}" >"$W/bg.out" 2>"$W/bg.err"; rc=$?
   check "$rc $(grep -c 'does not enforce --budget-chars' "$W/bg.err") $(sent_id "$W/bg.out")" "1 1 " "new CLI refuses --budget-chars through ${NAME[$k]} in a mesh with older nodes, sending nothing"
 done
 for k in "${!NAME[@]}"; do
@@ -486,6 +513,40 @@ done
 got=$(cli 0 "$NEW" "bg-new/claude.a1" thread --digest "${bgroot[0]}" 2>/dev/null | grep -c 'of its 80 characters')
 check "$got" 1 "new CLI's digest shows the size against the budget"
 
+scenario "a held read says what its wait takes"
+# Each node holds reads open for two sessions of its own: one waiting for a reply in one thread, one
+# waiting for anything, both saying so (wscope=1), re-asked as a client does until the roster is read.
+# A node that knows (waitscope) calls the first busy (not listening, waits.thread) and the second
+# listening (waits {}); an older one that holds reads calls both listening and says nothing more
+# (unverified); one older than held reads calls neither listening.
+held() { # PORT ME QUERY SECONDS: re-ask a held read for SECONDS, in the background
+  local p=$1 me=$2 q=$3 end=$((SECONDS + $4)) g
+  while [ $SECONDS -lt $end ]; do
+    g=$(curl -fsS -D - -o /dev/null -H "Authorization: Bearer $TOK" "http://127.0.0.1:$p/v1/inbox?me=$me" 2>/dev/null | tr -d '\r' | awk -F': ' 'tolower($1)=="x-aivoicebus-gen"{print $2}')
+    curl -fsS -o /dev/null -H "Authorization: Bearer $TOK" "http://127.0.0.1:$p/v1/inbox?me=$me&wait=2&gen=${g:-0}&$q" 2>/dev/null || sleep 0.2
+  done
+}
+listen_of() { # PORT ME -> listening | unverified | busy:THREAD | none, as the node's roster says
+  get "$1" /v1/roster 2>/dev/null | py 'import json,sys
+try: rs=json.load(sys.stdin) or []
+except Exception: rs=[]
+e=([e for e in rs if e.get("me")==sys.argv[1]] or [{}])[0]
+w=e.get("waits")
+print(("listening" if w is not None else "unverified") if e.get("listening") else ("busy:"+w.get("thread","")) if w is not None else "none")' "$2"
+}
+for k in "${!NAME[@]}"; do
+  p=${PORT[$k]} n=${NAME[$k]}
+  held "$p" "ws-$n/claude.t1" "wscope=1&wthread=th$n" 4 & h1=$!
+  held "$p" "ws-$n/claude.a1" "wscope=1" 4 & h2=$!
+  sleep 1.5
+  tw=none; aw=none
+  if has "$k" waitscope; then tw="busy:th$n"; aw=listening
+  elif has "$k" inboxwait; then tw=unverified; aw=unverified; fi
+  check "$(listen_of "$p" "ws-$n/claude.t1")" "$tw" "$n (${VER[$k]}): a session waiting for a reply in one thread is $tw"
+  check "$(listen_of "$p" "ws-$n/claude.a1")" "$aw" "$n (${VER[$k]}): a session waiting for anything is $aw"
+  wait "$h1" "$h2" 2>/dev/null
+done
+
 scenario "the brakes tell a loop from progress"
 # Each node is asked alone (written through it, with sessions of its own). A burst of 30 replies that
 # each say something new: a node with the new brakes takes them all; one with the old pair brake
@@ -497,7 +558,7 @@ words=(amber basalt cinder dahlia egret fennel garnet heron indigo juniper kestr
   acorn bramble clover drizzle)
 for k in "${!NAME[@]}"; do
   n=${NAME[$k]}; a=bk-$n/claude.a1; b=bk-$n/codex.b2
-  cli "$k" "$NEW" "$a" send --to "$b" "burst root MARK-BK-$n" >"$W/bk.out" 2>/dev/null
+  cli "$k" "$NEW" "$a" send --to "$b" --queue "burst root MARK-BK-$n" >"$W/bk.out" 2>/dev/null
   root=$(sent_id "$W/bk.out")
   if [ -z "$root" ]; then check "no root" sent "${NAME[$k]}: the burst starts"; continue; fi
   ok=0
@@ -511,7 +572,7 @@ for k in "${!NAME[@]}"; do
   check "$got" "$want" "${NAME[$k]} (${VER[$k]}): 30 fast replies that each say something new $([ $want = 30 ] && echo all go || echo are stopped by the old pair brake)"
 
   a=ct-$n/claude.a1; b=ct-$n/codex.b2
-  cli "$k" "$NEW" "$a" send --to "$b" "count with me MARK-CT-$n" >"$W/bk.out" 2>/dev/null
+  cli "$k" "$NEW" "$a" send --to "$b" --queue "count with me MARK-CT-$n" >"$W/bk.out" 2>/dev/null
   root=$(sent_id "$W/bk.out"); ok=0
   for i in 1 2 3; do cli "$k" "$NEW" "$b" reply --re "$root" "$i" >/dev/null 2>&1 && ok=$((ok + 1)); done
   want=3; if has "$k" loopkey && ! has "$k" brakes; then want=2; fi
@@ -519,7 +580,7 @@ for k in "${!NAME[@]}"; do
 
   if has "$k" brakes; then
     a=th-$n/claude.a1; b=th-$n/codex.b2
-    cli "$k" "$NEW" "$b" send --to "$a" "the summary MARK-TH-$n" >"$W/bk.out" 2>/dev/null
+    cli "$k" "$NEW" "$b" send --to "$a" --queue "the summary MARK-TH-$n" >"$W/bk.out" 2>/dev/null
     root=$(sent_id "$W/bk.out"); at=0; i=0
     for line in "$a|Thanks! Let me know if you need anything else." "$b|You're welcome! Let me know if there is anything else you need." \
       "$a|Thanks again! Let me know if you need anything else at all." "$b|You're very welcome! Let me know if there is anything else you need." \
@@ -532,6 +593,69 @@ for k in "${!NAME[@]}"; do
 done
 check_converged "version vectors equal"
 
+scenario "a settle by the machine's person"
+# The person on machine st-NODE settles a message sent to the machine. A node that knows (settle) stops
+# delivering it to every session of that machine, even one it never saw, and refuses to settle an
+# approval request; an older one stores the ack as a read receipt for nothing and keeps delivering it
+# (the client asks the node's features first, so it never relies on one that cannot).
+sent_id() { py 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$W/last.out" 2>/dev/null; } # the id the node answered a send with
+declare -A QN0; for i in "${!NAME[@]}"; do QN0[$i]=$(hfield "${PORT[$i]}" quarantined); done # what earlier scenarios quarantined on purpose
+declare -A STID APID
+for k in "${!NAME[@]}"; do
+  n=${NAME[$k]}; host=st-$n
+  post "${PORT[$k]}" /v1/send '{"from":"desk-'"$n"'/compat.s1","to":"'"$host"'","body":"settle me MARK-ST-'"$n"'"}' >/dev/null; STID[$k]=$(sent_id)
+  post "${PORT[$k]}" /v1/send '{"from":"desk-'"$n"'/compat.s1","to":"'"$host"'/human","body":"[approval needed] run it MARK-AP-'"$n"'"}' >/dev/null; APID[$k]=$(sent_id)
+done
+check_converged "version vectors equal"
+for k in "${!NAME[@]}"; do
+  n=${NAME[$k]}; host=st-$n; t=${STID[$k]}; ap=${APID[$k]}
+  check "$(inbox_has "${PORT[$k]}" "$host/agent.one" "$t")" yes "$n (${VER[$k]}): a session of the machine is shown the message"
+  code=$(post "${PORT[$k]}" /v1/ack '{"id":"settle:'"$t"'","by":"'"$host"'/human"}')
+  check "$code" 200 "$n: the person's settle is accepted"
+  want=yes; has "$k" settle && want=no
+  check "$(inbox_has "${PORT[$k]}" "$host/agent.new$k" "$t")" "$want" "$n (${VER[$k]}): a session it never saw is shown the settled message: $want"
+  wantap=200; has "$k" settle && wantap=400
+  check "$(post "${PORT[$k]}" /v1/ack '{"id":"settle:'"$ap"'","by":"'"$host"'/human"}')" "$wantap" "$n: a settle of an approval request is $([ $wantap = 400 ] && echo refused || echo stored as a plain ack)"
+  check "$(inbox_has "${PORT[$k]}" "$host/human" "$ap")" yes "$n: the approval request still waits for the person"
+done
+check_converged "version vectors equal"
+for k in "${!NAME[@]}"; do
+  n=${NAME[$k]}; host=st-$n; t=${STID[$k]}
+  for j in "${!NAME[@]}"; do
+    want=yes; has "$j" settle && want=no
+    check "$(inbox_has "${PORT[$j]}" "$host/agent.rep$j" "$t")" "$want" "${NAME[$j]} (${VER[$j]}) replicated the settle made on $n: shown $want"
+  done
+done
+for i in "${!NAME[@]}"; do check "$(hfield "${PORT[$i]}" quarantined)" "${QN0[$i]}" "${NAME[$i]} quarantined nothing in this scenario (a settle is an ordinary ack to every release)"; done
+
+scenario "a message that replaces another"
+# From one machine to one target: two messages with the same [key: K] last in the body, a third, and a fourth that
+# names the third in [supersedes: ID]; then a stranger's message that names the fourth. A node that knows
+# (wants) delivers to a session it never saw: the latest of the key, not the replaced one, not the superseded one,
+# the superseder and the stranger's (another machine cannot replace). An older one delivers them all (the lines
+# are plain body text to it).
+declare -A WK QN1; for i in "${!NAME[@]}"; do QN1[$i]=$(hfield "${PORT[$i]}" quarantined); done
+for k in "${!NAME[@]}"; do
+  n=${NAME[$k]}; host=wk-$n
+  for v in 1 2; do
+    post "${PORT[$k]}" /v1/send '{"from":"desk-'"$n"'/compat.s1","to":"'"$host"'","body":"update MARK-WK'"$v"'-'"$n"'\n[key: update-'"$n"']"}' >/dev/null; WK[$k,$v]=$(sent_id)
+  done
+  post "${PORT[$k]}" /v1/send '{"from":"desk-'"$n"'/compat.s1","to":"'"$host"'","body":"other MARK-WK3-'"$n"'"}' >/dev/null; WK[$k,3]=$(sent_id)
+  post "${PORT[$k]}" /v1/send '{"from":"desk-'"$n"'/compat.s1","to":"'"$host"'","body":"newest MARK-WK4-'"$n"'\n[supersedes: '"${WK[$k,3]}"']"}' >/dev/null; WK[$k,4]=$(sent_id)
+  post "${PORT[$k]}" /v1/send '{"from":"evil-'"$n"'/compat.s1","to":"'"$host"'","body":"hostile MARK-WK5-'"$n"'\n[supersedes: '"${WK[$k,4]}"']"}' >/dev/null; WK[$k,5]=$(sent_id)
+done
+check_converged "version vectors equal"
+for k in "${!NAME[@]}"; do
+  n=${NAME[$k]}; host=wk-$n
+  for j in "${!NAME[@]}"; do
+    want="no yes no yes yes"; has "$j" wants || want="yes yes yes yes yes"
+    got=""; me=$host/agent.new$j
+    for v in 1 2 3 4 5; do got="$got $(inbox_has "${PORT[$j]}" "$me" "${WK[$k,$v]}")"; done
+    check "${got# }" "$want" "${NAME[$j]} (${VER[$j]}) delivers the messages sent through ${NAME[$k]} (key replaced, key latest, superseded, superseder, a stranger's): $want"
+  done
+done
+for i in "${!NAME[@]}"; do check "$(hfield "${PORT[$i]}" quarantined)" "${QN1[$i]}" "${NAME[$i]} quarantined nothing in this scenario (a trailer line is plain body text to every release)"; done
+
 scenario "node logs"
 for i in "${!NAME[@]}"; do check "$(grep -c -e '^panic:' -e 'fatal error:' "$W/${NAME[$i]}.log")" 0 "no panic in ${NAME[$i]}'s log"; done
 
@@ -541,6 +665,13 @@ printf '  %-46s %5s %5s\n' scenario pass fail
 for s in "${ORDER[@]}"; do printf '  %-46s %5s %5s  %s\n' "$s" "${SP[$s]}" "${SF[$s]}" "$([ "${SF[$s]}" = 0 ] && echo PASS || echo FAIL)"; done
 echo "compat: $PASSES passed, $FAILS failed"
 [ "$FAILS" = 0 ] || exit 1
+if [ "$NEW_RETENTION_MODE" = on ]; then
+  retention_args=(--new "$NEW" --checks "$PASSES" --scenarios "${#ORDER[@]}")
+  for v in "${OLDV[@]}"; do retention_args+=(--old "$v=$DIR/release-$v/aivoicebus-linux-amd64"); done
+  [ -z "$RETENTION_RECORD" ] || retention_args+=(--record "$RETENTION_RECORD")
+  scripts/compat-retention.sh "${retention_args[@]}" || exit 1
+  echo "compat: indexed retention historical-reader and rollback gate passed"
+fi
 if [ -n "$RECORD" ]; then
   scripts/compat-record.sh finish "$RECORD" "$FAILS" "$PASSES" "${#ORDER[@]}" "$NEW" "${OLDV[@]}" || { echo "compat: passed, but no record was written (see above)" >&2; exit 1; }
   cp scripts/compat-releases.txt "$(dirname "$RECORD")/compat-releases.txt" # the list this run was held to, for a signer with no git history

@@ -7,6 +7,9 @@ import _ "embed"
 //go:embed usage.md
 var usage string
 
+//go:embed usage-card.md
+var usageCard string
+
 //go:embed snippet.md
 var snippet string
 
@@ -22,8 +25,13 @@ func StandbyClaude() string { return standbyClaude }
 // StandbyMCP is the MCP server's "standby" prompt, for any client that lists prompts (Codex, Gemini, ...).
 func StandbyMCP() string { return standbyMCP }
 
-// Usage is the full how-to, printed by `aivoicebus usage`.
+// Usage is the full how-to, printed by `aivoicebus usage --full`.
 func Usage() string { return usage }
+
+// UsageCard is the short card `aivoicebus usage` prints: what an agent needs to send safely, and
+// where the rest is. An agent reads it every time it is about to message someone, so it stays
+// near 3 KB (a test holds it to its size and to the commands it must name).
+func UsageCard() string { return usageCard }
 
 // Snippet is the short block placed in each agent tool's instruction file.
 func Snippet() string { return snippet }

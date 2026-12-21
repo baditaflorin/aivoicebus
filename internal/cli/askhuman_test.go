@@ -69,6 +69,11 @@ func TestAnswerIsThePersonsAndChecksTheChoice(t *testing.T) {
 func TestProgressDoesNotEndAWait(t *testing.T) {
 	mesh(t)
 	c, _ := client.FromEnv()
+	// the answering session is seen by the nodes before the send looks for it: left to the goroutine below this
+	// was a race, and `send` refused a session that "has not been seen" about one run in five on a loaded host
+	if _, err := c.Inbox(sa, false); err != nil {
+		t.Fatal(err)
+	}
 	go func() {
 		for i := 0; i < 100; i++ {
 			ms, _ := c.Inbox(sa, false)

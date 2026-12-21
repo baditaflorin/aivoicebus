@@ -31,12 +31,19 @@ import (
 // rolling upgrade messages go unsigned, and once the last node is updated they are all signed.
 const SignSince = "0.7.0"
 
+// NotFromSender reports whether verdict (a message's Verified) says the message is not what its
+// From claims: a signature that fails, another key than the pinned one, or none where one is due.
+func NotFromSender(verdict string) bool {
+	return verdict == VerifiedBad || verdict == VerifiedChanged || verdict == VerifiedMissing
+}
+
 // Verification results a client sets on a message it read (response only: never stored).
 const (
 	VerifiedSigned   = "signed"   // a valid signature by the key pinned for the sender's machine (or seen for the first time)
 	VerifiedUnsigned = "unsigned" // no signature (a client older than 0.7.0, or a system notice)
 	VerifiedBad      = "bad"      // a signature that does not verify: altered, or not what it says
 	VerifiedChanged  = "changed"  // a valid signature by a key other than the one pinned for that machine
+	VerifiedMissing  = "missing"  // no signature, from a machine whose key is pinned here: it signs, so this one was stripped or is not from it
 )
 
 const sigDomain = "aivoicebus-msg-v1\n"

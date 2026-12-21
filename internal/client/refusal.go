@@ -31,9 +31,13 @@ func reasonOf(code int, header, text string) string {
 			return msg.RefusedReadOnly
 		case has("can retract it"), has("can amend it"):
 			return msg.RefusedNotSender
+		case has("answers an approval request"):
+			return msg.RefusedApproval
 		}
 	case http.StatusConflict:
 		switch {
+		case has("already held by another message"):
+			return msg.RefusedIDTaken
 		case has("deadline passed"):
 			return msg.RefusedDeadline
 		case has("looks like a loop"):
@@ -112,13 +116,15 @@ func (e *StatusError) explain(reason string) (string, bool) {
 	case msg.RefusedToken:
 		return "the node does not accept this machine's token, so nothing was done. Ask the user to check it: `aivoicebus doctor` says which token is in use", true
 	case msg.RefusedDenied:
-		return "refused: this machine's own token may act only as this machine (" + what + "). Send as this machine, or ask the user to run it where the shared token is", true
+		return "refused: this machine's own token may act only as this machine (" + what + "). Send as this machine; to act as another machine, ask the user to run it there (or where the shared token is, on a mesh that still has one)", true
 	case msg.RefusedReadOnly:
-		return "refused: this token may not do this (" + what + "). Ask the user to run it where the shared token is", true
+		return "refused: this token may not do this (" + what + "). Ask the user which token may: the observer token reads the whole log (export, a backup), a machine token sends and reads as its machine, and the shared token does both on a mesh that still has one", true
 	case msg.RefusedUnsigned:
 		return "the node takes only signed messages, and this one was unsigned or did not verify, so it was not sent. Run `aivoicebus update`, then send it again", true
 	case msg.RefusedSecret:
 		return "the node refused the message: " + said + ". Nothing was sent: send it again without the secret", true
+	case msg.RefusedApproval:
+		return "the node refused the reply: " + said + ". An approval is the person's signed decision (`aivoicebus approve ID` in their terminal), never a message", true
 	case msg.RefusedTurns:
 		return "this conversation reached its turn limit (--max-turns), so the message was not sent. Close it with `aivoicebus reply --end --re ID`, or start a new one with `aivoicebus send`", true
 	case msg.RefusedDeadline:
@@ -153,6 +159,8 @@ func (e *StatusError) explain(reason string) (string, bool) {
 		return "that message id belongs to a retraction notice, so nothing was sent. Send it again without an id (`aivoicebus send` picks one)", true
 	case msg.RefusedNotice:
 		return "that id is a retraction notice, not a message: there is nothing to reply to. Find the message with `aivoicebus inbox --all` and reply to that", true
+	case msg.RefusedIDTaken:
+		return "another message already holds the id this one was sent under (ids are random, so it is rare), and nothing was stored. Send it again with `aivoicebus send`: it draws a new id", true
 	case msg.RefusedBadRequest:
 		if view.HasNextStep(said) {
 			return "the node refused the request: " + said, true

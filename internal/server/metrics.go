@@ -22,6 +22,7 @@ import (
 type metrics struct {
 	unauthorized atomic.Int64
 	secrets      atomic.Int64
+	approvals    atomic.Int64
 	unsigned     atomic.Int64 // sends refused by --require-signed
 	mu           sync.Mutex
 	requests     map[string]*atomic.Int64
@@ -75,7 +76,7 @@ func (m *metrics) write(w io.Writer, h msg.Health, st store.Stats) {
 	p("# HELP aivoicebus_messages_last_hour Messages this node took in during the last hour.")
 	p("# TYPE aivoicebus_messages_last_hour gauge")
 	p("aivoicebus_messages_last_hour %d", st.LastHour)
-	p("# HELP aivoicebus_refused_total Sends refused since start, by reason: rate_sender, rate_machine, rate_pair (two agents replying in a loop), turns, deadline, budget (--budget-chars), loop (the same thing said over and over), unsigned.")
+	p("# HELP aivoicebus_refused_total Sends refused since start, by reason: rate_sender, rate_machine, rate_pair (two agents replying in a loop), turns, deadline, budget (--budget-chars), loop (the same thing said over and over), unsigned, id_taken (another message holds the id).")
 	p("# TYPE aivoicebus_refused_total counter")
 	reasons := map[string]int64{"rate_sender": 0, "rate_machine": 0, "rate_pair": 0, "turns": 0, "deadline": 0, "loop": 0}
 	for k, v := range st.RefusedBy {
@@ -131,6 +132,9 @@ func (m *metrics) write(w io.Writer, h msg.Health, st store.Stats) {
 	p("# HELP aivoicebus_secrets_refused_total Sends refused because the text looked like a credential.")
 	p("# TYPE aivoicebus_secrets_refused_total counter")
 	p("aivoicebus_secrets_refused_total %d", m.secrets.Load())
+	p("# HELP aivoicebus_approvals_refused_total Replies to an approval request refused because they cannot be the person's signed decision.")
+	p("# TYPE aivoicebus_approvals_refused_total counter")
+	p("aivoicebus_approvals_refused_total %d", m.approvals.Load())
 	p("# HELP aivoicebus_peer_up Whether the last pull from a peer succeeded.")
 	p("# TYPE aivoicebus_peer_up gauge")
 	p("# HELP aivoicebus_peer_lag_records Records a peer held that this node lacked at the last look.")
@@ -155,5 +159,27 @@ func (m *metrics) write(w io.Writer, h msg.Health, st store.Stats) {
 		p(`aivoicebus_peer_clock_skew_seconds{peer="%s"} %.3f`, label(pe.URL), float64(pe.SkewMs)/1000)
 		p(`aivoicebus_peer_last_success_age_seconds{peer="%s"} %.1f`, label(pe.URL), age)
 		p(`aivoicebus_peer_pulled_total{peer="%s"} %d`, label(pe.URL), pe.Pulled)
+	}
+}
+
+// Retention labels are a fixed three-value mode, never a nonce/identity/resource.
+func writeLeaseRetentionMetrics(w io.Writer, st store.LeaseRetentionStatus) {
+	fmt.Fprintln(w, "# HELP aivoicebus_lease_retention_mode Explicit local retention mode (off is default).")
+	fmt.Fprintln(w, "# TYPE aivoicebus_lease_retention_mode gauge")
+	fmt.Fprintf(w, "aivoicebus_lease_retention_mode{mode=\"%s\"} 1\n", label(string(st.Mode)))
+	metrics := []struct {
+		name, help string
+		value      uint64
+	}{
+		{"aivoicebus_lease_index_records", "Raw records indexed or retained by the current mode.", st.IndexedRecords},
+		{"aivoicebus_lease_index_free_pages", "Derived index pages available for reuse.", uint64(st.IndexFreePages)},
+		{"aivoicebus_lease_index_pending_pages", "Derived index pages waiting for short readers before reuse.", uint64(st.IndexPendingPages)},
+		{"aivoicebus_lease_index_bytes", "Derived index file bytes; raw audit history is separate.", uint64(st.IndexBytes)},
+		{"aivoicebus_lease_managed_messages", "Scoped messages known to the optional derived index, including active/recent physical offload.", st.ManagedMessages},
+		{"aivoicebus_lease_read_cache_bytes", "Retained managed payload read cache bytes; selected caller-owned outputs are separate.", uint64(st.CacheBytes)},
+		{"aivoicebus_lease_arrival_buffer_segments", "Fixed local arrival buffer segments; ceiling256.", uint64(st.ArrivalBufferSegments)},
+	}
+	for _, metric := range metrics {
+		fmt.Fprintf(w, "# HELP %s %s\n# TYPE %s gauge\n%s %d\n", metric.name, metric.help, metric.name, metric.name, metric.value)
 	}
 }

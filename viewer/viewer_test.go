@@ -236,7 +236,7 @@ func TestTheGuardKeepsThePageToItsKeyItsHostAndReadOnly(t *testing.T) {
 	if r.StatusCode != 200 || !strings.Contains(r.Header.Get("Content-Security-Policy"), "script-src 'self'") || r.Header.Get("X-Frame-Options") != "DENY" || r.Header.Get("X-Content-Type-Options") != "nosniff" {
 		t.Errorf("%d %v", r.StatusCode, r.Header)
 	}
-	for _, p := range []string{"/viewer.js", "/lib.js", "/viewer.css"} {
+	for _, p := range []string{"/viewer.js", "/lib.js", "/traffic.js", "/needs.js", "/viewer.css"} {
 		if r := do("GET", p, "viewer.test:1", true); r.StatusCode != 200 {
 			t.Errorf("%s: %d", p, r.StatusCode)
 		}
@@ -249,7 +249,7 @@ func TestTheGuardKeepsThePageToItsKeyItsHostAndReadOnly(t *testing.T) {
 // Everything the page shows was written by agents: it must never turn data into markup.
 func TestThePageScriptNeverWritesMarkup(t *testing.T) {
 	scripts, _ := filepath.Glob("ui/*.js")
-	if len(scripts) < 2 { // viewer.js and lib.js
+	if len(scripts) < 4 { // viewer.js, traffic.js, needs.js and lib.js
 		t.Fatalf("scripts found: %v", scripts)
 	}
 	for _, f := range scripts {
@@ -323,5 +323,25 @@ func TestTheThreadViewSaysWhoTookATaskAndWhoReadIt(t *testing.T) {
 	}
 	if !found {
 		t.Error("the demo board has no task")
+	}
+}
+
+// A card says whether the session is in a wait right now, and which: one waiting for a reply in its
+// own thread is busy, not listening; a node that does not say what a wait takes is unverified.
+func TestACardSaysWhetherTheSessionListensOrIsBusy(t *testing.T) {
+	roster := []msg.RosterEntry{
+		{Me: "lap/claude.w1", Waits: &msg.WaitScope{Thread: "25b8d841b3"}},
+		{Me: "lap/codex.l1", Listening: true, Waits: &msg.WaitScope{}},
+		{Me: "old/claude.o1", Listening: true},
+		{Me: "lap/claude.i1"},
+	}
+	want := map[string]string{"lap/claude.w1": "busy: waiting for a reply in 25b8d841b3", "lap/codex.l1": "listening", "old/claude.o1": "listening (unverified)", "lap/claude.i1": ""}
+	for _, c := range Sessions(roster, nil) {
+		if c.Listen != want[c.Me] {
+			t.Errorf("%s: %q, want %q", c.Me, c.Listen, want[c.Me])
+		}
+	}
+	if sameRoster(roster[:1], []msg.RosterEntry{{Me: "lap/claude.w1", Listening: true, Waits: &msg.WaitScope{}}}) {
+		t.Error("a session that went from busy to listening is not the same roster")
 	}
 }

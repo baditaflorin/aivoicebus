@@ -72,10 +72,12 @@ func hopOf(v selftestJSON, name string) (selftestHop, bool) {
 	return selftestHop{}, false
 }
 
+// The tests that follow check the probe of a mesh that has no test lane yet (its retraction and its tombstone), so they run
+// on a node that does not advertise it; the lane has its own tests in selftest_lane_test.go.
 func TestSelftestRunsTheJoinProbeNotTheSessionAndLeavesOneTombstone(t *testing.T) {
 	var mu sync.Mutex
 	var seen []string // every request line and body the node saw
-	s := selftestNode(t, func(next http.Handler) http.Handler {
+	s := selftestNodeOld(t, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			raw, _ := io.ReadAll(r.Body)
 			r.Body = io.NopCloser(bytes.NewReader(raw))
@@ -222,7 +224,7 @@ func TestSelftestFailsLoudlyWhenNoNodeAnswersAndWritesNothing(t *testing.T) {
 }
 
 func TestSelftestChecksTheBodyAndStillCleansUp(t *testing.T) {
-	s := selftestNode(t, func(next http.Handler) http.Handler {
+	s := selftestNodeOld(t, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path != "/v1/inbox" {
 				next.ServeHTTP(w, r)
@@ -244,7 +246,7 @@ func TestSelftestChecksTheBodyAndStillCleansUp(t *testing.T) {
 }
 
 func TestSelftestSaysWhenTheProbeNeverShowsUpAndStillCleansUp(t *testing.T) {
-	s := selftestNode(t, func(next http.Handler) http.Handler {
+	s := selftestNodeOld(t, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/v1/inbox" {
 				w.Header().Set("Content-Type", "application/json")
@@ -264,7 +266,7 @@ func TestSelftestSaysWhenTheProbeNeverShowsUpAndStillCleansUp(t *testing.T) {
 }
 
 func TestSelftestFailsIfTheThreadStillShowsTheProbeAfterTheRetraction(t *testing.T) {
-	selftestNode(t, func(next http.Handler) http.Handler {
+	selftestNodeOld(t, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path != "/v1/thread" {
 				next.ServeHTTP(w, r)
@@ -291,7 +293,7 @@ func TestMeshAndDoctorShowAdvertisedFeatures(t *testing.T) {
 	a := meshNode(t, "node-a", "0.9.0", 0, server.NewPeerBoard(nil))
 	pointAt(t, a)
 	code, out, e := run(t, "", "mesh")
-	if code != 0 || !strings.Contains(out, "FEATURES") || !strings.Contains(out, "quarantine,receipts,retract,retract-dry-run") || !strings.Contains(out, "inbox-wait") {
+	if code != 0 || !strings.Contains(out, "FEATURES") || !strings.Contains(out, "quarantine,receipts,replication-token,retract,retract-dry-run") || !strings.Contains(out, "inbox-wait") {
 		t.Fatalf("%d\n%s%s", code, out, e)
 	}
 	_, out, _ = run(t, "", "doctor")
@@ -321,8 +323,8 @@ func TestFeatureListCutsWhatAHostileNodeSendsToTheTable(t *testing.T) {
 	}
 	many = append(many, "evil\x1b[2Jfeature-with-a-very-long-name-that-goes-on-and-on")
 	got := featureList(&msg.Health{Features: many})
-	if parts := strings.Split(got, ","); len(parts) != 25 || parts[24] != "+7 more" {
-		t.Errorf("at most 24 features, and the rest counted: %q", got)
+	if parts := strings.Split(got, ","); len(parts) != 26 || parts[25] != "+6 more" {
+		t.Errorf("at most 25 features, and the rest counted: %q", got)
 	}
 	if got := featureList(&msg.Health{Features: msg.NodeFeatures()}); strings.Contains(got, "more") {
 		t.Errorf("this release's own features all show: %q", got)

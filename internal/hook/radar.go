@@ -92,11 +92,6 @@ func (r *radar) print(out io.Writer, me string, labels msg.Labels, deadline time
 	if r == nil {
 		return
 	}
-	wait := radarGrace
-	if inboxFailed || inboxTook >= radarSlow {
-		wait = 0
-	}
-	wait = max(0, min(wait, time.Until(r.start.Add(deadline-radarGrace))))
 	select {
 	case seen := <-r.got:
 		for _, line := range radarLines(seen.entries, me, labels, time.Now()) {
@@ -105,8 +100,18 @@ func (r *radar) print(out io.Writer, me string, labels msg.Labels, deadline time
 		for _, line := range leaseLines(seen.leases, me, labels["repo"]) {
 			fmt.Fprintln(out, line)
 		}
-	case <-time.After(wait):
+	case <-time.After(r.wait(deadline, inboxFailed, inboxTook)):
 	}
+}
+
+// wait is how much longer print gives a roster that is not there yet: radarGrace, none when the inbox read
+// failed or was slow, and never past the hook's own deadline (less the grace, which leaves it room to print).
+func (r *radar) wait(deadline time.Duration, inboxFailed bool, inboxTook time.Duration) time.Duration {
+	wait := radarGrace
+	if inboxFailed || inboxTook >= radarSlow {
+		wait = 0
+	}
+	return max(0, min(wait, time.Until(r.start.Add(deadline-radarGrace))))
 }
 
 // sameRepo reports whether a session with labels theirs works in the repository mine does:
@@ -185,7 +190,7 @@ func ago(d time.Duration) string {
 func leaseLines(live []msg.Lease, me, repo string) []string {
 	var mine, other []msg.Lease
 	for _, h := range msg.Holders(live) {
-		if h.By == me {
+		if h.By == me || msg.IsOwnerKey(h.Key) { // owner records are the registry's (`aivoicebus owner`), not something to check before editing
 			continue
 		}
 		if repo != "" && strings.Contains(strings.ToLower(h.Key), strings.ToLower(repo)) {

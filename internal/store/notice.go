@@ -126,6 +126,9 @@ func (s *Store) noticeLocked(me, mid string, now time.Time) (msg.Message, bool) 
 		return msg.Message{}, false
 	}
 	m := s.msgs[i]
+	if m.IsTest() { // a test message is cancelled, never announced: the lane reaches no hook, and nothing here may
+		return msg.Message{}, false
+	}
 	r, retracted := s.retractionLocked(mid, m.From)
 	c := s.retr[mid]
 	if !retracted || m.From == me || s.forged[mid] || !s.acks[mid][me] || now.Sub(c.due) >= msg.RetractNoticeWindow {
@@ -158,7 +161,11 @@ func (s *Store) noticeIDLocked(mid string, c *claims) string {
 		s.noticeIDs[c.nid] = true
 	}
 	for {
-		if _, taken := s.idx[c.nid]; !taken {
+		_, taken := s.idx[c.nid]
+		if s.leaseOnLocked() {
+			_, taken = s.byIDLocked(c.nid)
+		}
+		if !taken {
 			return c.nid
 		}
 		c.probe++

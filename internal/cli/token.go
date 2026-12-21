@@ -81,7 +81,7 @@ var errDenied = errors.New("the person denied it") // nextstep: only matched wit
 
 const tokenUsage = `usage: aivoicebus token hand HOST [--to SESSION] [--via node|pipe] [--wait 30m] [--json]
        aivoicebus token install ID|LINK [--wait 30m] [--json]
-       aivoicebus token report [--days 7] [--deploy HOST] [--nodes NAME,...] [--check] [--json]
+       aivoicebus token report [--days 7] [--deploy HOST] [--nodes NAME,...] [--retire] [--check] [--json]
 
 Hand a machine its own token (made by deploy/machine-token.sh add HOST, run from the root of an
 aivoicebus checkout) without anyone copying it:
@@ -91,7 +91,9 @@ own terminal there, approve it, and the token goes over as a one-time end-to-end
 'install' checks with the nodes that it is this machine's own before it replaces the token file,
 and 'hand' checks with the nodes that the answer came with it.
 'report' lists the machines heard from lately with the kind of token the nodes last saw each use,
-the machine tokens made here, and whether rotating the shared token now would cut anyone off.`
+the machine tokens made here, and whether rotating the shared token now would cut anyone off
+(--retire: whether it can go for good, which also needs every node to reach its peers with the
+replication token; deploy/node-token.sh).`
 
 var reTokenHost = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,62}$`)
 
@@ -222,7 +224,7 @@ func tokenHand(args []string, s Streams) error {
 	}
 	me := identity.Me()
 	if msg.HostOf(me) == host {
-		return outbox.Usagef("%s is this machine: the machine you deploy from keeps the shared token, its own tokens are for the others", host)
+		return outbox.Usagef("%s is this machine: the machine you deploy from keeps the shared token, its own tokens are for the others (it takes its own only when the shared token is retired, and deploy/node-token.sh retire-shared installs it then)", host)
 	}
 	c, err := client.FromEnv()
 	if err != nil {
@@ -602,12 +604,19 @@ var approveInstall = func(c *client.Client, me, what string, within time.Duratio
 	case !errors.Is(err, errNoTerminal):
 		return "", err
 	}
+	// Arm before any observable approval request, waiting output or callback:
+	// the caller may stop this installer as soon as it sees any of them.
+	ctx, stop := signal.NotifyContext(context.Background(), stopSignals...)
+	defer stop()
 	key, kerr := config.ApproverPublic()
 	nu := notifyURL()
 	if kerr != nil && nu == "" {
 		return "", errNobodyToApprove
 	}
 	text := msg.ApprovalTag + " " + what + "\n\nA person approves in a terminal on this machine, with the approver passphrase: aivoicebus approve <this id>  (or: aivoicebus deny <this id>). It waits " + within.String() + ". An agent must not run either."
+	if kerr == nil {
+		text += "\n" + msg.ApproverKeyLine(key) // lets a node tell a signature that verifies from one that does not
+	}
 	code := ""
 	if nu != "" && len(c.URLs) > 0 {
 		b := make([]byte, 16)
@@ -642,8 +651,6 @@ var approveInstall = func(c *client.Client, me, what string, within time.Duratio
 	if waiting != nil {
 		waiting(req.ID, how)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), stopSignals...)
-	defer stop()
 	deadline := time.Now().Add(within)
 	for time.Until(deadline) > time.Second {
 		got, err := tasks.Wait(ctx, c, me, tasks.Filter{Thread: req.Thread}, time.Until(deadline), 3*time.Second)
@@ -1003,6 +1010,8 @@ func checkMachineToken(urls []string, tok, host string) error {
 		return fmt.Errorf("could not ask the nodes about it: %v; nothing was changed", err)
 	case info.Observer:
 		return errors.New("it is the observer token, not a machine token; nothing was changed. Ask the sender for this machine's own token")
+	case info.Replication:
+		return errors.New("it is the nodes' replication token, not a machine token; nothing was changed. It belongs on the nodes only: ask the sender for this machine's own token, and to make the nodes a new one (docs/operations.md, \"Tokens\")")
 	case info.Host == "":
 		return errors.New("it is a shared token, not a machine token bound to this machine; nothing was changed. Ask the sender for this machine's own token")
 	case info.Host != host:

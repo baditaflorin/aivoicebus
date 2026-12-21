@@ -264,7 +264,7 @@ func TestHealthReportsTheNodeItsVersionAndItsLog(t *testing.T) {
 func TestMetricsCountRequestsPerTokenAndShowPeerState(t *testing.T) {
 	s, _ := store.Open(t.TempDir(), "n1")
 	board := NewPeerBoard([]string{"http://peer:7777"})
-	board.Update("http://peer:7777", func(p *peerHealth) { okPeer(p, time.Now(), 7, 3, 1500, "0.6.0") })
+	board.Update("http://peer:7777", func(p *peerHealth) { okPeer(p, time.Now(), 7, 3, 1500, "0.6.0", "shared") })
 	s.SetSendLimit(1)
 	srv := httptest.NewServer(NewHandler(s, "", WithNode("n1"), WithVersion("0.6.0"), WithPeerBoard(board),
 		WithTokenSet(mustTokens(t, tokA+"\nlaptop:"+tokM+"\n"))))
