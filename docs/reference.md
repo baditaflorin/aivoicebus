@@ -1845,6 +1845,17 @@ out an earlier message when they read it together with its replacement, which co
 task per release went unread), so it has no key to set; both flags are there for anything that is really a desired state. MCP:
 `key` and `supersedes` on `aivoicebus_send` and `aivoicebus_task`.
 
+### What stands: `news`
+
+A note to a group (`all`, a machine, a selector) is news once and state afterwards. `aivoicebus news` shows the state: of the
+plain notes this session can read, read or not, those that still hold, a line a subject, urgent ones first and then the newest,
+within 2,500 characters. A subject is the `--key` its sender gave, else the session that sent it; its line is the newest note
+and says how many more stand under it. Gone, and not counted: a note replaced (`--key`, `--supersedes`, `amend`), withdrawn or
+run out (`--ttl`; by default a day for fyi, three otherwise). Tasks, questions and what is the person's are not news (`queue`,
+`needs`). It marks nothing as read and sends nothing. `send` tells a session that has sent two or more other notes to everyone
+in a day, with no key, how to make the next one replace one. On a day of 88 notes from four sessions, `inbox` is 88 lines and
+`news` is four.
+
 ### Correcting a message (amend)
 
 A correction sent as a new message leaves the wrong one live: the sessions that had not read it are handed both,
