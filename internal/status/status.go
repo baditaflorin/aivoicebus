@@ -29,6 +29,16 @@ const DefaultBudget = 1500 * time.Millisecond
 // minLeft is the least time the parts get, however long the caller took before Gather.
 const minLeft = 500 * time.Millisecond
 
+// deadlineFor is when the screen is drawn: budget after the command started, but never less than minLeft after
+// now, so a slow identity probe does not leave the nodes no time at all.
+func deadlineFor(start time.Time, budget time.Duration, now time.Time) time.Time {
+	deadline := start.Add(budget)
+	if floor := now.Add(minLeft); deadline.Before(floor) {
+		return floor
+	}
+	return deadline
+}
+
 // maxSkew is the clock difference that counts as a problem (as `aivoicebus mesh` uses).
 const maxSkew = 2 * time.Second
 
@@ -40,6 +50,9 @@ type Options struct {
 	Why    func() string // how the identity was worked out
 	Here   string        // the release this binary is
 	Budget time.Duration // 0 means DefaultBudget
+	// NetSlack is how long before the screen is drawn the nodes are asked to have answered (0 means 200 ms, or a fifth of
+	// what is left if that is less): the margin a part that waited out a hung node has to arrive in.
+	NetSlack time.Duration
 	// Start is when the command started (zero: now). The budget counts from it, so the time spent
 	// working out the identity before Gather is part of it.
 	Start time.Time
@@ -232,13 +245,14 @@ func Gather(o Options) Report {
 	}
 	// What is left of the budget, but never less than minLeft: a slow identity probe must not
 	// leave the nodes no time at all.
-	deadline := start.Add(budget)
-	if floor := time.Now().Add(minLeft); deadline.Before(floor) {
-		deadline = floor
-	}
+	deadline := deadlineFor(start, budget, time.Now())
 	// The nodes are asked to answer a little before the screen is drawn, so a part that waited out
 	// a hung node still arrives in time to be shown.
-	netDeadline := deadline.Add(-min(200*time.Millisecond, time.Until(deadline)/5))
+	slack := o.NetSlack
+	if slack <= 0 {
+		slack = 200 * time.Millisecond
+	}
+	netDeadline := deadline.Add(-min(slack, time.Until(deadline)/5))
 	r := Report{Me: Me{ID: o.Me}, BudgetMs: budget.Milliseconds(), NoNodes: o.Client == nil}
 
 	var latestMu sync.Mutex
