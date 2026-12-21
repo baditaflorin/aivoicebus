@@ -492,6 +492,24 @@ the token to a decommissioned address. `aivoicebus mesh` warns 14 days before th
 runs out. Renew it any time: `aivoicebus release nodes --dir dist/nodes`, then
 `deploy/publish-nodes.sh dist/nodes --apply`.
 
+## Watching the mesh
+
+`deploy/mesh-watch.sh` asks every node for `/healthz` and posts to an ntfy topic: once when a node
+has not answered for an hour, at once (the second run that sees it) when fewer than two answer, and
+once when each recovers. It reads only. It needs a host that reaches every node, ideally not one
+of them, and runs from `deploy/aivoicebus-mesh-watch.timer` every five minutes:
+
+    install -m 755 deploy/mesh-watch.sh /usr/local/bin/aivoicebus-mesh-watch
+    install -m 644 deploy/aivoicebus-mesh-watch.service deploy/aivoicebus-mesh-watch.timer /etc/systemd/system/
+    # /etc/default/aivoicebus-mesh-watch, mode 600 (the topic URL may carry a password):
+    #   MESH_WATCH_NODES="node-a=http://10.0.0.1:7777 node-b=http://10.0.0.2:7777"
+    #   MESH_WATCH_ALERT="https://ntfy.example/your-topic"
+    #   MESH_WATCH_PROXY="127.0.0.1:1055"     # only where the mesh is reached through SOCKS5
+    systemctl daemon-reload && systemctl enable --now aivoicebus-mesh-watch.timer
+
+The node names and addresses are written out, so change `MESH_WATCH_NODES` whenever you publish a
+new node list.
+
 ## A machine that has gone deaf
 
 The hooks are silent by design, so a machine whose token was retired (or whose nodes are all
