@@ -156,6 +156,7 @@ func TestNodeHostKeepsHostAndPortOnly(t *testing.T) {
 // tokenMesh is mesh() with a token the test chooses, and a way to give the hook a different one.
 func tokenMesh(t *testing.T, token string) (*store.Store, string) {
 	t.Helper()
+	allowSlowTestDisk(t)
 	s, _ := store.Open(t.TempDir(), "n1")
 	srv := httptest.NewServer(server.NewHandler(s, token))
 	t.Cleanup(srv.Close)
@@ -166,6 +167,14 @@ func tokenMesh(t *testing.T, token string) (*store.Store, string) {
 	t.Setenv("AIVOICEBUS_ME", "air/codex")
 	t.Chdir(t.TempDir())
 	return s, srv.URL
+}
+
+// These tests assert successful status-file I/O, not the production 100 ms
+// deadline. The separate stalled-note tests keep the production budget.
+func allowSlowTestDisk(t *testing.T) {
+	t.Helper()
+	previous := noteBudgetOverride.Swap(int64(2 * time.Second))
+	t.Cleanup(func() { noteBudgetOverride.Store(previous) })
 }
 
 func TestTheHookNotesItsRunsAndWarnsWhenTheTokenIsRejected(t *testing.T) {
@@ -234,6 +243,7 @@ func TestTheHookNotesItsRunsAndWarnsWhenTheTokenIsRejected(t *testing.T) {
 }
 
 func TestAForbiddenReadCountsAsRejectedToo(t *testing.T) {
+	allowSlowTestDisk(t)
 	// a machine token may read only its own machine's inbox: asking as another machine is a 403
 	const machineTok = "machine-token-mmmmmmmmmmmmmmmmmmmmmm"
 	ts, err := server.ParseTokens("shared-token-aaaaaaaaaaaaaaaaaaaaaaaa\nlaptop-a:" + machineTok + "\n")
@@ -377,17 +387,24 @@ func TestAPromptThatIsAnsweredEndsTheRunOfFailures(t *testing.T) {
 }
 
 func TestHealthyRunsRewriteTheNoteOnlyEveryTenMinutes(t *testing.T) {
-	mesh(t)
-	set := at(t, t0)
-	runHook(t, "")
+	t.Setenv("HOME", t.TempDir())
+	note := &meshNote{path: config.HookStatusPath(), node: "n1"}
+	// Exercise the status policy synchronously: the hook deliberately stops
+	// waiting for slow disk I/O, so a busy CI host may finish the write later.
+	write := func(at time.Time) {
+		t.Helper()
+		note.record(config.HookOK, at)
+		if err := note.write(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(t0)
 	first := readStatus(t)
-	set(t0.Add(time.Minute))
-	runHook(t, "")
+	write(t0.Add(time.Minute))
 	if st := readStatus(t); st != first {
 		t.Errorf("a minute later nothing was written: %+v", st)
 	}
-	set(t0.Add(11 * time.Minute))
-	runHook(t, "")
+	write(t0.Add(11 * time.Minute))
 	if st := readStatus(t); st.LastRun != t0.Add(11*time.Minute) {
 		t.Errorf("after ten minutes the note is refreshed: %+v", st)
 	}

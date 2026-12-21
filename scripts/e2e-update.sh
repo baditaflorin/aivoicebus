@@ -8,6 +8,8 @@
 #
 # It works on a COPY of the directory and a scratch HOME, and needs the signing
 # key (default ~/.config/aivoicebus/release-signing.key, or $AIVOICEBUS_SIGNING_KEY).
+# Run it in a terminal: a sealed key asks for its passphrase on /dev/tty each time it
+# signs (step 1 and attacks d, e and f: four times), whatever stdout is redirected to.
 # The older binary must report a lower release than the one under test.
 # Needs bash and curl; it runs the binaries, so use the build for this OS/arch.
 set -uo pipefail
@@ -56,7 +58,7 @@ out=$("$FM" update --check 2>&1); check "update --check sees the release" "relea
 # The hook gives up without a word past its deadline (2.5s), so a busy machine can make it print
 # nothing; it records that it spoke only when it did, so running it again is the same first look.
 for _ in 1 2 3; do out=$("$FM" hook --tool claude 2>&1); [ -n "$out" ] && break; done
-check "hook mentions the release" "Release $NEWV is available" "$out"
+check "hook mentions the release" "the nodes have release $NEWV" "$out"
 out=$("$FM" hook --tool claude 2>&1); [ -z "$out" ] && pass "hook is silent the second time" || fail "hook repeated: $out"
 out=$("$FM" doctor 2>&1); check "doctor warns about the release" "WARN  release" "$out"
 
@@ -85,12 +87,12 @@ mk; sed -i.bak "s/\"version\": \"$NEWV\"/\"version\": \"9.9.9\"/" "$T/relX/manif
 out=$("$FM" update --from "dir:$T/relX" 2>&1); check "refused" "does not match any trusted key" "$out"; unchanged
 
 echo " c. signed by a different (rogue) key"
-mk; "$NEW" release keygen --out "$T/rogue.key" >/dev/null 2>&1
+mk; "$NEW" release keygen --no-passphrase --out "$T/rogue.key" >/dev/null 2>&1
 "$NEW" release pack --dir "$T/relX" --key "$T/rogue.key" >/dev/null 2>&1
 out=$("$FM" update --from "dir:$T/relX" 2>&1); check "refused" "does not match any trusted key" "$out"; unchanged
 
 echo " d. replay of an older signed release (downgrade)"
-mk; "$NEW" release pack --dir "$T/relX" --key "$KEY" --version 0.0.1 >/dev/null 2>&1
+mk; "$NEW" release pack --dir "$T/relX" --key "$KEY" --version 0.0.1 --any-signer >/dev/null 2>&1
 out=$("$FM" update --from "dir:$T/relX" 2>&1); check "treated as up to date" "up to date" "$out"; unchanged
 
 echo " e. correctly signed, but the binary is for another OS (a maintainer mistake)"

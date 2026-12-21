@@ -25,12 +25,20 @@ import (
 )
 
 type Store struct {
-	mu   sync.Mutex
-	dir  string
-	node string
-	log  map[string][]msg.Record    // origin -> records, index = seq-1
-	msgs []msg.Message              // all known messages in arrival order
-	acks map[string]map[string]bool // id -> by -> true
+	mu             sync.Mutex
+	dir            string
+	node           string
+	log            map[string][]msg.Record // origin -> records, index = seq-1
+	logCounts      map[string]uint64       // contiguous version vector; no entry per historical record
+	leaseRetention LeaseRetentionOptions
+	history        *leaseHistory
+	historyLock    *os.File
+	historyErr     error
+	historyScope   *historyScope
+	closeDone      chan struct{}
+	closeResult    error
+	msgs           []msg.Message              // all known messages in arrival order
+	acks           map[string]map[string]bool // id -> by -> true
 	// ackAt is when each reader first acknowledged a message and how it was shown to them, for receipts.
 	ackAt map[string]map[string]msg.Receipt
 	// gen counts applied records; changed is closed and replaced at each one, so a reader waiting
@@ -51,6 +59,8 @@ type Store struct {
 	// nothing however many claims a peer has sent.
 	nRetracted int // messages with an authorised claim
 	nInert     int // claims by an identity not on the sender's machine, one per (message, identity)
+	// ... of which these are on test messages (the test lane), which Stats leaves out
+	nTestRetracted, nTestInert int
 
 	// Retraction notices (see msg/retract.go): due lists, per reader, the retracted messages held
 	// that it had read, kept as acks and retractions arrive in whatever order, so an inbox read looks
@@ -79,14 +89,17 @@ type Store struct {
 
 	// Indexes into msgs, kept in step with it, so reading mail costs what it
 	// returns and not the length of the whole history.
-	idx      map[string]int          // message id -> index
-	threads  map[string][]int        // thread id -> indices in arrival order
-	byTo     map[string][]int        // the exact `to` -> indices in arrival order
-	sels     map[string]msg.Selector // each distinct selector target, parsed (nil if malformed)
-	answers  map[string][]answerRef  // question or task id -> the answers and claims to it
-	lastSent map[string]time.Time    // sender -> time of its latest message
-	seen     map[string]seenInfo     // identity -> last contact with THIS node
-	now      func() time.Time        // the clock; replaced in tests
+	idx      map[string]int                 // message id -> index
+	threads  map[string][]int               // thread id -> indices in arrival order
+	byTo     map[string][]int               // the exact `to` -> indices in arrival order
+	succ     map[string]map[string][]int    // machine -> the one session a message that may go to its successor names -> indices (successor.go)
+	sels     map[string]msg.Selector        // each distinct selector target, parsed (nil if malformed)
+	answers  map[string][]answerRef         // question or task id -> the answers and claims to it
+	lastSent map[string]time.Time           // sender -> time of its latest message
+	seen     map[string]seenInfo            // identity -> last contact with THIS node
+	held     map[string]map[uint64]heldRead // identity -> the inbox reads it waits in now (HoldRead); kept on this node only
+	heldN    uint64
+	now      func() time.Time // the clock; replaced in tests
 
 	lastPrune time.Time // when seen was last trimmed
 
@@ -99,14 +112,18 @@ type Store struct {
 	refused     int64     // records dropped because their origin cannot be kept, since start
 	logw        io.Writer // one line per quarantined or refused record; nil says nothing
 
-	sends        map[string][]time.Time  // sender -> when it sent recently, oldest first
-	recent       map[[32]byte]recentSend // fingerprint of a recent message -> its id
-	sendLimit    int                     // messages a sender may send per sendWindow
-	refusedBy    map[string]int64        // sends refused since start, by reason (metrics)
-	arrivals     []time.Time             // when messages were taken in, the last hour of them (metrics)
-	machineLimit int                     // messages a machine may send per sendWindow (SetSendLimit raises it too)
-	hostSends    map[string][]time.Time  // per machine, for machineLimit
-	pairSends    map[string][]time.Time  // per pair of sessions, for pairLimit
+	sends                 map[string][]time.Time  // sender -> when it sent recently, oldest first
+	recent                map[[32]byte]recentSend // fingerprint of a recent message -> its id
+	sendLimit             int                     // messages a sender may send per sendWindow
+	refusedBy             map[string]int64        // sends refused since start, by reason (metrics)
+	arrivals              []time.Time             // when messages were taken in, the last hour of them (metrics)
+	managedArrivalHot     *[256]arrivalSegment
+	managedArrivalN       int
+	managedArrivalBase    time.Time
+	managedArrivalBaseSet bool
+	machineLimit          int                    // messages a machine may send per sendWindow (SetSendLimit raises it too)
+	hostSends             map[string][]time.Time // per machine, for machineLimit
+	pairSends             map[string][]time.Time // per pair of sessions, for pairLimit
 	// limitsDirty: the counts changed since they were last written to ratelimits.json, so a
 	// restart does not forget them (they were "courtesies that a restart forgets" before 0.10).
 	limitsDirty bool
@@ -114,6 +131,45 @@ type Store struct {
 
 	retracts     map[string][]time.Time // identity -> when its retractions were written recently, oldest first
 	retractLimit int                    // retractions an identity may write per sendWindow
+
+	// Amendments (see msg/amend.go and amend.go here): the claims the log carries, by the id of the
+	// message that is claimed to replace another, and, for each message id, the claimed amendments that
+	// reply to it. Whether a claim takes effect is decided when mail is read, like a retraction.
+	amendClaims map[string][]amendClaim
+	amendsOf    map[string][]string
+
+	// Settles (see msg/settle.go and settle.go here): message id -> machine -> when that machine's
+	// person settled it. Whether one hides a message is decided when mail is read.
+	settles map[string]map[string]time.Time
+
+	// Messages that replace messages (see msg/wants.go and wants.go here): by the id a message names
+	// in [supersedes: ID], and by key (sender's machine, target, key); keyOf is a held message's key.
+	supers map[string][]string
+	keyed  map[string][]string
+	keyOf  map[string]string
+
+	// The test lane (see msg/testlane.go). tests lists the log records that hold a test message
+	// that is not purged yet, in arrival order. nTest counts the test messages held, nTestAck the
+	// receipts (id, by) for them: Stats leaves both out. purgedRefs are records the purge replaced
+	// by their stub in memory whose lines in log.jsonl still hold the body.
+	tests       []testRef
+	purgedRefs  map[testRef]bool
+	nTest       int
+	nTestAck    int
+	lastSweep   time.Time // when expired test messages were last looked for
+	lastRewrite time.Time // when log.jsonl was last rewritten for the purge
+
+	// Offers (see msg/offer.go and offer.go here): the sessions this node delivered each offered task
+	// to, and when (this node's memory only: a restart forgets it, and the acknowledgements every node
+	// shares say the rest), and the declines the log carries, by the task they decline.
+	offered  map[string][]offerRec
+	declined map[string][]declineRef
+}
+
+// testRef is the place of a record in the log: where the purge finds a test message to replace.
+type testRef struct {
+	origin string
+	seq    uint64
 }
 
 // retractionRec is what one identity's retraction claims on one message, merged over every record
@@ -252,9 +308,10 @@ type seenInfo struct {
 	// sighting, a gossiped send included, so it says nothing about how fresh the labels are.
 	labelsAt time.Time
 	title    string // what the session's tool last called it (msg.CleanTitle); "" when it declared none
-	// waitingUntil is when the inbox read the session is waiting in (a long poll) ends: until then
-	// it is listening right now. Kept on this node only.
-	waitingUntil time.Time
+	// since is when this node first heard of the session (an inbox read, a send, a peer's roster): the
+	// newest of several live sessions in one repository is the successor of one that is gone. Local to
+	// this node and never gossiped, so another node may order two sessions differently. Zero: unknown.
+	since time.Time
 }
 
 // labelsAtOrAt is when the labels were declared, or the sighting for an entry from a release that
@@ -273,18 +330,26 @@ type Option func(*Store)
 // the origin and number and why, never the content.
 func WithLog(w io.Writer) Option { return func(s *Store) { s.logw = w } }
 
+// WithClock makes the store read its clock from now from the start, so what Open loads that depends on the
+// time (the roster's seven days, the rate-limit windows) is judged by it. SetClock changes it afterwards.
+func WithClock(now func() time.Time) Option { return func(s *Store) { s.now = now } }
+
 // Open loads (or creates) the store in dir for the given node id.
 func Open(dir, node string, opts ...Option) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	s := &Store{dir: dir, node: node, log: map[string][]msg.Record{},
-		idx: map[string]int{}, threads: map[string][]int{}, byTo: map[string][]int{}, sels: map[string]msg.Selector{}, answers: map[string][]answerRef{}, lastSent: map[string]time.Time{},
-		acks: map[string]map[string]bool{}, ackAt: map[string]map[string]msg.Receipt{}, changed: make(chan struct{}), retr: map[string]*claims{}, due: map[string]*dueList{}, countOnly: map[string]map[string]bool{}, forged: map[string]bool{}, noticeIDs: map[string]bool{}, arrived: map[string]time.Time{}, seen: map[string]seenInfo{}, now: time.Now,
+	s := &Store{dir: dir, node: node, log: map[string][]msg.Record{}, logCounts: map[string]uint64{},
+		idx: map[string]int{}, threads: map[string][]int{}, byTo: map[string][]int{}, succ: map[string]map[string][]int{}, sels: map[string]msg.Selector{}, answers: map[string][]answerRef{}, lastSent: map[string]time.Time{},
+		acks: map[string]map[string]bool{}, ackAt: map[string]map[string]msg.Receipt{}, changed: make(chan struct{}), retr: map[string]*claims{}, due: map[string]*dueList{}, countOnly: map[string]map[string]bool{}, forged: map[string]bool{}, noticeIDs: map[string]bool{}, arrived: map[string]time.Time{}, seen: map[string]seenInfo{}, held: map[string]map[uint64]heldRead{}, now: time.Now,
 		sends: map[string][]time.Time{}, refusedBy: map[string]int64{}, hostSends: map[string][]time.Time{}, pairSends: map[string][]time.Time{}, recent: map[[32]byte]recentSend{}, sendLimit: defaultSendLimit, machineLimit: machineLimit,
-		retracts: map[string][]time.Time{}, retractLimit: defaultRetractLimit}
+		retracts: map[string][]time.Time{}, retractLimit: defaultRetractLimit, amendClaims: map[string][]amendClaim{}, amendsOf: map[string][]string{}, settles: map[string]map[string]time.Time{}, supers: map[string][]string{}, keyed: map[string][]string{}, keyOf: map[string]string{}, purgedRefs: map[testRef]bool{},
+		offered: map[string][]offerRec{}, declined: map[string][]declineRef{}}
 	for _, o := range opts {
 		o(s)
+	}
+	if err := s.initLeaseRetention(); err != nil {
+		return nil, err
 	}
 	s.loadArrived()
 	err := readLines(filepath.Join(dir, "log.jsonl"), func(b []byte, over bool) {
@@ -306,6 +371,14 @@ func Open(dir, node string, opts ...Option) (*Store, error) {
 	}
 	s.loadPresence()
 	s.loadLimits()
+	s.sweepLocked(s.now().UTC()) // test messages that expired while the node was down lose their bodies now
+	if err == nil && s.historyErr != nil {
+		err = s.historyErr
+	}
+	if err != nil && s.history != nil {
+		_ = s.Close()
+		return nil, err
+	}
 	return s, err
 }
 
@@ -388,6 +461,12 @@ const (
 // (a peer's record once got in at 1.5 MB, and a scanner with a limit then stopped the node from
 // starting); one longer than maxLine is given as its first headLen bytes, with over set.
 func readLines(path string, fn func(line []byte, over bool)) error {
+	return readLinesAt(path, func(line []byte, over bool, _, _ int64) { fn(line, over) })
+}
+
+// readLinesAt also reports the complete extent, including an oversized line's
+// discarded tail. Only one bounded line buffer is resident while rebuilding.
+func readLinesAt(path string, fn func(line []byte, over bool, offset, length int64)) error {
 	f, err := os.Open(path)
 	if os.IsNotExist(err) {
 		return nil
@@ -398,9 +477,11 @@ func readLines(path string, fn func(line []byte, over bool)) error {
 	defer f.Close()
 	br := bufio.NewReaderSize(f, 64<<10)
 	var line []byte
+	var offset, length int64
 	over, ended := false, false
 	for {
 		chunk, rerr := br.ReadSlice('\n')
+		length += int64(len(chunk))
 		ended = len(chunk) > 0 && chunk[len(chunk)-1] == '\n'
 		if !over {
 			line = append(line, chunk...)
@@ -414,8 +495,10 @@ func readLines(path string, fn func(line []byte, over bool)) error {
 		// A line too long to parse that never ended is the torn tail of a crashed append, which
 		// repairTail cuts: it was never acknowledged, so it keeps no place in the numbering.
 		if len(line) > 0 && (ended || !over) {
-			fn(line, over)
+			fn(line, over, offset, length)
 		}
+		offset += length
+		length = 0
 		line, over = line[:0], false
 		if rerr != nil {
 			if rerr == io.EOF {
@@ -469,25 +552,46 @@ func appendLine(path string, v any) error {
 // applyLocked applies r if it is the next record from its origin; it is
 // idempotent, so duplicate or replayed pulls are harmless.
 func (s *Store) applyLocked(r msg.Record) bool {
-	if r.Origin == "" || r.Seq != uint64(len(s.log[r.Origin]))+1 {
+	if r.Origin == "" || r.Seq != s.logCount(r.Origin)+1 {
 		return false
 	}
-	s.log[r.Origin] = append(s.log[r.Origin], r)
+	if s.logCounts == nil {
+		s.logCounts = map[string]uint64{}
+	}
+	s.logCounts[r.Origin] = r.Seq
+	if s.history == nil {
+		s.log[r.Origin] = append(s.log[r.Origin], r)
+	}
 	s.gen++
 	close(s.changed)
 	s.changed = make(chan struct{})
 	if r.Msg != nil {
+		if s.leaseOnLocked() && s.internalIDLocked(r.Msg.ID) {
+			s.noteManagedArrivalLocked(s.now())
+			return true
+		}
+		if s.historyErr != nil {
+			return true
+		}
+		if err := s.hydrateOrdinaryAcksLocked(r.Msg.ID); err != nil {
+			s.historyErr = err
+			return true
+		}
 		s.addMsgLocked(*r.Msg)
-		s.arrivals = append(s.arrivals, s.now()) // for Stats.LastHour, trimmed there
+		if r.Msg.IsTest() {
+			s.tests = append(s.tests, testRef{r.Origin, r.Seq}) // not counted as an arrival: Stats leaves the lane out
+		} else {
+			if s.leaseOnLocked() {
+				s.noteManagedArrivalLocked(s.now())
+			} else {
+				s.arrivals = append(s.arrivals, s.now())
+			} // one ordered On tape includes ordinary arrivals too
+		}
 	}
 	if r.Ack != nil {
-		if mid, leak, ok := msg.RetractedID(r.Ack.ID); ok {
-			s.addRetractionLocked(mid, r.Ack.By, r.Ack.At, leak, r.Origin+"/"+strconv.FormatUint(r.Seq, 10)) // its Via and Chars are not read
-		} else {
-			s.addAck(*r.Ack)
-		}
-		if r.Ack.ID == QuarantineID && r.Ack.By == QuarantineBy {
-			s.quarantined++
+		key := r.Origin + "/" + strconv.FormatUint(r.Seq, 10)
+		if !s.deferAckLocked(*r.Ack, key) {
+			s.applyAckViewLocked(*r.Ack, key)
 		}
 	}
 	return true
@@ -513,15 +617,17 @@ func quarantine(origin string, seq uint64) msg.Record {
 // all). A record that fails msg.Record.ValidateReplicated comes back as its placeholder: leaving
 // the number out would stall that origin for good, since every later record would look like a gap.
 func (s *Store) vetLocked(r msg.Record) (msg.Record, bool) {
-	if r.Seq != uint64(len(s.log[r.Origin]))+1 {
+	if r.Seq != s.logCount(r.Origin)+1 {
 		return r, false
 	}
 	err := r.ValidateReplicated()
 	switch {
 	case err == nil:
-		if r.Msg != nil && (r.Msg.Retracted != nil || r.Msg.Verified != "" || r.Msg.Private) { // response only: what a release that predates retraction does when it decodes and writes the record again; and what only a reading client may say
+		if r.Msg != nil && (r.Msg.Retracted != nil || r.Msg.Verified != "" || r.Msg.Private || r.Msg.Amends != nil || r.Msg.AmendedBy != nil || r.Msg.Offer != nil) { // response only: what a release that predates retraction does when it decodes and writes the record again; and what only a reading client may say
 			m := *r.Msg
 			m.Retracted = nil
+			m.Amends, m.AmendedBy = nil, nil
+			m.Offer = nil
 			m.Verified, m.Private = "", false
 			r.Msg = &m
 		}
@@ -543,16 +649,26 @@ func (s *Store) logf(format string, args ...any) {
 }
 
 // addMsgLocked appends m unless a message with its id is already held (the same
-// message written to two nodes) and updates the indexes.
+// message written to two nodes) and updates the indexes. A record of another message under a held
+// id (two senders drew one id, and each wrote to a different node) keeps its place in the log
+// numbering and is not indexed: the node keeps the message it applied first, and says so in its log
+// (Send refuses such a message when the node already holds the id, but cannot for one a peer wrote).
 func (s *Store) addMsgLocked(m msg.Message) {
-	if _, dup := s.idx[m.ID]; dup {
+	if i, dup := s.idx[m.ID]; dup {
+		if held := s.msgs[i]; !held.SameSend(m) && !msg.TestPurged(held) && !msg.TestPurged(m) {
+			s.logf("two different messages share the id %s: kept the one from %s, dropped the one from %s", m.ID, held.From, m.From)
+		}
 		return
 	}
 	i := len(s.msgs)
 	s.msgs = append(s.msgs, m)
 	s.idx[m.ID] = i
+	if m.IsTest() {
+		s.nTest++
+	}
 	s.threads[m.Thread] = append(s.threads[m.Thread], i)
 	s.byTo[m.To] = append(s.byTo[m.To], i)
+	s.indexSuccessorLocked(i, m)
 	if m.Kind == msg.KindLease {
 		s.leases = append(s.leases, i)
 	}
@@ -572,12 +688,19 @@ func (s *Store) addMsgLocked(m msg.Message) {
 	if !forged && msg.Takes(m) { // a forged answer or claim closes nothing
 		s.answers[m.Re] = append(s.answers[m.Re], answerRef{id: m.ID, from: m.From, at: m.At, claim: m.Kind == msg.KindClaim})
 	}
+	if !forged && msg.IsDecline(m) {
+		s.declined[m.Re] = append(s.declined[m.Re], declineRef{id: m.ID, from: m.From, at: m.At, note: msg.DeclineNote(m)})
+	}
 	if m.At.After(s.lastSent[m.From]) {
 		s.lastSent[m.From] = m.At
 	}
 	if c := s.retr[m.ID]; c != nil { // claims that arrived first can now be told apart
 		s.settleLocked(m.ID, c, m.From)
 	}
+	if len(s.amendClaims[m.ID]) > 0 { // an amendment claim that arrived first
+		s.indexAmendLocked(m)
+	}
+	s.indexWantsLocked(m)
 }
 
 // closedForLocked reports whether m need not be put in front of me: a question to several
@@ -657,7 +780,7 @@ func (s *Store) addRetractionLocked(mid, by string, at time.Time, leak bool, key
 		switch {
 		case !c.has:
 			c.has = true
-			s.nRetracted++
+			s.countRetractedLocked(mid, 1)
 			s.noteReadersLocked(mid, c)
 		case !c.due.Equal(wasDue) || c.eff.leak != was.leak:
 			// the readers' lists are ordered by these, and a notice not owed for an fyi is owed for a leak
@@ -666,7 +789,7 @@ func (s *Store) addRetractionLocked(mid, by string, at time.Time, leak bool, key
 		}
 	} else if !known {
 		c.inert++
-		s.nInert++
+		s.countInertLocked(mid, 1)
 	}
 }
 
@@ -740,9 +863,9 @@ func (s *Store) saveArrived() {
 func (s *Store) settleLocked(mid string, c *claims, from string) {
 	if c.valid {
 		if c.has {
-			s.nRetracted--
+			s.countRetractedLocked(mid, -1)
 		}
-		s.nInert -= c.inert
+		s.countInertLocked(mid, -c.inert)
 	}
 	c.eff, c.has, c.inert, c.due = retraction{}, false, 0, time.Time{}
 	for by, r := range c.by {
@@ -758,16 +881,40 @@ func (s *Store) settleLocked(mid string, c *claims, from string) {
 	}
 	c.from, c.valid = from, true
 	if c.has {
-		s.nRetracted++
+		s.countRetractedLocked(mid, 1)
 		s.noteReadersLocked(mid, c)
 	}
-	s.nInert += c.inert
+	s.countInertLocked(mid, c.inert)
+}
+
+// countRetractedLocked and countInertLocked move the totals Stats reports. A test message's
+// retraction is real (a cancelled test task stops its run) but is left out of the statistics,
+// so it is counted apart.
+func (s *Store) countRetractedLocked(mid string, d int) {
+	s.nRetracted += d
+	if msg.IsTestID(mid) {
+		s.nTestRetracted += d
+	}
+}
+
+func (s *Store) countInertLocked(mid string, d int) {
+	s.nInert += d
+	if msg.IsTestID(mid) {
+		s.nTestInert += d
+	}
 }
 
 // retractionLocked is the effective retraction of the message with this id and sender, if any: the
 // earliest claim (then the lowest identity) among those whose author is on the sender's machine.
 // It looks only at the claims on that one message, so reading mail costs nothing while there are none.
 func (s *Store) retractionLocked(id, from string) (retraction, bool) {
+	if s.leaseOnLocked() && s.internalIDLocked(id) {
+		r, ok, err := s.history.foldedRetraction(id, from, s.logCounts, s.history.read)
+		if err != nil {
+			s.historyErr = err
+		}
+		return r, ok
+	}
 	c := s.retr[id]
 	if c == nil {
 		return retraction{}, false
@@ -787,10 +934,10 @@ func (s *Store) retractedLocked(id, from string) bool {
 // whose body is the tombstone. The stored message is never changed.
 func (s *Store) viewLocked(i int) msg.Message {
 	m := s.msgs[i]
-	if len(s.retr) == 0 && len(s.forged) == 0 {
+	if len(s.retr) == 0 && len(s.forged) == 0 && len(s.amendsOf) == 0 {
 		return m
 	}
-	return s.tombstoneLocked(m)
+	return s.amendViewLocked(s.tombstoneLocked(m), "")
 }
 
 // tombstoneLocked is m, or if m was retracted a copy that tells who withdrew it and says nothing
@@ -828,12 +975,12 @@ func forgedView(m msg.Message) msg.Message {
 // commitLocked appends a locally originated record durably, then applies it.
 func (s *Store) commitLocked(r msg.Record) error {
 	r.Origin = s.node
-	r.Seq = uint64(len(s.log[s.node])) + 1
-	if err := appendLine(filepath.Join(s.dir, "log.jsonl"), r); err != nil {
+	r.Seq = s.logCount(s.node) + 1
+	if err := s.appendRecord(r); err != nil {
 		return err
 	}
 	s.applyLocked(r)
-	return nil
+	return s.historyErr
 }
 
 // VV returns the version vector.
@@ -841,8 +988,8 @@ func (s *Store) VV() map[string]uint64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	vv := map[string]uint64{}
-	for o, l := range s.log {
-		vv[o] = uint64(len(l))
+	for o, n := range s.logCounts {
+		vv[o] = n
 	}
 	return vv
 }
@@ -857,24 +1004,40 @@ func (s *Store) Since(vv map[string]uint64, limit int) []msg.Record {
 // always returns at least one record when any is missing, so a caller that asks again until it
 // gets nothing still gets through a record larger than the limit.
 func (s *Store) SinceBytes(vv map[string]uint64, limit, maxBytes int) []msg.Record {
+	out, err := s.SinceBytesChecked(vv, limit, maxBytes)
+	if err != nil {
+		// This legacy in-process API cannot represent an I/O error. Never turn
+		// missing history into an empty/partial feed. HTTP uses the checked API.
+		panic(err)
+	}
+	return out
+}
+
+func (s *Store) SinceBytesChecked(vv map[string]uint64, limit, maxBytes int) ([]msg.Record, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.historyErr != nil {
+		return nil, s.historyErr
+	}
 	var out []msg.Record
 	size := 0
-	for _, o := range slices.Sorted(maps.Keys(s.log)) {
-		l := s.log[o]
-		for i := vv[o]; i < uint64(len(l)) && len(out) < limit; i++ {
+	for _, o := range slices.Sorted(maps.Keys(s.logCounts)) {
+		for i := vv[o]; i < s.logCount(o) && len(out) < limit; i++ {
+			r, err := s.logRecord(o, i+1)
+			if err != nil {
+				return nil, err
+			}
 			if maxBytes > 0 {
-				b, _ := json.Marshal(l[i])
+				b, _ := json.Marshal(r)
 				if len(out) > 0 && size+len(b)+1 > maxBytes {
-					return out
+					return out, nil
 				}
 				size += len(b) + 1
 			}
-			out = append(out, l[i])
+			out = append(out, r)
 		}
 	}
-	return out
+	return out, nil
 }
 
 // Merge applies records pulled from a peer, persisting those that were new. A record that fails
@@ -890,9 +1053,15 @@ func (s *Store) Merge(recs []msg.Record) (int, error) {
 		if ok && r.Msg != nil {
 			_, held = s.byIDLocked(r.Msg.ID)
 		}
-		if ok && s.applyLocked(r) {
-			if err := appendLine(filepath.Join(s.dir, "log.jsonl"), r); err != nil {
+		if ok {
+			if err := s.appendRecord(r); err != nil {
 				return n, err
+			}
+			if !s.applyLocked(r) {
+				return n, errors.New("record sequence changed before apply")
+			}
+			if s.historyErr != nil {
+				return n, s.historyErr
 			}
 			n++
 			if r.Msg != nil && !held {
@@ -910,6 +1079,9 @@ func (s *Store) addAck(a msg.Ack) {
 	first := !s.acks[a.ID][a.By]
 	if first {
 		s.nAck++
+		if msg.IsTestID(a.ID) {
+			s.nTestAck++
+		}
 	}
 	s.acks[a.ID][a.By] = true
 	if s.ackAt[a.ID] == nil {
@@ -944,22 +1116,43 @@ func (s *Store) addAck(a msg.Ack) {
 // client that wrote to several nodes causes no duplicate; so is an identical
 // message (same sender, target, reply and text) sent again within dupWindow. A
 // sender over its hourly limit gets a *RateLimitError.
-func (s *Store) Send(m msg.Message) (msg.Message, error) {
+func (s *Store) Send(m msg.Message) (sent msg.Message, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer func() {
+		if s.historyErr != nil {
+			sent, err = msg.Message{}, s.historyErr
+		}
+	}()
+	if s.leaseOnLocked() {
+		if err := s.healthLocked(); err != nil {
+			return msg.Message{}, err
+		}
+	}
 	m.Retracted = nil                 // what a node says about a message, not something a sender sets
+	m.Amends, m.AmendedBy = nil, nil  // likewise
+	m.Offer = nil                     // likewise
 	m.Verified, m.Private = "", false // what a reading client finds, never stored
 	if !msg.ValidID(m.ID) {
 		m.ID = msg.NewID()
-	} else if p, ok := s.byIDLocked(m.ID); ok { // client wrote to several nodes: idempotent
-		return s.tombstoneLocked(p), nil // a message that was retracted does not come back with its text
-	} else if s.noticeIDs[m.ID] {
+	} else if p, ok := s.byIDLocked(m.ID); ok {
+		if !p.SameSend(m) { // ids are random: another sender drew this one, and must not be told its words were sent
+			s.refusedBy["id_taken"]++
+			s.logf("refused %s from %s: its id is held by a message from %s", m.ID, m.From, p.From)
+			return msg.Message{}, ErrIDTaken
+		}
+		return s.tombstoneLocked(p), nil // client wrote to several nodes: idempotent; a retracted message does not come back with its text
+	} else if s.reservedNoticeLocked(m.ID) {
 		return msg.Message{}, ErrReservedID
 	}
-	if _, held := s.idx[m.Re]; m.Re != "" && !held && s.noticeIDs[m.Re] {
-		return msg.Message{}, ErrReplyToNotice
+	if m.Re != "" {
+		if _, held := s.byIDLocked(m.Re); !held && s.reservedNoticeLocked(m.Re) {
+			return msg.Message{}, ErrReplyToNotice
+		}
 	}
 	now := s.now().UTC()
+	s.sweepLocked(now)
+	lane := m.IsTest() // a test message (a test id and at most ten minutes to live): counted apart, see allowSendLocked
 	// The same words sent again with another priority, kind or lifetime are not the same message:
 	// an fyi repeated as urgent, or a note repeated as the answer to a question, must be stored.
 	key := sha256.Sum256([]byte(m.From + "\x00" + m.To + "\x00" + m.Re + "\x00" + m.Prio + "\x00" + m.Kind + "\x00" + strconv.FormatInt(m.TTL, 10) + "\x00" + m.Body))
@@ -983,14 +1176,16 @@ func (s *Store) Send(m msg.Message) (msg.Message, error) {
 	if m.Thread != m.ID {
 		sim, twice = s.echoLocked(m, now)
 	}
-	if err := s.allowSendLocked(m.From, m.To, m.Re, pairKind(m), sim, now); err != nil {
-		s.limited++
-		reason := "rate_sender"
-		var rl *RateLimitError
-		if errors.As(err, &rl) && rl.Scope != "" {
-			reason = "rate_" + rl.Scope
+	if err := s.allowSendLocked(m.From, m.To, m.Re, pairKind(m), sim, now, lane); err != nil {
+		if !lane { // what a brake test is refused for is not a statistic
+			s.limited++
+			reason := "rate_sender"
+			var rl *RateLimitError
+			if errors.As(err, &rl) && rl.Scope != "" {
+				reason = "rate_" + rl.Scope
+			}
+			s.refusedBy[reason]++
 		}
-		s.refusedBy[reason]++
 		return msg.Message{}, err
 	}
 	m.At = now
@@ -1001,16 +1196,18 @@ func (s *Store) Send(m msg.Message) (msg.Message, error) {
 	if m.Thread != m.ID {
 		m.MaxTurns, m.Deadline, m.BudgetChars = 0, 0, 0 // only the message that starts a thread sets its limits
 		if err := s.turnsLeftLocked(m, sim, twice); err != nil {
-			s.limited++
-			switch e := err.Error(); {
-			case strings.Contains(e, "deadline passed"):
-				s.refusedBy["deadline"]++
-			case strings.Contains(e, "looks like a loop"):
-				s.refusedBy["loop"]++
-			case strings.Contains(e, "character budget"):
-				s.refusedBy["budget"]++
-			default:
-				s.refusedBy["turns"]++
+			if !lane {
+				s.limited++
+				switch e := err.Error(); {
+				case strings.Contains(e, "deadline passed"):
+					s.refusedBy["deadline"]++
+				case strings.Contains(e, "looks like a loop"):
+					s.refusedBy["loop"]++
+				case strings.Contains(e, "character budget"):
+					s.refusedBy["budget"]++
+				default:
+					s.refusedBy["turns"]++
+				}
 			}
 			return msg.Message{}, err
 		}
@@ -1023,6 +1220,27 @@ func (s *Store) Send(m msg.Message) (msg.Message, error) {
 }
 
 func (s *Store) byIDLocked(id string) (msg.Message, bool) {
+	if s.leaseOnLocked() {
+		if s.historyErr != nil {
+			return msg.Message{}, false
+		}
+		m, ok, err := s.history.messageByID(id)
+		if err != nil {
+			s.historyErr = err
+			return msg.Message{}, false
+		}
+		if ok {
+			position, _, e := s.history.firstPosition(id)
+			if e != nil {
+				s.historyErr = e
+				return msg.Message{}, false
+			}
+			if position.seq > s.logCounts[position.origin] {
+				return msg.Message{}, false
+			}
+		}
+		return m, ok
+	}
 	if i, ok := s.idx[id]; ok {
 		return s.msgs[i], true
 	}
@@ -1050,14 +1268,19 @@ const kindState = "\x00state"
 // when it says something new. Nothing is counted unless all three allow it. An [end] always passes
 // the pair brake: ending is what stops a loop; a state message (kindState, see pairKind) passes it
 // and is not counted toward it.
-func (s *Store) allowSendLocked(from, to, re, kind string, sim float64, now time.Time) error {
+func (s *Store) allowSendLocked(from, to, re, kind string, sim float64, now time.Time, lane bool) error {
 	host := msg.HostOf(from)
+	sender, suffix := from, ""
+	if lane { // test traffic has buckets of its own: a brake test must neither use up the real session's allowance nor trip the pair brake between two real sessions
+		suffix = laneBucket
+		sender, host = from+suffix, host+suffix
+	}
 	pair := ""
 	back := ""
 	if re != "" && kind != kindState && msg.ValidIdentity(to) && strings.Contains(to, ".") && !strings.HasPrefix(to, "@") { // a reply to one session
-		pair, back = from+"\x00"+to, to+"\x00"+from // counted per direction: a loop needs both sides
+		pair, back = from+"\x00"+to+suffix, to+"\x00"+from+suffix // counted per direction: a loop needs both sides
 	}
-	if wait, ok := under(s.sends, from, s.sendLimit, sendWindow, now); !ok {
+	if wait, ok := under(s.sends, sender, s.sendLimit, sendWindow, now); !ok {
 		return &RateLimitError{Limit: s.sendLimit, RetryAfter: wait}
 	}
 	if wait, ok := under(s.hostSends, host, s.machineLimit, sendWindow, now); !ok {
@@ -1075,7 +1298,7 @@ func (s *Store) allowSendLocked(from, to, re, kind string, sim float64, now time
 		}
 		note(s.pairSends, pair, pairWindow, now)
 	}
-	note(s.sends, from, sendWindow, now)
+	note(s.sends, sender, sendWindow, now)
 	note(s.hostSends, host, sendWindow, now)
 	s.limitsDirty = true
 	s.flushLimitsLocked(false)
@@ -1109,7 +1332,11 @@ func (s *Store) notePairLocked(m msg.Message) {
 		m.At.Before(now.Add(-pairWindow)) || m.At.After(now.Add(maxClockAhead)) {
 		return
 	}
-	note(s.pairSends, m.From+"\x00"+m.To, pairWindow, m.At)
+	key := m.From + "\x00" + m.To
+	if m.IsTest() {
+		key += laneBucket
+	}
+	note(s.pairSends, key, pairWindow, m.At)
 	s.limitsDirty = true
 }
 
@@ -1202,6 +1429,11 @@ func (s *Store) AckWith(a msg.Ack) error {
 // an id is for the notice, and a message holding it would be taken for it.
 var ErrReservedID = errors.New("that message id is reserved for a retraction notice; leave the id out")
 
+// ErrIDTaken is what Send says of a message whose id another message holds. Ids are random, so two
+// senders drawing one is rare but not impossible; a retry of the same message (msg.Message.SameSend)
+// is not this, it returns the message already held. Nothing is stored.
+var ErrIDTaken = errors.New("that message id is already held by another message, so nothing was stored: send it again (a new id is drawn each time)")
+
 // ErrTurnLimit is what Send says of one message too many in a thread that set max_turns.
 var ErrTurnLimit = errors.New("the conversation reached its turn limit or deadline")
 
@@ -1271,17 +1503,19 @@ const echoScan = 500
 // thread within the hour, and twice, whether it repeats one (sim at least msg.RepeatSimilarity) and
 // the sender's message before it repeated one of its own predecessors too. Claims, progress
 // (status updates and conversation states), ends and retracted messages neither repeat nor are
-// repeated.
+// repeated, and a message that answers the sender's own earlier plain note to the same target (an
+// amendment, which is claimed after it is sent) does not repeat that note or the versions it replaced.
 func (s *Store) echoLocked(m msg.Message, now time.Time) (sim float64, twice bool) {
 	if m.Kind == msg.KindClaim || m.Kind == msg.KindProgress || m.Kind == msg.KindEnd {
 		return 0, false
 	}
 	var before []map[string]struct{} // the sender's messages, newest first
 	ids := s.threads[m.Thread]
+	replaced := s.replacedByShapeLocked(m) // a correction repeats what it corrects, which is its point
 	for k := len(ids) - 1; k >= 0 && k >= len(ids)-echoScan && len(before) <= msg.RepeatLookback; k-- {
 		x := s.msgs[ids[k]]
 		if x.From != m.From || x.Kind == msg.KindClaim || x.Kind == msg.KindProgress || x.Kind == msg.KindEnd ||
-			!x.At.After(now.Add(-time.Hour)) || s.retractedLocked(x.ID, x.From) {
+			!x.At.After(now.Add(-time.Hour)) || s.retractedLocked(x.ID, x.From) || replaced[x.ID] {
 			continue
 		}
 		before = append(before, msg.Shingles(x.Body))
@@ -1336,12 +1570,21 @@ func (s *Store) RetractDryRun(id, by string, leak bool) (msg.RetractResult, erro
 	return s.retract(id, by, leak, true)
 }
 
-func (s *Store) retract(id, by string, leak, dry bool) (msg.RetractResult, error) {
+func (s *Store) retract(id, by string, leak, dry bool) (result msg.RetractResult, err error) {
 	if !msg.ValidRetractID(id) || !msg.ValidIdentity(by) || by == QuarantineBy {
 		return msg.RetractResult{}, ErrBadRetract
 	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer func() {
+		if s.historyErr != nil {
+			result, err = msg.RetractResult{}, s.historyErr
+		}
+	}()
+	if err := s.healthLocked(); err != nil {
+		return msg.RetractResult{}, err
+	}
 	m, ok := s.byIDLocked(id)
 	if !ok {
 		return msg.RetractResult{}, ErrUnknown
@@ -1382,8 +1625,11 @@ func (s *Store) retract(id, by string, leak, dry bool) (msg.RetractResult, error
 // sender, the one retracting it and the quarantine placeholder: the sessions that may have acted
 // on it. Receipts written to other nodes may not have arrived, so it is a lower bound.
 func (s *Store) readByLocked(m msg.Message, retractor string) int {
+	if s.leaseOnLocked() {
+		return s.receiptCountLocked(m.ID, m.From, retractor, QuarantineBy)
+	}
 	n := 0
-	for by := range s.acks[m.ID] {
+	for by := range s.receiptViewLocked(m.ID) {
 		if by != m.From && by != retractor && by != QuarantineBy {
 			n++
 		}
@@ -1406,16 +1652,24 @@ func (s *Store) Inbox(me string, all bool) []msg.Message { return s.InboxFor(me,
 // ("@repo=x") reach it when its labels satisfy them. The declared labels are
 // remembered for the roster, replacing whatever it declared before.
 func (s *Store) InboxFor(me string, all bool, labels msg.Labels) []msg.Message {
+	return s.InboxLane(me, all, labels, false)
+}
+
+// InboxLane is InboxFor for a read that may ask for the test lane: a test message is in it only
+// when lane is set AND the labels the reader declares opt it in (msg.OptedIn). Nothing else, the
+// session-start hook and a plain inbox included, ever gets one.
+func (s *Store) InboxLane(me string, all bool, labels msg.Labels, lane bool) []msg.Message {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now().UTC()
-	s.seen[me] = seenInfo{at: now, labels: labels, labelsAt: now, title: s.seen[me].title, waitingUntil: s.seen[me].waitingUntil} // a read that declares no title keeps the last one
+	s.sweepLocked(now)
+	s.seen[me] = seenInfo{at: now, labels: labels, labelsAt: now, title: s.seen[me].title, since: s.firstHeardLocked(me, now)} // a read that declares no title keeps the last one
 	s.pruneSeenLocked(now)
 	s.presenceDirty = true
 	s.flushPresenceLocked(now, false)
-	out := s.inboxLocked(me, all, labels, now)
+	out := s.inboxLocked(me, all, labels, lane, true, now)
 	if !all { // first: a reader that lists only the first few must not miss them
-		out = append(s.noticesLocked(me, now), out...)
+		out = append(s.managedNoticesLocked(me, now, s.noticesLocked(me, now)), out...)
 	}
 	return out
 }
@@ -1426,15 +1680,30 @@ func (s *Store) InboxFor(me string, all bool, labels msg.Labels) []msg.Message {
 func (s *Store) Peek(me string) []msg.Message {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.inboxLocked(me, false, nil, s.now().UTC())
+	return s.inboxLocked(me, false, nil, false, false, s.now().UTC())
 }
 
-// inboxLocked is what reaches me: unread unless all, never what I sent.
-func (s *Store) inboxLocked(me string, all bool, labels msg.Labels, now time.Time) []msg.Message {
+// inboxLocked is what reaches me: unread unless all, never what I sent. read is me's own read, which
+// may start an offer of a task (offer.go); a look on someone's behalf never does.
+func (s *Store) inboxLocked(me string, all bool, labels msg.Labels, lane, read bool, now time.Time) []msg.Message {
 	var out []msg.Message
-	for _, i := range s.candidatesLocked(me, labels) {
+	idxs := s.candidatesLocked(me, labels)
+	var handed map[int]bool // mail of a session that is gone, handed to me as its successor (successor.go)
+	if more := s.inheritedLocked(me, all, now); len(more) > 0 {
+		handed = make(map[int]bool, len(more))
+		for _, i := range more {
+			handed[i] = true
+		}
+		idxs = append(idxs, more...)
+		slices.Sort(idxs)
+		idxs = slices.Compact(idxs)
+	}
+	for _, i := range idxs {
 		m := s.msgs[i]
-		if m.From == me || !msg.MatchesLabeled(m.To, me, labels) { // the index is a superset filter; the rule is the authority
+		if m.From == me || (!handed[i] && !msg.MatchesLabeled(m.To, me, labels)) { // the index is a superset filter; the rule is the authority
+			continue
+		}
+		if s.hiddenTestLocked(m, lane, labels) {
 			continue
 		}
 		if len(s.forged) > 0 && s.forged[m.ID] { // never delivered; --all lists it without its words
@@ -1457,12 +1726,35 @@ func (s *Store) inboxLocked(me string, all bool, labels msg.Labels, now time.Tim
 		if !all && (s.acks[m.ID][me] || s.closedForLocked(m, me)) {
 			continue
 		}
+		if !all && s.supersededLocked(m) { // replaced by its sender: this reader is given the new text instead
+			continue
+		}
+		if !all && s.replacedLocked(m) { // its sender said a later message replaces it: this reader is not shown it
+			continue
+		}
+		if !all && s.settledForLocked(m, me) { // settled by the person on this reader's machine: shown to no session there
+			continue
+		}
+		var offer *msg.Offer
+		if !all && msg.Offered(m) {
+			if _, taken := s.taskOwnerLocked(m); !taken { // taken by me: mine, as before (closedForLocked hid it from the rest)
+				var ok bool
+				if offer, ok = s.offerForLocked(m, me, read, now); !ok { // offered to another session now, or over for me
+					continue
+				}
+			}
+		}
+		if !all && msg.IsEscalation(m) && s.escalationSettledLocked(m, now) { // the task it told the person about is settled
+			continue
+		}
 		if retracted {
 			m = tombstone(m, ret)
 		}
+		m = s.amendViewLocked(m, me)
+		m.Offer = offer
 		out = append(out, m)
 	}
-	return out
+	return s.managedInboxLocked(me, all, labels, out, now)
 }
 
 // candidatesLocked lists, in arrival order, the messages whose target could reach
@@ -1505,6 +1797,7 @@ func (s *Store) pruneSeenLocked(now time.Time) {
 	if now.Sub(s.lastDuePrune) >= time.Hour { // the roster over its cap makes every read come here: the due lists are not looked at each time
 		s.lastDuePrune = now
 		s.pruneDueLocked(now)
+		s.pruneOffersLocked(now)
 	}
 	for k, v := range s.seen {
 		if now.Sub(v.at) > seenKeep {
@@ -1521,16 +1814,51 @@ func (s *Store) pruneSeenLocked(now time.Time) {
 }
 
 // Thread returns every message in the thread that message id belongs to.
-func (s *Store) Thread(id string) []msg.Message {
+func (s *Store) Thread(id string) []msg.Message { return s.ThreadLane(id, false) }
+
+// ThreadLane is Thread for a read that may ask for the test lane: test messages are in it only
+// when lane is set, and a purged one never.
+func (s *Store) ThreadLane(id string, lane bool) []msg.Message {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.sweepLocked(s.now().UTC())
 	t := id
 	if m, ok := s.byIDLocked(id); ok {
 		t = m.Thread
 	}
 	var out []msg.Message
+	var rootOffset int64
+	var coldRoot *msg.Message
+	if s.leaseOnLocked() && s.internalIDLocked(t) {
+		if root, ok := s.byIDLocked(t); ok {
+			root = s.amendViewLocked(s.tombstoneLocked(root), "")
+			coldRoot = &root
+			_, rootOffset, _ = s.history.firstPosition(t)
+		}
+	}
+	inserted := false
 	for _, i := range s.threads[t] {
+		if m := s.msgs[i]; m.IsTest() && (!lane || msg.TestPurged(m)) {
+			continue
+		}
+		if coldRoot != nil && !inserted {
+			_, offset, err := s.history.firstPosition(s.msgs[i].ID)
+			if err != nil {
+				s.historyErr = err
+				return nil
+			}
+			if rootOffset < offset {
+				out = append(out, *coldRoot)
+				inserted = true
+			}
+		}
 		out = append(out, s.viewLocked(i)) // a retracted message stays in place, as a tombstone, so replies still make sense
+	}
+	if coldRoot != nil && !inserted {
+		out = append(out, *coldRoot)
+	}
+	if s.historyErr != nil {
+		return nil
 	}
 	return out
 }
@@ -1540,9 +1868,15 @@ func (s *Store) Thread(id string) []msg.Message {
 func (s *Store) Messages() []msg.Message {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := make([]msg.Message, len(s.msgs))
+	s.sweepLocked(s.now().UTC())
+	if s.leaseOnLocked() {
+		return s.allMessagesOnLocked(nil, true)
+	}
+	out := make([]msg.Message, 0, len(s.msgs)-s.nTest)
 	for i := range s.msgs {
-		out[i] = s.viewLocked(i)
+		if !s.msgs[i].IsTest() { // the test lane is not part of the board
+			out = append(out, s.viewLocked(i))
+		}
 	}
 	return out
 }
@@ -1553,9 +1887,12 @@ func (s *Store) Messages() []msg.Message {
 func (s *Store) ArrivedSince(t time.Time) []msg.Message {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.leaseOnLocked() {
+		return s.allMessagesOnLocked(&t, false)
+	}
 	var out []msg.Message
 	for _, m := range s.msgs {
-		if !m.At.Before(t) {
+		if !m.At.Before(t) && !m.IsTest() {
 			out = append(out, m)
 		}
 	}
@@ -1567,8 +1904,14 @@ func (s *Store) Readers(id string) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	m, ok := s.byIDLocked(id)
+	if s.leaseOnLocked() {
+		if ok {
+			return s.receiptCountLocked(id, m.From)
+		}
+		return s.receiptCountLocked(id)
+	}
 	n := 0
-	for by := range s.acks[id] {
+	for by := range s.receiptViewLocked(id) {
 		if !ok || by != m.From {
 			n++
 		}
@@ -1584,7 +1927,7 @@ func (s *Store) Who() map[string]time.Time {
 	for k, v := range s.seen {
 		out[k] = v.at
 	}
-	for from, at := range s.lastSent {
+	for from, at := range s.transientSentLocked() {
 		if at.After(out[from]) {
 			out[from] = at
 		}
@@ -1607,7 +1950,7 @@ func (s *Store) NoteTitle(me, title string) {
 		return
 	}
 	if !known {
-		cur.at = now
+		cur.at, cur.since = now, now
 	}
 	cur.title = title
 	s.seen[me] = cur
@@ -1624,7 +1967,9 @@ func (s *Store) Roster() []msg.RosterEntry {
 	byMe := map[string]msg.RosterEntry{}
 	now := s.now()
 	for k, v := range s.seen {
-		byMe[k] = msg.RosterEntry{Me: k, Seen: v.at, Labels: v.labels, Title: v.title, Listening: v.waitingUntil.After(now)}
+		e := msg.RosterEntry{Me: k, Seen: v.at, Labels: v.labels, Title: v.title}
+		e.Listening, e.Waits = s.listenLocked(k, now)
+		byMe[k] = e
 		if len(v.labels) > 0 {
 			e := byMe[k]
 			e.LabelsAt = v.labelsAt // when these labels were declared; Seen may move on below (a send)
@@ -1634,7 +1979,7 @@ func (s *Store) Roster() []msg.RosterEntry {
 			byMe[k] = e
 		}
 	}
-	for from, at := range s.lastSent {
+	for from, at := range s.transientSentLocked() {
 		e := byMe[from]
 		e.Me = from
 		if at.After(e.Seen) {
@@ -1654,8 +1999,8 @@ func (s *Store) Roster() []msg.RosterEntry {
 func (s *Store) Empty() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, l := range s.log {
-		if len(l) > 0 {
+	for _, n := range s.logCounts {
+		if n > 0 {
 			return false
 		}
 	}
@@ -1672,7 +2017,7 @@ type Stats struct {
 	Quarantined int   // placeholders held, each in place of a record that failed msg.Record.ValidateReplicated
 	Refused     int64 // records dropped for an origin that cannot be kept, since start
 	// RefusedBy is the sends refused since start, by reason: rate_sender, rate_machine, rate_pair,
-	// turns, deadline, budget, loop.
+	// turns, deadline, budget, loop, id_taken.
 	RefusedBy map[string]int64
 	// LastHour is the messages this node took in during the last hour.
 	LastHour int
@@ -1685,9 +2030,21 @@ type Stats struct {
 func (s *Store) Stats() Stats {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st := Stats{Messages: len(s.msgs), Acks: s.nAck, Sessions: len(s.seen), Duplicates: s.dups, RateLimited: s.limited,
+	s.sweepLocked(s.now().UTC())
+	st := Stats{Messages: len(s.msgs) - s.nTest, Acks: s.nAck - s.nTestAck, Sessions: len(s.seen), Duplicates: s.dups, RateLimited: s.limited,
 		Quarantined: s.quarantined, Refused: s.refused}
-	st.Retracted, st.RetractionsIneffective = s.nRetracted, s.nInert // a claim on a message not held yet is neither: it is decided when the message arrives
+	st.Retracted, st.RetractionsIneffective = s.nRetracted-s.nTestRetracted, s.nInert-s.nTestInert // a claim on a message not held yet is neither: it is decided when the message arrives
+	if s.leaseOnLocked() {
+		counters, err := s.history.counters()
+		if err != nil {
+			s.historyErr = err
+			return st
+		}
+		st.Messages += int(counters.messages)
+		st.Acks = int(counters.receipts - counters.testReceipts)
+		st.Retracted += int(counters.retracted)
+		st.RetractionsIneffective += int(counters.inert)
+	}
 	st.RefusedBy = maps.Clone(s.refusedBy)
 	hour := s.now().Add(-time.Hour)
 	k := 0
@@ -1696,6 +2053,14 @@ func (s *Store) Stats() Stats {
 	}
 	s.arrivals = s.arrivals[k:]
 	st.LastHour = len(s.arrivals)
+	if s.leaseOnLocked() {
+		n, err := s.managedLastHourLocked(hour)
+		if err != nil {
+			s.historyErr = err
+		} else {
+			st.LastHour += int(n)
+		}
+	}
 	return st
 }
 
@@ -1717,6 +2082,7 @@ type presenceJSON struct {
 	Labels   msg.Labels `json:"labels,omitempty"`
 	LabelsAt time.Time  `json:"labels_at,omitempty"` // zero in a file an older release wrote: At stands in
 	Title    string     `json:"title,omitempty"`
+	Since    time.Time  `json:"since,omitempty"` // when this node first heard of it; zero in a file an older release wrote
 }
 
 // loadPresence reads presence.json, dropping sessions already past seenKeep.
@@ -1736,7 +2102,11 @@ func (s *Store) loadPresence() {
 			if at.IsZero() || at.After(v.At) {
 				at = v.At
 			}
-			s.seen[k] = seenInfo{at: v.At, labels: v.Labels, labelsAt: at, title: msg.CleanTitle(v.Title)}
+			since := v.Since
+			if since.IsZero() {
+				since = v.At // a file an older release wrote: the last sighting is the best guess
+			}
+			s.seen[k] = seenInfo{at: v.At, labels: v.Labels, labelsAt: at, title: msg.CleanTitle(v.Title), since: since}
 		}
 	}
 }
@@ -1753,7 +2123,7 @@ func (s *Store) flushPresenceLocked(_ time.Time, force bool) {
 	s.presenceSaved = time.Now()
 	m := make(map[string]presenceJSON, len(s.seen))
 	for k, v := range s.seen {
-		m[k] = presenceJSON{At: v.at, Labels: v.labels, LabelsAt: v.labelsAt, Title: v.title}
+		m[k] = presenceJSON{At: v.at, Labels: v.labels, LabelsAt: v.labelsAt, Title: v.title, Since: v.since}
 	}
 	b, err := json.Marshal(m)
 	if err != nil {
@@ -1852,6 +2222,9 @@ func (s *Store) MergePresence(entries []msg.RosterEntry) int {
 		}
 		cur, known := s.seen[e.Me]
 		next := cur
+		if !known {
+			next.since = now // first heard of through a peer
+		}
 		if !known || at.After(cur.at) {
 			next.at = at
 			if title != "" {
@@ -1892,4 +2265,12 @@ func (s *Store) RosterSince(t time.Time) []msg.RosterEntry {
 		}
 	}
 	return out
+}
+
+// firstHeardLocked is when this node first heard of me: the time it recorded, else now.
+func (s *Store) firstHeardLocked(me string, now time.Time) time.Time {
+	if v := s.seen[me].since; !v.IsZero() {
+		return v
+	}
+	return now
 }

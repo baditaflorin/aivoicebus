@@ -94,10 +94,32 @@ type Message struct {
 	Verified string `json:"verified,omitempty"`
 	Private  bool   `json:"private,omitempty"`
 
+	// Person is, on a message this machine read, the name of the person's fingerprint key that signed it
+	// (person.Judge), and PersonBad why a person mark it carries was not accepted. Set by the reading
+	// client only and never part of the wire format (json "-"), so no node can put either on a message.
+	Person    string `json:"-"`
+	PersonBad string `json:"-"`
+
+	// Inherited is, on a message in a session's inbox that was written to another session (the one it
+	// replaces), that session's identity: set by the client that read it (never a field of the wire
+	// format, so never sent, stored or replicated), for a reader to be told whose mail it is. See successor.go.
+	Inherited string `json:"-"`
+
 	// Retracted is set by a node on a copy of a message its sender withdrew (see retract.go),
 	// whose Body is then a tombstone. Response only: it is never stored or replicated, and a
 	// message that arrives with it set has it cleared.
 	Retracted *Retraction `json:"retracted,omitempty"`
+
+	// Amends is set by a node on a copy of a message its sender sent to replace an earlier one, and
+	// AmendedBy on a copy of the one that was replaced (see amend.go). Response only, like Retracted:
+	// never stored or replicated, and cleared on a message that arrives with it set.
+	Amends    *Amends  `json:"amends,omitempty"`
+	AmendedBy *Amended `json:"amended_by,omitempty"`
+
+	// Offer is set by a node on the copy of a task it offers to the reader alone (see offer.go).
+	// Response only, like Retracted: never stored or replicated, and cleared on a message that arrives
+	// with it set.
+	Offer *Offer `json:"offer,omitempty"`
 }
 
 // Message kinds.
@@ -387,12 +409,20 @@ const (
 	FeatureBudget  = "budget"
 )
 
-// NewID returns a random 10-hex-char message id.
+// NewID returns a random 10-hex-char message id, never one with the shape of a test id (see NewTestID)
+// or of a successor mark (see NewSuccessorID).
 func NewID() string {
 	b := make([]byte, 5)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
+	for {
+		randRead(b)
+		if id := hex.EncodeToString(b); !IsTestID(id) && !IsSuccessorID(id) {
+			return id
+		}
+	}
 }
+
+// randRead fills b with random bytes; a variable so a test can make NewID meet a test-shaped id.
+var randRead = func(b []byte) { _, _ = rand.Read(b) }
 
 // ValidID reports whether id looks like one produced by NewID.
 func ValidID(id string) bool {
@@ -401,6 +431,29 @@ func ValidID(id string) bool {
 	}
 	_, err := hex.DecodeString(id)
 	return err == nil
+}
+
+// NewIDLike returns a fresh random id of the shape of id: a test id (see NewTestID) for a test id, a
+// successor mark (NewSuccessorID) for one, an ordinary one for any other. It is what a sender draws when a
+// node says its id is held by another message, so the message stays what it was: a test message must remain
+// one, or it would be shown to everyone it is addressed to, and a marked one must stay marked, or the nodes
+// would no longer hand it on.
+func NewIDLike(id string) string {
+	switch {
+	case IsTestID(id):
+		return NewTestID()
+	case IsSuccessorID(id):
+		return NewSuccessorID()
+	}
+	return NewID()
+}
+
+// SameSend reports whether o is this message as one client sent it: the fields a sender chooses are
+// equal. The node sets At, Exp, Thread and the limits itself, so two nodes holding one message differ in
+// those, and a client that retries, or writes to several nodes, sends one message under one id. Two
+// messages that only share an id (ids are random, so it happens) differ here.
+func (m Message) SameSend(o Message) bool {
+	return m.From == o.From && m.To == o.To && m.Re == o.Re && m.Kind == o.Kind && m.Prio == o.Prio && m.Body == o.Body
 }
 
 // Matches reports whether address `to` targets identity `me`, for a session

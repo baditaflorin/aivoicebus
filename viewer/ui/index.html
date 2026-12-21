@@ -6,6 +6,8 @@
 <title>aivoicebus viewer</title>
 <link rel="stylesheet" href="viewer.css">
 <script src="lib.js" defer></script>
+<script src="traffic.js" defer></script>
+<script src="needs.js" defer></script>
 <script src="viewer.js" defer></script>
 </head>
 <body>
@@ -13,7 +15,12 @@
   <div class="brand"><span class="logo" aria-hidden="true"></span><h1 id="title">aivoicebus viewer</h1></div>
   <div class="status" id="status" role="status">connecting…</div>
 </header>
-<main class="layout no-thread" id="main-layout">
+<div class="tabs" role="tablist" aria-label="Pages">
+  <button type="button" role="tab" id="tab-board" aria-controls="main-layout" aria-selected="true">Board</button>
+  <button type="button" role="tab" id="tab-traffic" aria-controls="view-traffic" aria-selected="false" tabindex="-1">Traffic</button>
+  <button type="button" role="tab" id="tab-needs" aria-controls="view-needs" aria-selected="false" tabindex="-1">Needs</button>
+</div>
+<main class="layout no-thread" id="main-layout" role="tabpanel" aria-labelledby="tab-board">
   <section class="pane" aria-labelledby="h-sessions">
     <div class="pane-head"><h2 id="h-sessions">Sessions</h2><span class="count" id="n-sessions"></span><span id="toggle-hidden" class="toggle"></span></div>
     <div class="cards" id="sessions"></div>
@@ -29,6 +36,11 @@
       </span>
     </div>
     <div class="banner" id="banner-session" role="status" hidden></div>
+    <details class="orphaned" id="orphaned" hidden>
+      <summary><span id="orphaned-title">Orphaned</span></summary>
+      <p class="muted" id="orphaned-help">Written to a session that has not been seen for 15 minutes. A message its sender let go to the successor is handed to the session that replaces the one it names; the others wait for it.</p>
+      <ol class="convs" id="orphans"></ol>
+    </details>
     <ol class="convs" id="convs"></ol>
   </section>
   <section class="pane thread-pane" id="thread-pane" hidden aria-labelledby="h-thread">
@@ -40,6 +52,56 @@
     <div class="banner" id="banner-thread" role="status" hidden></div>
     <div id="thread-subject" class="subject"></div>
     <ol class="thread" id="thread"></ol>
+  </section>
+</main>
+<main class="traffic" id="view-traffic" role="tabpanel" aria-labelledby="tab-traffic" hidden>
+  <section class="pane" aria-labelledby="h-matrix">
+    <div class="pane-head">
+      <h2 id="h-matrix">Who sent to whom</h2>
+      <span class="count" id="n-matrix"></span>
+      <span class="controls">
+        <span class="seg" role="radiogroup" aria-label="Time window" id="window-switch"></span>
+        <span class="seg" role="radiogroup" aria-label="What each cell shows" id="measure-switch"></span>
+        <span class="toggle" id="traffic-hidden"></span>
+      </span>
+    </div>
+    <p class="muted small rule">Each message counts once for the machine its address names. A broadcast (to all, a tool or a selector) names no machine, so it counts once for every machine where a session has read it, and under <b>broadcasts nobody has read</b> until one has: a row can add up to more than the messages it sent. Time to first read is how long after sending the first session on that machine read it; it includes the time the session sat idle and is not network latency.</p>
+    <div class="scroll-x" id="matrix-wrap" tabindex="0" role="region" aria-label="Traffic matrix (scrolls sideways)">
+      <table class="matrix" id="matrix"></table>
+    </div>
+    <p class="empty" id="matrix-empty" hidden>No machine has been seen yet.</p>
+  </section>
+  <section class="pane" aria-labelledby="h-timeline">
+    <div class="pane-head"><h2 id="h-timeline">Timeline</h2><span class="count" id="n-timeline"></span></div>
+    <div class="filters">
+      <span class="filter-label" id="machines-label">Machines</span>
+      <span class="chips" role="group" aria-labelledby="machines-label" id="machine-chips"></span>
+      <label class="field">Kind <select id="kind-filter"></select></label>
+      <span id="pair-filter" hidden></span>
+      <button type="button" class="link" id="clear-filters" hidden>Clear filters</button>
+    </div>
+    <div class="replay" id="replay" role="group" aria-label="Replay"></div>
+    <div class="replay-caption" id="replay-caption" role="status" aria-live="polite"></div>
+    <p class="muted small" id="omitted-note" hidden></p>
+    <div class="timeline-wrap" id="timeline-wrap" tabindex="0" role="region" aria-label="Timeline of messages between machines (scrolls)">
+      <div class="tl-inner" id="tl-inner">
+        <div class="tl-head"><span class="tl-time"></span><span class="tl-hosts" id="tl-hosts"></span></div>
+        <ol class="tl" id="timeline"></ol>
+      </div>
+    </div>
+    <p class="empty" id="timeline-empty" hidden></p>
+    <p class="muted small">A dot is the sender, an arrowhead a machine the message reached, a dotted band a broadcast. Thick is urgent, thin and dotted is fyi, red and dashed is withdrawn. Click a row to read the conversation; the up and down arrow keys move between rows.</p>
+  </section>
+</main>
+<main class="needs" id="view-needs" role="tabpanel" aria-labelledby="tab-needs" hidden>
+  <section class="pane" aria-labelledby="h-needs">
+    <div class="pane-head"><h2 id="h-needs">Waiting for a person</h2><span class="count" id="n-needs"></span></div>
+    <p class="needs-summary" id="needs-summary" role="status"></p>
+    <p class="muted small rule">Every machine, oldest first. This page cannot answer, approve, deny or settle anything: those are the person's own commands, typed in a terminal on the machine the item waits on, and the command to type is shown with each item. A message already answered, approved, done, withdrawn or past its lifetime is not listed. What a machine holds back from agents (<code>aivoicebus held</code>) and a message's done-when condition are known only to that machine, so <code>aivoicebus needs</code> there can say a little less.</p>
+    <p class="muted small" id="needs-machines"></p>
+    <ol class="needs-list" id="needs-list"></ol>
+    <p class="muted small" id="needs-more" hidden></p>
+    <p class="empty" id="needs-empty" hidden>Nothing waits for a person on any machine.</p>
   </section>
 </main>
 <div class="sr-only" id="announce" role="status" aria-live="polite"></div>

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/baditaflorin/aivoicebus/internal/agentcfg"
+	"github.com/baditaflorin/aivoicebus/internal/listen"
 )
 
 // uninstallCmd removes what setup added to this machine.
@@ -25,7 +26,7 @@ func uninstallCmd(args []string, s Streams) error {
 			list = append(list, t)
 		}
 	}
-	opts := agentcfg.RemoveOptions{Tools: list, DryRun: true, Purge: *purge, ClaudeMCPRemove: claudeMCPRemove}
+	opts := agentcfg.RemoveOptions{Tools: list, DryRun: true, Purge: *purge, ClaudeMCPRemove: claudeMCPRemove, ListenerStop: func() { listenStop(); listen.ClearState() }}
 	plan, err := agentcfg.Uninstall(opts)
 	if err != nil && !*dry {
 		printSteps(s.Out, plan, true)

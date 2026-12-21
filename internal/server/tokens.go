@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/baditaflorin/aivoicebus/internal/msg"
 	"github.com/baditaflorin/aivoicebus/internal/secrets"
 )
 
@@ -15,7 +16,26 @@ type Principal struct {
 	Name     string // what the token is called in metrics ("shared" for an unnamed one)
 	Host     string // if set, the token may only act as this machine: send, ack and read mail as host/...
 	Observer bool   // read-only: the replication feed, roster, threads, health
+	// Replication marks a node's own token: it may ask only what one node asks of another (the
+	// two replication feeds, a sealed chunk, health, the roster) and can act as nobody.
+	Replication bool
 }
+
+// Kind is the principal's kind in one word, as /v1/token/seen and the peer board say it.
+func (p Principal) Kind() string {
+	switch {
+	case p.Observer:
+		return "observer"
+	case p.Replication:
+		return msg.TokenReplication
+	case p.Host != "":
+		return "machine"
+	}
+	return "shared"
+}
+
+// unrestricted reports whether the token may act as any machine: the shared token, or a named one (~name).
+func (p Principal) unrestricted() bool { return !p.Observer && !p.Replication && p.Host == "" }
 
 // Fingerprint is a short, non-reversible tag for a token, safe to show in logs
 // and metrics so operators can tell which token a request used.
@@ -68,15 +88,42 @@ func (ts *TokenSet) Lookup(got []byte) (Principal, bool) {
 	return found, ok == 1
 }
 
-// Primary is the first unrestricted agent token: the one this node uses to
-// authenticate to its peers, so every node must accept it.
+// Primary is the first unrestricted agent token, "" when the set holds none: what a node presents
+// to its peers when it has no replication token, or when a peer does not take that one yet.
 func (ts *TokenSet) Primary() string {
 	for _, e := range ts.entries {
-		if !e.who.Observer && e.who.Host == "" {
+		if e.who.unrestricted() {
 			return string(e.token)
 		}
 	}
 	return ""
+}
+
+// Unrestricted counts the tokens that may act as any machine (0: the shared token is retired here).
+func (ts *TokenSet) Unrestricted() int {
+	n := 0
+	for _, e := range ts.entries {
+		if e.who.unrestricted() {
+			n++
+		}
+	}
+	return n
+}
+
+// PeerAuth is what this node presents to its peers, best first: every replication token in file
+// order, then the first unrestricted token. Empty when the set holds neither, and such a node could
+// not replicate.
+func (ts *TokenSet) PeerAuth() *PeerAuth {
+	a := &PeerAuth{}
+	for _, e := range ts.entries {
+		if e.who.Replication {
+			a.creds = append(a.creds, peerCred{token: string(e.token), kind: msg.TokenReplication})
+		}
+	}
+	if p := ts.Primary(); p != "" {
+		a.creds = append(a.creds, peerCred{token: p, kind: "shared"})
+	}
+	return a
 }
 
 // Has reports whether token is one of the set's tokens.
@@ -115,11 +162,19 @@ func (ts *TokenSet) Names() []string {
 // ParseTokens reads a node's token file, one token per line:
 //
 //	longrandomtoken                 the shared token (any number of them, to rotate)
-//	laptop-a:longrandomtoken that machine's own token: it may only act as laptop-a/...
+//	laptop-a:longrandomtoken        that machine's own token: it may only act as laptop-a/...
 //	~backup:longrandomtoken         a named token with no machine restriction, to tell it apart in metrics
+//	+node:longrandomtoken           the replication token: what the nodes present to each other, and
+//	                                good for nothing else (the name is free; any number, to rotate)
 //
 // Blank lines and lines starting with # are ignored. A single bare token, which is
-// what every node had before, parses as the shared token.
+// what every node had before, parses as the shared token. The file must hold a replication
+// token or an unrestricted one, or the node would have nothing to show its peers; with a
+// replication token it needs no unrestricted token at all.
+//
+// A release from before replication tokens reads a "+node:" line as the machine token of a machine
+// named "+node", which no identity can be: it starts, and refuses that token the feed (403). So the
+// line is added only once every node runs a release that knows it (docs/operations.md).
 func ParseTokens(text string) (*TokenSet, error) {
 	ts := &TokenSet{}
 	for i, line := range strings.Split(text, "\n") {
@@ -137,8 +192,12 @@ func ParseTokens(text string) (*TokenSet, error) {
 			switch {
 			case name == "":
 				return nil, fmt.Errorf("token file line %d: empty name before ':': fix that line, then try again", i+1)
+			case name == "+":
+				return nil, fmt.Errorf("token file line %d: no name after '+': name the replication token (as in +node:TOKEN), then try again", i+1)
 			case strings.HasPrefix(name, "~"):
 				p = Principal{Name: strings.TrimPrefix(name, "~")}
+			case strings.HasPrefix(name, "+"):
+				p = Principal{Name: strings.TrimPrefix(name, "+"), Replication: true}
 			default:
 				p = Principal{Name: name, Host: strings.ToLower(name)}
 			}
@@ -159,8 +218,8 @@ func ParseTokens(text string) (*TokenSet, error) {
 	if len(ts.entries) == 0 {
 		return nil, fmt.Errorf("token file holds no token: add one (`openssl rand -hex 24` makes it), then try again")
 	}
-	if ts.Primary() == "" {
-		return nil, fmt.Errorf("token file needs at least one unrestricted token for replication: add a line with the shared token, then try again")
+	if len(ts.PeerAuth().creds) == 0 {
+		return nil, fmt.Errorf("token file holds nothing the nodes can show each other: add a replication token (a line `+node:TOKEN`, the same on every node; `openssl rand -hex 24` makes the token) or the shared token, then try again")
 	}
 	return ts, nil
 }

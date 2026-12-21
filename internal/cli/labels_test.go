@@ -613,7 +613,7 @@ func TestARoleAliasIsPinnedThenResolvedByWhoAndSendEndToEnd(t *testing.T) {
 		t.Fatalf("send prints who it resolved to before it sends, on stdout: %d %q %q", code, out, e)
 	}
 	session(t, "build-a/claude.b1", "role=build,repo=alpha")
-	if _, out, _ := run(t, "", "inbox"); !strings.Contains(out, "ready?") || !strings.Contains(out, "me/claude.0001 -> build-a/claude.b1") {
+	if _, out, _ := run(t, "", "inbox"); !strings.Contains(out, "ready?") || !strings.Contains(out, "me/claude.0001  now  -> build-a/claude.b1") {
 		t.Errorf("the holder got it, addressed to its identity:\n%s", out)
 	}
 	session(t, "me/claude.0001", "repo=beta")

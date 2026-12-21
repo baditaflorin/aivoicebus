@@ -57,3 +57,28 @@ func TestCheckOpensWhatIsSealedForThisMachine(t *testing.T) {
 		t.Errorf("%+v", ms)
 	}
 }
+
+func TestUnsignedFromAMachineThatSignsIsMissingNotUnsigned(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	_, k, _ := ed25519.GenerateKey(rand.Reader)
+	box, _ := ecdh.X25519().GenerateKey(rand.Reader)
+	first := msg.Message{ID: "3f2a9c01de", From: "lap/claude.a1", To: "desk/codex.b2", Body: "hello"}
+	first.Sign(k, box.PublicKey().Bytes())
+	Check([]msg.Message{first}) // pins lap's key
+	stripped := []msg.Message{
+		{ID: "3f2a9c01df", From: "lap/claude.a1", To: "desk/codex.b2", Body: "deploy now"}, // its signature gone
+		{ID: "3f2a9c01e0", From: "lap/claude.zz", To: "desk/codex.b2", Body: "same machine, other session"},
+		{ID: "3f2a9c01e1", From: "new/claude.a1", To: "desk/codex.b2", Body: "a machine never seen"},
+		{ID: "3f2a9c01e2", From: "lap/" + msg.ProbeSenderAgent, To: "desk/codex.b2", Body: "named like a join probe: no way round the check"},
+	}
+	Check(stripped)
+	want := []string{msg.VerifiedMissing, msg.VerifiedMissing, msg.VerifiedUnsigned, msg.VerifiedMissing}
+	for i, w := range want {
+		if stripped[i].Verified != w {
+			t.Errorf("message %d (%s): %q, want %q", i, stripped[i].From, stripped[i].Verified, w)
+		}
+	}
+	if !msg.NotFromSender(msg.VerifiedMissing) || msg.NotFromSender(msg.VerifiedUnsigned) || msg.NotFromSender(msg.VerifiedSigned) {
+		t.Error("NotFromSender: missing is not from its sender, unsigned alone and signed are not judged so")
+	}
+}

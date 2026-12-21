@@ -22,26 +22,34 @@ var allowed = map[string][]string{
 	"secrets":    {},
 	"credstore":  {},
 	"config":     {},
+	"sound":      {"config"}, // config: the settings file, quiet hours, and where the trackpad helper is kept
 	"assets":     {},
+	"term":       {"view"}, // the one place that imports the colour library; only the program's own commands use it
 	"version":    {},
 	"release":    {"config"},
-	"identity":   {"config", "msg"},
+	"identity":   {"config", "msg", "release", "sound"}, // sound: where the trackpad helper lives, for the taps fact
+	"person":     {"config", "msg"},                     // config: the person's key list and the helper's place; msg: what a mark is made over
 	"view":       {"attach", "msg"},
 	"store":      {"msg"},
 	"sharestore": {"msg"},
+	"sshkeys":    {"client", "config", "msg"},
 	"share":      {"attach", "client", "config", "msg", "outbox"},
-	"client":     {"config", "msg", "view"}, // view: a node's words reach callers only as safe lines
+	"client":     {"config", "msg", "person", "sound", "view"}, // view: a node's words reach callers only as safe lines; sound: the person's trackpad taps for a send, an arrival (by what it is, in its sender's pitch) and a retraction
 	"server":     {"client", "config", "msg", "release", "secrets", "sharestore", "store", "version"},
-	"hook":       {"client", "config", "discovery", "identity", "msg", "outbox", "release", "version", "view"},
+	"wants":      {"identity", "msg", "release", "version"},
+	"needs":      {"client", "msg", "release", "view"},                                                                                    // client: the look at the person's inbox; view: every word of a peer's reaches a list only as a safe line
+	"hook":       {"client", "config", "discovery", "identity", "msg", "needs", "outbox", "release", "tasks", "version", "view", "wants"}, // tasks: telling the person about a task nobody took
 	"agentcfg":   {"assets", "config", "version"},
+	"listen":     {"client", "config", "msg", "sound", "view"}, // client: Peek, and the record of taps every session shares; sound: the tap; view: a node's words only as safe lines
 	"discovery":  {"client", "config", "release"},
 	"updater":    {"client", "release"},
 	"mcp":        {"assets", "attach", "client", "config", "identity", "msg", "outbox", "share", "tasks", "view"},
-	"tasks":      {"client", "msg", "outbox", "view"}, // view: alert times as a person reads them
-	"status":     {"client", "config", "msg", "release", "view"},
+	"tasks":      {"client", "msg", "outbox", "view"},                              // view: alert times as a person reads them
+	"status":     {"client", "config", "msg", "needs", "release", "view", "wants"}, // needs: what counts as waiting for the person
+	"forward":    {"client", "config", "msg", "outbox", "view"},
 	"worker":     {"client", "config", "msg", "outbox", "tasks", "view"},
 	"outbox":     {"client", "config", "identity", "msg", "release", "secrets", "view"},
-	"cli":        {"agentcfg", "assets", "attach", "client", "config", "credstore", "discovery", "hook", "identity", "mcp", "msg", "outbox", "release", "secrets", "server", "share", "status", "store", "tasks", "updater", "version", "view", "worker"},
+	"cli":        {"agentcfg", "assets", "attach", "client", "config", "credstore", "discovery", "forward", "hook", "identity", "listen", "mcp", "msg", "needs", "outbox", "person", "release", "secrets", "server", "share", "sound", "sshkeys", "status", "store", "tasks", "term", "updater", "version", "view", "wants", "worker"},
 }
 
 func TestPackageDependenciesPointOneWay(t *testing.T) {
@@ -80,7 +88,7 @@ func TestPackageDependenciesPointOneWay(t *testing.T) {
 
 // viewerAllowed is what the public viewer package (outside internal/, so a dashboard can import it)
 // may use: the read side only, never the CLI, the hooks or the server.
-var viewerAllowed = []string{"client", "msg", "store", "view"}
+var viewerAllowed = []string{"client", "msg", "needs", "store", "view"}
 
 func TestTheViewerDependsOnTheReadSideOnly(t *testing.T) {
 	files, _ := filepath.Glob(filepath.Join("viewer", "*.go"))
@@ -100,5 +108,38 @@ func TestTheViewerDependsOnTheReadSideOnly(t *testing.T) {
 				t.Errorf("%s imports internal/%s; the viewer may only import %v", f, dep, viewerAllowed)
 			}
 		}
+	}
+}
+
+// Third-party imports stay at explicit boundaries: terminal adapters and the
+// rebuildable disk index. Other packages use this project's interfaces.
+func TestThirdPartyCodeIsImportedInOnePlace(t *testing.T) {
+	const module = "github.com/baditaflorin/aivoicebus"
+	allowedThirdParty := map[string]string{
+		"github.com/fatih/color":     "internal/term",
+		"github.com/mattn/go-isatty": "internal/term",
+		"go.etcd.io/bbolt":           "internal/store",
+	}
+	err := filepath.WalkDir(".", func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return err
+		}
+		af, perr := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
+		if perr != nil {
+			return perr
+		}
+		for _, imp := range af.Imports {
+			p := strings.Trim(imp.Path.Value, `"`)
+			if first, _, _ := strings.Cut(p, "/"); !strings.Contains(first, ".") || strings.HasPrefix(p, module) {
+				continue // the standard library, or this module
+			}
+			if boundary, ok := allowedThirdParty[p]; !ok || filepath.Dir(path) != filepath.FromSlash(boundary) {
+				t.Errorf("%s imports %s outside its explicit third-party boundary", path, p)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

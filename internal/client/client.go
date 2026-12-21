@@ -23,6 +23,7 @@ import (
 
 	"github.com/baditaflorin/aivoicebus/internal/config"
 	"github.com/baditaflorin/aivoicebus/internal/msg"
+	"github.com/baditaflorin/aivoicebus/internal/person"
 	"github.com/baditaflorin/aivoicebus/internal/view"
 )
 
@@ -102,7 +103,7 @@ func IsRejected(err error) bool {
 // Client calls a set of equivalent nodes.
 type Client struct {
 	URLs    []string      // nodes to try, in order
-	Token   string        // shared bearer token
+	Token   string        // bearer token: a machine's own, the shared one, the observer's, or (node to node) the replication token
 	Timeout time.Duration // per request; 0 means 8s
 	// Deadline, when set, bounds the whole call across every node and request, on top of Timeout.
 	Deadline time.Time
@@ -116,6 +117,19 @@ type Client struct {
 	// Title is the session's title to declare, when the caller knows it (the session-start hook);
 	// empty means: whatever config.Title finds for the identity.
 	Title string
+	// Lane asks the nodes for the test lane on every inbox and thread read (msg.ParamLane), and keeps
+	// the test messages that come back. Only commands that mean to read tests set it (inbox --test,
+	// the worker of a session that opted in, selftest); every other read leaves test messages out even
+	// when a node that predates the lane serves them (see keepLane).
+	Lane bool
+	// Raw keeps every message a node serves, test messages included, whatever Lane says: for checking
+	// what a node does (selftest asks whether it hides the lane from a read that did not ask for it),
+	// never for showing anything to anyone.
+	Raw bool
+	// Silent keeps this client's reads from making the sound of what they find. `aivoicebus listen` reads the
+	// person's mail with Peek and taps for it itself (NoteHeard counts what it taps for, TapArrivals taps), so
+	// the tap a Peek would make must not take the message first and leave the listener with nothing to count.
+	Silent bool
 
 	// Latest is the newest release number a node announced on any response so
 	// far ("" if none did). It is a hint: verify the signed manifest before acting.
@@ -163,6 +177,21 @@ func FromEnv() (*Client, error) {
 		c.HedgeDelay = time.Duration(n) * time.Millisecond
 	}
 	return c, nil
+}
+
+// WithLane is a client like c that reads the test lane (see Lane): its own settings and nothing it
+// learned from the nodes, so c itself keeps reading without it.
+func (c *Client) WithLane() *Client {
+	return &Client{URLs: c.URLs, Token: c.Token, Timeout: c.Timeout, Deadline: c.Deadline, Warn: c.Warn, NoSign: c.NoSign, Labels: c.Labels,
+		Title: c.Title, HedgeDelay: c.HedgeDelay, WriteQuorum: c.WriteQuorum, Lane: true}
+}
+
+// WithRaw is a client like c that keeps what the nodes serve as it is (see Raw) and asks for the test
+// lane only if lane says so.
+func (c *Client) WithRaw(lane bool) *Client {
+	r := c.WithLane()
+	r.Lane, r.Raw = lane, true
+	return r
 }
 
 func (c *Client) hedgeDelay() time.Duration {
@@ -476,8 +505,85 @@ func (c *Client) quorumWith(path string, in, out any, want int, soft func(error)
 	return unreachable(last)
 }
 
-// Send posts a message (written to two nodes) and returns it as stored.
+// Send posts a message (written to two nodes) and returns it as stored. When another message holds
+// its id it goes out under a fresh one: see SendRedrawing.
 func (c *Client) Send(m msg.Message) (msg.Message, error) {
+	out, _, err := c.SendRedrawing(m)
+	return out, err
+}
+
+// SendOnce posts m under its own id and never redraws it: for a message whose id says what it is (the
+// one that tells the person nobody took a task, msg.EscalationID), where another message already
+// holding the id means it was said. IDTaken tells that answer apart.
+func (c *Client) SendOnce(m msg.Message) (msg.Message, error) {
+	out, err := c.send(m)
+	if err == nil && idTaken(m, out, nil) { // an older node answers a held id with the message it holds
+		return out, &StatusError{Code: http.StatusConflict, Status: "409 Conflict", Text: "another message holds this id", Reason: msg.RefusedIDTaken}
+	}
+	if err == nil {
+		c.soundSent(m)
+	}
+	return out, err
+}
+
+// IDTaken reports whether err is a node saying another message holds the id that was sent.
+func IDTaken(err error) bool {
+	var se *StatusError
+	return errors.As(err, &se) && se.Refused() == msg.RefusedIDTaken
+}
+
+// SendRedrawing is Send that also returns the message as it went out: m, or m under a fresh id of
+// the same shape (msg.NewIDLike). Ids are random, so two senders can draw one. A node of this release
+// refuses the second (msg.RefusedIDTaken); a node of an older release answers a held id with the message it holds
+// and a 200, which is the same collision (see idTaken). Either way nothing of this message is stored on that
+// node, so it is signed again (the signature covers the id) and sent once more; a second collision is an error.
+func (c *Client) SendRedrawing(m msg.Message) (out, sent msg.Message, err error) {
+	out, err = c.send(m)
+	if !idTaken(m, out, err) {
+		if err == nil {
+			c.soundSent(m)
+		}
+		return out, m, err
+	}
+	m = redrawn(m)
+	out, err = c.send(m)
+	if idTaken(m, out, err) {
+		var se *StatusError
+		if !errors.As(err, &se) { // an old node's answer is a refusal made here
+			se = &StatusError{Code: http.StatusConflict, Status: "409 Conflict", Text: "a node of an older release answered with another message under this id", Reason: msg.RefusedIDTaken}
+		}
+		return msg.Message{}, m, se
+	}
+	if err == nil {
+		c.soundSent(m)
+	}
+	return out, m, err
+}
+
+// idTaken reports whether a node's answer to m says that another message holds m's id: the refusal
+// of a node of this release, or from an older one a 200 with a message that has m's id and is not m (it
+// answers a held id with the held message). A message that comes back withdrawn is m itself, retracted.
+func idTaken(m, out msg.Message, err error) bool {
+	var se *StatusError
+	if errors.As(err, &se) {
+		return se.Refused() == msg.RefusedIDTaken
+	}
+	return err == nil && out.ID == m.ID && out.Retracted == nil && !m.SameSend(out)
+}
+
+// redrawn is m under a fresh id of its shape, with the signature of the old one dropped.
+func redrawn(m msg.Message) msg.Message {
+	old := m.ID
+	m.ID = msg.NewIDLike(old)
+	if m.Thread == old { // a message that names itself as its thread
+		m.Thread = m.ID
+	}
+	m.Sig, m.Key, m.Box = "", "", ""
+	return m
+}
+
+// send is one posting of m, signed when the machine has keys.
+func (c *Client) send(m msg.Message) (msg.Message, error) {
 	if m.FromTitle == "" {
 		m.FromTitle = c.titleFor(m.From) // the sender's session name now, kept with the message
 	}
@@ -506,7 +612,17 @@ func (c *Client) Send(m msg.Message) (msg.Message, error) {
 // those nodes take (id "retract:<id>"), which they replicate but do not apply. That result has State
 // "recorded" and ReadBy -1: nothing is known of what the node did with it. Any other refusal (the
 // sender's machine is another, a rate limit, a bad request) is final.
+//
+// A retraction that took (not a dry run) makes the retracted sound, if the person asked for sounds.
 func (c *Client) Retract(id, by string, leak, dryRun bool) (msg.RetractResult, error) {
+	res, err := c.retract(id, by, leak, dryRun)
+	if err == nil && !dryRun {
+		soundRetracted(by)
+	}
+	return res, err
+}
+
+func (c *Client) retract(id, by string, leak, dryRun bool) (msg.RetractResult, error) {
 	req := msg.RetractRequest{ID: id, By: by, Leak: leak, DryRun: dryRun}
 	var oldNode, unknown bool
 	var unknownText string
@@ -559,6 +675,49 @@ func (c *Client) Retract(id, by string, leak, dryRun bool) (msg.RetractResult, e
 	}
 }
 
+// Amend writes the claim that message aid, just sent, replaces the one it answers (msg/amend.go):
+// an ack with id "amend:<aid>" by identity by, which must be on the machine that sent it. It goes to
+// the nodes like any write, and a node that does not hold the message yet answers 422, so the next
+// one is asked, and the whole is repeated a few times over about a second and a half for a message
+// still replicating, as for a retraction. A node that predates amendments stores the ack as a read
+// receipt for nothing and says nothing: whether a node applies them is in its health (msg.FeatureAmend).
+func (c *Client) Amend(aid, by string) error { return c.claimAck(msg.AmendPrefix+aid, by) }
+
+// Settle writes the settle of message id by the person by on their machine (msg/settle.go): an ack
+// with id "settle:<id>". It goes to the nodes like Amend's claim, with the same retries for a
+// message still replicating. A node that predates settles stores it as a read receipt for nothing
+// and says nothing: whether a node applies them is in its health (msg.FeatureSettle).
+func (c *Client) Settle(id, by string) error { return c.claimAck(msg.SettlePrefix+id, by) }
+
+// claimAck writes an ack that is a claim about a message (an amendment, a settle) to the nodes.
+func (c *Client) claimAck(ackID, by string) error {
+	req := msg.AckRequest{ID: ackID, By: by}
+	var unknownText string
+	unknown := false
+	soft := func(err error) bool {
+		var se *StatusError
+		if errors.As(err, &se) && se.Code == http.StatusUnprocessableEntity {
+			unknown, unknownText = true, se.Text
+			return true
+		}
+		return false
+	}
+	for try := 0; ; try++ {
+		unknown = false
+		err := c.quorumWith("/v1/ack", req, nil, c.writeQuorum(), soft)
+		switch {
+		case err == nil:
+			return nil
+		case unknown && try < 3: // the message may still be on its way to the nodes
+			time.Sleep(2 * c.hedgeDelay())
+		case unknown:
+			return &StatusError{Code: http.StatusUnprocessableEntity, Status: "422 Unprocessable Entity", Text: unknownText}
+		default:
+			return err
+		}
+	}
+}
+
 // Inbox returns the messages addressed to me; all includes already-acked ones.
 func (c *Client) Inbox(me string, all bool) ([]msg.Message, error) {
 	q := "/v1/inbox?me=" + me
@@ -571,10 +730,49 @@ func (c *Client) Inbox(me string, all bool) ([]msg.Message, error) {
 	if t := c.titleFor(me); t != "" {
 		q += "&" + msg.ParamTitle + "=" + url.QueryEscape(t)
 	}
+	if c.Lane {
+		q += "&" + msg.ParamLane + "=" + msg.LaneTest
+	}
 	var ms []msg.Message
 	err := c.do(c.URLs, "GET", q, nil, &ms)
 	Check(ms)
+	markInherited(ms, me)
+	ms = c.keepLane(ms)
+	if err == nil && !all && !c.Lane && !c.Raw {
+		soundReceived(me, ms)
+	}
 	return ms, err
+}
+
+// markInherited tells a reader whose mail it was given that was written to another session: a node
+// hands the mail of a session that ended to the one that replaces it (msg/successor.go), and what
+// it hands over is the message as written, addressed to the session that ended.
+func markInherited(ms []msg.Message, me string) {
+	for i := range ms {
+		ms[i].Inherited = ""
+		if from, ok := msg.InheritedFrom(ms[i], me); ok && ms[i].Retracted == nil {
+			ms[i].Inherited = from
+		}
+	}
+}
+
+// keepLane drops the test messages from a read that did not ask for the lane. A node that has the
+// lane never serves one then; one that predates it does not know them and serves them to everyone
+// addressed, and this is what keeps them out of a hook's context and out of every display.
+func (c *Client) keepLane(ms []msg.Message) []msg.Message {
+	if c.Lane || c.Raw {
+		return ms
+	}
+	out := ms[:0:0]
+	for _, m := range ms {
+		if !m.IsTest() {
+			out = append(out, m)
+		}
+	}
+	if len(out) == len(ms) {
+		return ms
+	}
+	return out
 }
 
 // Peek is what waits unread for me, read on someone else's behalf: the node does not make me a
@@ -583,11 +781,16 @@ func (c *Client) Peek(me string) ([]msg.Message, error) {
 	var ms []msg.Message
 	err := c.do(c.URLs, "GET", "/v1/inbox?me="+url.QueryEscape(me)+"&peek=1", nil, &ms)
 	Check(ms)
+	ms = c.keepLane(ms)
+	if err == nil && !c.Lane && !c.Raw && !c.Silent && msg.IsHuman(me) {
+		soundReceived(me, ms) // what waits for the person is felt once per machine, whichever look finds it first
+	}
 	return ms, err
 }
 
 // Check sets, on messages just read, what this machine finds of each signature (Verified, against
-// the key pinned for the sender's machine: the first one seen is pinned), then opens a body sealed
+// the key pinned for the sender's machine: the first one seen is pinned, and from then on an
+// unsigned message under that machine's name is VerifiedMissing), then opens a body sealed
 // for this machine (Private). The signature covers the sealed text, so it is judged first. What a
 // node said about either is never kept.
 func Check(ms []msg.Message) {
@@ -600,6 +803,12 @@ func Check(ms []msg.Message) {
 				m.Body, m.Private = pt, true
 			}
 		}
+		// The person's own mark, the last line of the body: judged on the text as it was signed, then taken
+		// off the body, so every surface shows the words and one tag, never the raw line.
+		m.Person, m.PersonBad = "", ""
+		if v := person.Judge(*m); v.Marked {
+			m.Body, m.Person, m.PersonBad = v.Text, v.Name, v.Bad
+		}
 	}
 }
 
@@ -609,14 +818,19 @@ func verdict(m msg.Message) string {
 		return ""
 	}
 	signed, valid := m.VerifySig()
+	host := msg.HostOf(m.From)
+	key, box, known := config.KnownMachine(host)
 	switch {
+	case !signed && known:
+		// That machine signs (its key is pinned here), so a message of its without a signature was
+		// stripped of it or sent by someone else under its name. No exception for a name that looks
+		// like a join probe: any session can pick that name, and a probe is withdrawn at once.
+		return msg.VerifiedMissing
 	case !signed:
 		return msg.VerifiedUnsigned
 	case !valid:
 		return msg.VerifiedBad
 	}
-	host := msg.HostOf(m.From)
-	key, box, known := config.KnownMachine(host)
 	switch {
 	case !known:
 		_ = config.PinMachine(host, m.Key, m.Box)
@@ -634,7 +848,15 @@ func verdict(m msg.Message) string {
 // for at most wait (msg.FeatureInboxWait). With hasGen false it answers at once, and either way it
 // returns the node's change counter for the next call. It asks the nodes in order and returns the
 // first answer; any failure is returned as is, and the caller can fall back to Inbox.
+// The wait accepts any message: the session is listening meanwhile.
 func (c *Client) InboxWait(ctx context.Context, me string, gen uint64, hasGen bool, wait time.Duration) ([]msg.Message, uint64, error) {
+	return c.InboxWaitFor(ctx, me, msg.WaitScope{}, gen, hasGen, wait)
+}
+
+// InboxWaitFor is InboxWait for a wait that accepts only what scope does: the node reports the
+// session busy, not listening, when that is narrower than anything (msg.FeatureWaitScope; an older
+// node ignores it and reports every wait as listening).
+func (c *Client) InboxWaitFor(ctx context.Context, me string, scope msg.WaitScope, gen uint64, hasGen bool, wait time.Duration) ([]msg.Message, uint64, error) {
 	q := "/v1/inbox?me=" + url.QueryEscape(me)
 	if l := c.Labels.String(); l != "" {
 		q += "&" + msg.ParamLabels + "=" + url.QueryEscape(l)
@@ -642,8 +864,11 @@ func (c *Client) InboxWait(ctx context.Context, me string, gen uint64, hasGen bo
 	if t := c.titleFor(me); t != "" {
 		q += "&" + msg.ParamTitle + "=" + url.QueryEscape(t)
 	}
+	if c.Lane {
+		q += "&" + msg.ParamLane + "=" + msg.LaneTest
+	}
 	if hasGen && wait >= time.Second {
-		q += fmt.Sprintf("&wait=%d&gen=%d", int(wait/time.Second), gen)
+		q += fmt.Sprintf("&wait=%d&gen=%d", int(wait/time.Second), gen) + scope.Query()
 	}
 	var last error = ErrNoURL
 	for _, base := range c.URLs {
@@ -678,6 +903,11 @@ func (c *Client) InboxWait(ctx context.Context, me string, gen uint64, hasGen bo
 			return nil, 0, fmt.Errorf("%s does not hold reads open (no %s)", base, msg.HeaderGen) // nextstep: callers fall back to polling
 		}
 		Check(ms)
+		markInherited(ms, me)
+		ms = c.keepLane(ms)
+		if !c.Lane && !c.Raw {
+			soundReceived(me, ms)
+		}
 		return ms, g, nil
 	}
 	return nil, 0, last
@@ -717,10 +947,21 @@ func (c *Client) AckVia(id, by, via string, chars int) error {
 
 // Thread returns every message in the thread message id belongs to.
 func (c *Client) Thread(id string) ([]msg.Message, error) {
-	var ms []msg.Message
-	err := c.do(c.URLs, "GET", "/v1/thread?id="+id, nil, &ms)
+	ms, err := c.ThreadUnverified(id)
 	Check(ms)
 	return ms, err
+}
+
+// ThreadUnverified reads a thread without the automatic first-seen machine-key pin.
+// Callers must verify signatures and establish trust themselves before using the data.
+func (c *Client) ThreadUnverified(id string) ([]msg.Message, error) {
+	var ms []msg.Message
+	q := "/v1/thread?id=" + id
+	if c.Lane {
+		q += "&" + msg.ParamLane + "=" + msg.LaneTest
+	}
+	err := c.do(c.URLs, "GET", q, nil, &ms)
+	return c.keepLane(ms), err
 }
 
 // gather asks every node for path at once and returns the answers of those that
@@ -832,6 +1073,9 @@ type TokenInfo struct {
 	Name     string `json:"name"`
 	Host     string `json:"host"`     // the one machine a machine token may act as ("" for a shared token)
 	Observer bool   `json:"observer"` // read-only
+	// Replication: the nodes' own token (msg.FeatureReplToken), good only for what one node asks of
+	// another. Never a client's token; false from a node that predates it.
+	Replication bool `json:"replication"`
 }
 
 // TokenInfo asks a node what kind of token this client holds. It is the cheapest call that
@@ -860,11 +1104,12 @@ func (c *Client) Unsigned(days int) (msg.UnsignedReport, error) {
 
 // Health is a node's own account of itself: see msg.Health.
 // TokenKind asks a node what kind of token this client holds: "shared" (anyone holding it can send
-// as any machine), "machine" (bound to host), or "observer"; "" from a node too old to say.
+// as any machine), "machine" (bound to host), "observer", or "replication" (the nodes' own, which no
+// client can work with); "" from a node too old to say.
 func (c *Client) TokenKind() (kind, host string, err error) {
 	var r struct {
-		Name, Host string
-		Observer   bool
+		Name, Host            string
+		Observer, Replication bool
 	}
 	if err := c.do(c.URLs, "GET", "/v1/token", nil, &r); err != nil {
 		return "", "", err
@@ -872,6 +1117,8 @@ func (c *Client) TokenKind() (kind, host string, err error) {
 	switch {
 	case r.Observer:
 		return "observer", "", nil
+	case r.Replication:
+		return msg.TokenReplication, "", nil
 	case r.Host != "":
 		return "machine", r.Host, nil
 	case r.Name != "":
@@ -887,6 +1134,48 @@ func (c *Client) Health() (msg.Health, error) {
 	return h, err
 }
 
+// Healths is what every node that answers says about itself (Health asks one). Nodes that do not
+// answer are not listed: nothing can be said of them.
+func (c *Client) Healths() ([]msg.Health, error) {
+	hs, err := gather[msg.Health](c, "/v1/health")
+	for i := range hs {
+		cleanHealth(&hs[i])
+	}
+	return hs, err
+}
+
+// TestLane says whether a test message may be sent: every node that answers advertises
+// msg.FeatureTestLane. A node that does not is named in old; one that predates the lane would show
+// the message to everyone addressed and never purge it.
+func (c *Client) TestLane() (old string, err error) {
+	hs, err := c.Healths()
+	if err != nil {
+		return "", err
+	}
+	for _, h := range hs {
+		if !h.Has(msg.FeatureTestLane) {
+			return "node " + view.OneLine(h.Node, 40) + " (" + view.OneLine(h.Version, 20) + ")", nil
+		}
+	}
+	return "", nil
+}
+
+// Successor says whether every node hands a marked message to the session that replaces the one it
+// names (msg.FeatureSuccessor). A node that does not is named in old: it delivers the message to the
+// session it names and to nobody else, as it always did, so nothing is lost, but nothing is handed on.
+func (c *Client) Successor() (old string, err error) {
+	hs, err := c.Healths()
+	if err != nil {
+		return "", err
+	}
+	for _, h := range hs {
+		if !h.Has(msg.FeatureSuccessor) {
+			return "node " + view.OneLine(h.Node, 40) + " (" + view.OneLine(h.Version, 20) + ")", nil
+		}
+	}
+	return "", nil
+}
+
 // cleanHealth makes every string a node chose one safe, capped line: a node is a peer, and what it
 // says about itself reaches terminals (mesh, doctor, selftest) and JSON read by programs.
 func cleanHealth(h *msg.Health) {
@@ -896,7 +1185,7 @@ func cleanHealth(h *msg.Health) {
 	}
 	for i := range h.Peers {
 		p := &h.Peers[i]
-		p.URL, p.Error, p.Version = view.OneLine(p.URL, 120), view.OneLine(p.Error, 200), view.OneLine(p.Version, 40)
+		p.URL, p.Error, p.Version, p.Auth = view.OneLine(p.URL, 120), view.OneLine(p.Error, 200), view.OneLine(p.Version, 40), view.OneLine(p.Auth, 20)
 	}
 }
 

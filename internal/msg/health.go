@@ -29,24 +29,35 @@ type Health struct {
 	// (see client.Retract). Nodes ignore it from each other; it is not replicated.
 	Features []string `json:"features,omitempty"`
 
+	// SharedTokens is how many unrestricted tokens this node accepts (the shared token, and any
+	// named "~" one): 0 once the shared token is retired and the nodes replicate with their
+	// replication token alone. Absent (nil) from a node that predates replication tokens, where
+	// it is at least 1.
+	SharedTokens *int `json:"shared_tokens,omitempty"`
+
 	Peers []PeerHealth `json:"peers"`
 }
 
+// TokenReplication is the kind of a node's own token (FeatureReplToken) wherever a token's kind is
+// named: /v1/token, PeerHealth.Auth. The other kinds are "shared", "machine" and "observer".
+const TokenReplication = "replication"
+
 // Features a node advertises in Health.Features.
 const (
-	FeatureFiles         = "files"           // /v1/files: holds an encrypted file for a few minutes
-	FeatureQuarantine    = "quarantine"      // replaces a record that fails replication checks by a placeholder
-	FeatureRetract       = "retract"         // /v1/retract: a sender withdraws a message
-	FeatureRetractDryRun = "retract-dry-run" // /v1/retract answers a dry run without writing
-	FeatureTasks         = "tasks"           // accepts task, claim and end, and delivers a task to its owner only
-	FeatureTokenSeen     = "token-seen"      // /v1/token/seen: which kind of token last acted as a machine
-	FeatureUnsigned      = "unsigned-report" // /v1/unsigned: who sent messages without a valid signature lately
-	FeatureInboxPeek     = "inbox-peek"      // GET /v1/inbox?peek=1 reads what waits for an identity without making it a session
+	FeatureFiles         = "files"             // /v1/files: holds an encrypted file for a few minutes
+	FeatureQuarantine    = "quarantine"        // replaces a record that fails replication checks by a placeholder
+	FeatureReplToken     = "replication-token" // a "+name:" line of the token file: the nodes' own token, good only for what one node asks of another
+	FeatureRetract       = "retract"           // /v1/retract: a sender withdraws a message
+	FeatureRetractDryRun = "retract-dry-run"   // /v1/retract answers a dry run without writing
+	FeatureTasks         = "tasks"             // accepts task, claim and end, and delivers a task to its owner only
+	FeatureTokenSeen     = "token-seen"        // /v1/token/seen: which kind of token last acted as a machine
+	FeatureUnsigned      = "unsigned-report"   // /v1/unsigned: who sent messages without a valid signature lately
+	FeatureInboxPeek     = "inbox-peek"        // GET /v1/inbox?peek=1 reads what waits for an identity without making it a session
 )
 
 // NodeFeatures is what this release of the node can do, sorted.
 func NodeFeatures() []string {
-	return []string{FeatureBrakes, FeatureBudget, FeatureDecide, FeatureFiles, FeatureInboxPeek, FeatureInboxWait, FeatureLeases, FeatureQuarantine, FeatureReceipts, FeatureRetract, FeatureRetractDryRun, FeatureShare, FeatureStates, FeatureTasks, FeatureTokenSeen, FeatureTurns, FeatureUnsigned}
+	return []string{FeatureAmend, FeatureBrakes, FeatureBudget, FeatureDecide, FeatureFiles, FeatureInboxPeek, FeatureInboxWait, FeatureLeases, FeatureOffers, FeatureQuarantine, FeatureReceipts, FeatureReplToken, FeatureRetract, FeatureRetractDryRun, FeatureSettle, FeatureShare, FeatureStates, FeatureSuccessor, FeatureTasks, FeatureTestLane, FeatureTokenSeen, FeatureTurns, FeatureUnsigned, FeatureWaitScope, FeatureWants}
 }
 
 // Has reports whether the node advertised feature f. False also for a node that advertises
@@ -64,4 +75,8 @@ type PeerHealth struct {
 	Version  string    `json:"version"`  // the release the peer runs
 	Pulled   int64     `json:"pulled"`   // records taken from it since this node started
 	Failures int64     `json:"failures"` // pulls that failed since this node started
+	// Auth is the kind of token this node's last successful pull from the peer was made with:
+	// TokenReplication, or "shared" while it has no replication token or the peer does not take it
+	// yet. Absent before the first successful pull, and from a node that predates replication tokens.
+	Auth string `json:"auth,omitempty"`
 }

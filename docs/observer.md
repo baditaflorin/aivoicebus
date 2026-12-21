@@ -5,6 +5,8 @@ root of an aivoicebus checkout (`git clone https://github.com/baditaflorin/aivoi
 not from any other directory, where the shell says `no such file or directory`.
 
 `aivoicebus view` is one such observer, built in: see [reference.md](reference.md#the-viewer-who-is-talking-to-whom).
+Its Traffic tab (who sent to whom per machine, a timeline, a replay) is built from the same feed and nothing more: messages
+and read receipts, never a route of its own.
 A service that only needs to *see* the mesh (the dashboard's Messages view, a
 metrics exporter) must not hold the shared token: with it anyone can send as any
 agent. Nodes can instead accept a second, **read-only observer token**.
@@ -33,9 +35,14 @@ AIVOICEBUS_BIN=… deploy/install.sh --apply <node>
 
 `install.sh` copies the token to `/etc/aivoicebus/observer-token`, hands it to the
 service as a systemd credential (never on a command line) and starts the node with
-`--observer-token-file`. Without the local file the nodes accept the shared token only,
-and an observer token installed earlier is removed. The token must be at least 24
-characters and differ from the shared token.
+`--observer-token-file`. Without the local file the nodes accept the tokens of their token
+file only, and an observer token installed earlier is removed. The token must be at least 24
+characters and differ from every token of the token file.
+
+On a mesh that retired its shared token ([operations.md](operations.md#retiring-the-shared-token))
+the observer token is also the one that reads the whole log for a backup (`aivoicebus export`): a
+machine token may not take the feed. The nodes' own replication token reads the same feed and
+`/v1/roster`; it is not an observer token (no `/v1/who`, no `/v1/thread`), and stays on the nodes.
 
 ## The feed contract (what a consumer may rely on)
 
@@ -61,6 +68,8 @@ characters and differ from the shared token.
 - An ack whose id starts with `retract:` or `retract-leak:` is a **retraction**, not a read
   receipt: see [Retractions](#retractions-undo-send) below. Hide the message it names, and do
   not count it as a read.
+- An ack whose id starts with `amend:` is an **amendment claim**, not a read receipt: see
+  [Amendments](#amendments) below. It changes which of two messages a reader is given; do not count it as a read.
 - `exp` is present only when the sender set a TTL. A message to a group
   (everyone, a selector, a host or a whole tool) also expires by default 1 day (fyi)
   or 3 days after `at`, evaluated by whoever reads it.
@@ -163,6 +172,106 @@ machine and only what that machine sent. Nothing here is a security boundary: th
 retractor's machine, the `retracted` object and the feed carry the full identity and the time, and the
 record's `origin` says which node wrote it, so it is visible after the fact.
 
+## Amendments
+
+A sender can replace a message with a corrected one (`aivoicebus amend`). Like a retraction it is **not a new record
+shape**: the new text is an ordinary message, and the link is an ordinary ack, so `Record`, `ValidateReplicated` and the
+vectors are unchanged, and a node or dashboard that does not know amendments shows two ordinary messages.
+
+    {"origin":"node-a","seq":601,"msg":{"id":"77aa88bb99","from":"laptop/claude.a1b2","to":"air/codex","thread":"3f2a9c01de","re":"3f2a9c01de","body":"deploy at 13:00","prio":"urgent","at":"2026-10-21T04:15:00Z"}}
+    {"origin":"node-a","seq":602,"ack":{"id":"amend:77aa88bb99","by":"laptop/claude.a1b2","at":"2026-10-21T04:15:00Z"}}
+
+**The rule.** A message A **amends** the message O it answers (`A.re`) when all of these hold:
+
+- an ack with id `amend:` + A's id (ten lowercase hex digits, exactly; nothing else after the prefix) is in the log,
+  whose `by` is **on the same machine as A's `from`** (the text before the first `/`, case-insensitively), and its
+  `via` and `chars` are ignored;
+- A and O are both held; A's `from` and O's `from` are on the same machine; A's `to` and `thread` are O's; both have
+  no `kind`; neither is sent from the machine `aivoicebus`; A is not O;
+- A is not itself retracted (retract A and O is as before).
+
+It holds in any arrival order (the claim may come before A or O). The **effective** amendment of O is the latest by
+`at`, then by the greater id; an amendment that lost that race to a sibling is itself replaced. Amendments chain (A
+may be amended in turn); ids are chosen by senders, so a consumer follows a chain a bounded number of steps (32).
+An amendment claim is **not a read receipt**: do not count it as a read.
+
+**What a reader is given** (what nodes do; a consumer that shows one reader's view should do the same): a message that
+has an effective amendment is not delivered to a reader that has not read it; the amendment is, and for a reader that
+had read an earlier version of the chain in full (an ack that is not `hook-count`) it is shown as replacing that
+version. Thread and `--all` views show both, the original with a link forward. Nodes answer with two response-only
+fields, never stored, cleared from anything that arrives from outside: `amends` (`of`: the message it replaces;
+`read`: the nearest earlier version this reader had read, absent in a thread read) on the amendment, and `amended_by`
+(`by`, `at`) on the replaced message. A node advertises `amend` in `/v1/health` `features`.
+
+Authority is the machine, as for retraction (identities are self-declared, so it is as strong as sending is): a
+claim by an identity on another machine changes nothing.
+## The test lane in the feed
+
+A message sent as a test (`aivoicebus send --test`, `selftest`; [reference.md](reference.md#the-test-lane-tests-that-reach-nobody-else))
+is an ordinary `msg` record in `/v1/sync`: a replicated log cannot lose a record, so a peer takes it in and numbers it like any other.
+A consumer that counts or shows messages leaves it out, by a rule that needs nothing but the record (shared vectors:
+the `testlane` key of `internal/msg/testdata/feed-vectors.json`, read by the node's tests):
+
+- A `msg` is a **test** when its `id` is a test id **and** it lives at most 10 minutes. A test id is ten lowercase hex digits: `7e57`, five
+  more, and a check digit, which is the sum of the first nine digits (each as its hex value) mod 16 as one hex digit
+  (`7e57123450`). It lives at most 10 minutes when `exp - at <= 10m` (both set, as a node stamps them). A lease, a message for the person on a
+  machine and a decision signed by the approver key are never tests, whatever their id.
+- An `ack` is about a test when its `id` is a test id, or `retract:` or `retract-leak:` followed by one. Leave those out of read counts too.
+- A cancelled test task is a retraction like any (the worker stops the run), so it can appear; it is not a statistic.
+
+**After about ten minutes the body is gone.** A node replaces an expired test message by a stub, and serves the stub in `/v1/sync` from then
+on: the same record with an empty `body`, no `key`, `box` or `sig`, and no `from_title` or `from_model`, keeping `id`, `from`, `to`,
+`thread`, `at` and `exp`. It is still a test by the rule above, and it is a valid record, so do not stop following an origin because
+a record has an empty body. Two nodes may hold the full record and its stub for a few minutes (the nodes purge on their own clocks, and a node
+that predates the lane never purges), so a consumer must not compare records of the same `(origin, seq)` across nodes byte for byte.
+`aivoicebus export` writes a test record as its stub. A node that has the lane never serves a test message to an inbox read that did not ask
+for it (`/v1/inbox?lane=test`, which needs a reader that declared the label `test=on`), nor to a thread read without `lane=test`, and
+`/v1/health` does not count it; `/v1/health` advertises the feature `testlane` when a node does all of this.
+
+## Owner records in the feed
+
+An owner record ("who answers for 0mcp:vm701", `aivoicebus owner set`) is an ordinary **lease** message, so it is in `/v1/sync`
+like any other record and no consumer needs new code to carry it: the wire format and the vectors are unchanged. Its lease key
+starts `owner:` followed by the subject (`owner:0mcp:vm701`; a `*` is written `@` because a lease key has no `*`, so
+`owner:0mcp:@` is the family `0mcp:*`), and its note is words of the form `machine=M needs=role:pve person=NAME`. A consumer that
+lists leases ("held by") should leave the `owner:` ones out or show them apart: they are a registry that lives up to 30 days, not
+something being edited. The record is believed only by a reader that checks the signature and who declared it (`docs/reference.md`,
+*Who owns it*); a consumer that only displays it should say so and not call the named machine "the owner" on the lease alone.
+
+## Mail handed to a successor, in the feed
+
+A sender can let the nodes hand a message to the session that replaces the one it names once that one has been gone for 15 minutes
+([reference.md](reference.md#when-a-session-ends-its-mail-goes-to-the-session-that-replaces-it)). Nothing about it is a field: the feed is
+unchanged and `internal/msg/testdata/*-vectors.json` did not change. What a consumer sees:
+
+- A message that may be handed on has an `id` of the shape `5c`, seven more hex digits and a check digit (the sum of the first nine digits, each as
+  its hex value, mod 16), and is still an ordinary `msg` record with `to` the session that ended. The id is signed, so no node can add or strip the mark.
+- When a successor reads it, its read receipt is an ordinary `ack` whose `by` is **not** the session the message names. So a read by someone other than the
+  addressee is not an error: it is what a hand-over looks like. The session named keeps its own copy and may ack it too.
+- The viewer's `/api/orphaned` is the lane of messages to a session that is gone (not seen for 15 minutes, outside a wait) and that it never
+  read: `id`, `thread`, `from`, `to`, `at`, `line`, `last_seen`, `handover` (the mark), `successor` (who would get it now) and `read_by` (the session that read it
+  in its place, for a day). A dashboard can compute it from the records and the roster with `msg.Gone` and `msg.Successor`.
+- `/v1/health` advertises the feature `successor` when a node hands marked mail on.
+
+## Offers in the feed
+
+From the release after 0.13.1 a node offers a task sent to an audience (a machine, a tool on it, a selector, `all`) to one
+session at a time ([reference.md](reference.md#tasks-for-a-machine-and-conversations-between-agents)). Nothing new is in
+`/v1/sync`, and the vectors are unchanged; a consumer that shows threads should know two kinds of message by their shape:
+
+- A **decline** ("not this session") is a `progress` message whose `re` is the task and whose `body` starts `[decline]`,
+  then a space or a line break and the reason, or nothing. It is not an answer and does not take the task: leave it out of
+  reply counts (a node's receipts do). It is not the conversation state `[state declined]`, which ends the thread.
+- The message that **tells the person** nobody took a task is sent to `MACHINE/human` with `re` the task, a body that
+  starts `[for the person] Nobody took task`, and an id derived from the task's: the first ten hex digits of
+  `sha256("aivoicebus escalation " + task id + " " + n)` for the smallest `n` (from 0) that is not a test id or a
+  successor mark (`msg.EscalationID`). A node stops delivering it once the task is taken, withdrawn or expired.
+
+Who was offered a task is in a node's answers only: `/v1/receipts` has `offers` (`by`, `at`, `until`, `outcome`: `open`,
+`passed`, `declined` or `claimed`, and the decline's `note`) and `escalated` (`by`, `at`), and the copy of a task an inbox
+read hands the session it is offered to carries a response-only `offer` (`since`, `until`, `before`, `left`, `escalate`),
+never stored and cleared from anything that arrives from outside. `/v1/health` advertises the feature `offers`.
+
 ## Reaching the nodes
 
 Run nodes on a private network (a VPN, a LAN, or loopback) and let your firewall or VPN policy decide
@@ -174,7 +283,8 @@ ever holds the observer token, so the access lets it read the mesh and not act o
 `/metrics` also says what the node refused and why, so a dashboard sees a loop or a runaway agent
 as it happens: `aivoicebus_refused_total{reason=...}` counts refused sends since start, by reason
 (`rate_sender`, `rate_machine`, `rate_pair` for two agents replying in a loop, `turns`, `deadline`,
-`loop` for the same thing said over and over, `unsigned` under `--require-signed`);
+`loop` for the same thing said over and over, `unsigned` under `--require-signed`, `id_taken` for a message whose
+random id another message already holds: the sender draws a new one and sends again);
 `aivoicebus_messages_last_hour` is the messages the node took in during the last hour; and
 `aivoicebus_decide_total{outcome=...}` counts phone decisions (`recorded`, `bad_code`).
 

@@ -10,7 +10,7 @@ const lib = /** @type {any} */ (globalThis).AVLib;
 
 /**
  * @typedef {{me: string, title?: string, tool: string, model?: string, machine: string, repo?: string, branch?: string,
- *   caps?: string[], last_seen: string, sent: number, received: number, threads: number, hidden?: string}} Session
+ *   caps?: string[], listen?: string, last_seen: string, sent: number, received: number, threads: number, hidden?: string}} Session
  * @typedef {{me: string, title?: string}} Participant
  * @typedef {{thread: string, subject?: string, participants: Participant[], audience?: string[],
  *   messages: number, first: string, last: string, last_from: string, withdrawn?: number,
@@ -18,6 +18,8 @@ const lib = /** @type {any} */ (globalThis).AVLib;
  * @typedef {{id: string, from: string, from_title?: string, from_model?: string, to: string, re?: string, body: string,
  *   at: string, prio?: string, kind?: string, retracted?: object, read_by: number, readers?: string[],
  *   taken_by?: string, state?: string, state_by?: string, recipients: string[]}} ThreadMessage
+ * @typedef {{id: string, thread: string, from: string, from_title?: string, to: string, to_title?: string, at: string, line: string,
+ *   last_seen?: string, handover: boolean, successor?: string, read_by?: string}} Orphan
  * @typedef {{title: string, rev: number, demo: boolean, sessions: number, messages: number,
  *   last_pull: string|null, error: string}} Status
  */
@@ -25,12 +27,26 @@ const lib = /** @type {any} */ (globalThis).AVLib;
 const ONLINE_MS = 10 * 60 * 1000;
 const POLL_MS = 4000;
 
-/** @type {{rev: number, session: string, thread: string, sessions: Session[], showHidden: boolean, missing: {thread: boolean, session: boolean}}} */
-const state = { rev: -1, session: "", thread: "", sessions: [], showHidden: false, missing: { thread: false, session: false } };
+/** @type {{rev: number, session: string, thread: string, view: string, window: string, sessions: Session[], showHidden: boolean, missing: {thread: boolean, session: boolean}}} */
+const state = { rev: -1, session: "", thread: "", view: "", window: "", sessions: [], showHidden: false, missing: { thread: false, session: false } };
 
 /** The address the state asks for, and the hash as the page found it. */
 function currentHash() {
-  return lib.formatHash({ session: state.session, thread: state.thread, hidden: state.showHidden });
+  return lib.formatHash({ session: state.session, thread: state.thread, hidden: state.showHidden, view: state.view, window: state.window });
+}
+
+/** Shows the board, the traffic page or the needs page, as the address says, and leaves a replay when the traffic page is left. */
+function showView() {
+  const traffic = state.view === "traffic", needs = state.view === "needs", board = !traffic && !needs;
+  byId("main-layout").hidden = !board;
+  byId("view-traffic").hidden = !traffic;
+  byId("view-needs").hidden = !needs;
+  for (const [id, on] of [["tab-board", board], ["tab-traffic", traffic], ["tab-needs", needs]]) {
+    const t = byId(/** @type {string} */ (id));
+    t.setAttribute("aria-selected", String(on));
+    t.tabIndex = on ? 0 : -1;
+  }
+  if (!traffic) /** @type {any} */ (globalThis).AVTraffic.leave();
 }
 
 /**
@@ -38,24 +54,31 @@ function currentHash() {
  * rewrites it in canonical form, and redraws what changed.
  * @param {boolean} first
  */
-function sync(first) {
+async function sync(first) {
   const r = lib.parseHash(location.hash);
   const reload = first || r.session !== state.session || r.hidden !== state.showHidden;
+  const visit = first || r.view !== state.view;
   state.session = r.session;
   state.thread = r.thread;
   state.showHidden = r.hidden;
+  state.view = r.view;
+  state.window = r.window;
   const canon = currentHash();
   if (canon !== location.hash) history.replaceState(null, "", location.pathname + location.search + canon);
-  return reload ? load(true) : loadThread();
+  showView();
+  if (reload) return load(true);
+  if (state.view === "traffic") await /** @type {any} */ (globalThis).AVTraffic.refresh(state.rev, { redraw: true, force: visit });
+  if (state.view === "needs") await /** @type {any} */ (globalThis).AVNeeds.refresh(state.rev, { force: visit });
+  return loadThread();
 }
 
 /**
  * Selections add a history entry (back undoes them); a toggle only rewrites the current one.
- * @param {{session?: string, thread?: string, hidden?: boolean}} patch
+ * @param {{session?: string, thread?: string, hidden?: boolean, view?: string, window?: string}} patch
  * @param {boolean} push
  */
 function navigate(patch, push) {
-  const next = lib.formatHash({ session: state.session, thread: state.thread, hidden: state.showHidden, ...patch });
+  const next = lib.formatHash({ session: state.session, thread: state.thread, hidden: state.showHidden, view: state.view, window: state.window, ...patch });
   if (next !== lib.formatHash(lib.parseHash(location.hash))) {
     history[push ? "pushState" : "replaceState"](null, "", location.pathname + location.search + next);
   }
@@ -241,7 +264,8 @@ function card(s) {
   }
   if (caps.length) chips.title = "can: " + caps.join(" ");
   b.appendChild(chips);
-  b.appendChild(el("div", "meta", "seen " + ago(s.last_seen) + " · sent " + s.sent + " · received " + s.received + " · " + s.threads + " conversation(s)"));
+  // In a wait right now: "listening" takes any message; "busy: waiting for a reply in T" takes only that.
+  b.appendChild(el("div", "meta", (s.listen ? s.listen + " · " : "") + "seen " + ago(s.last_seen) + " · sent " + s.sent + " · received " + s.received + " · " + s.threads + " conversation(s)"));
   b.addEventListener("click", () => {
     navigate({ session: state.session === s.me ? "" : s.me }, true);
   });
@@ -271,6 +295,32 @@ function conversation(c) {
   b.appendChild(el("div", "meta", meta));
   b.addEventListener("click", () => {
     navigate({ thread: c.thread }, true);
+  });
+  li.appendChild(b);
+  return li;
+}
+
+/** One message left to a session that is gone: who it was for, how long ago, and what became of it.
+ * @param {Orphan} o */
+function orphan(o) {
+  const li = el("li");
+  const b = /** @type {HTMLButtonElement} */ (el("button", "conv"));
+  b.type = "button";
+  b.dataset.thread = o.thread;
+  b.appendChild(el("div", "conv-subject" + (o.line ? "" : " muted"), o.line || "(no text)"));
+  const people = el("div", "people");
+  people.appendChild(identityChip(o.from, o.from_title));
+  people.appendChild(el("span", "swap", "→"));
+  people.appendChild(identityChip(o.to, o.to_title));
+  b.appendChild(people);
+  let fate;
+  if (o.read_by) fate = "handed on: read by " + o.read_by;
+  else if (o.handover && o.successor) fate = "marked for the successor: goes to " + o.successor + " when it reads";
+  else if (o.handover) fate = "marked for the successor: waits for the next session in its repo";
+  else fate = "kept for " + o.to + ": its sender did not let it go to a successor";
+  b.appendChild(el("div", "meta", "sent " + ago(o.at) + " · " + (o.last_seen ? "addressee last seen " + ago(o.last_seen) : "addressee not seen for days") + " · " + fate));
+  b.addEventListener("click", () => {
+    navigate({ thread: o.thread }, true);
   });
   li.appendChild(b);
   return li;
@@ -349,6 +399,9 @@ async function load(force) {
     st.demo ? "demo data, nothing real" : st.error ? "nodes not answering: " + st.error : "live · updated " + ago(st.last_pull)));
   byId("title").textContent = st.title;
   document.title = st.title;
+  // The traffic page asks again when the board moved, the hidden switch changed or a minute passed.
+  if (state.view === "traffic") await /** @type {any} */ (globalThis).AVTraffic.refresh(st.rev, { force });
+  if (state.view === "needs") await /** @type {any} */ (globalThis).AVNeeds.refresh(st.rev, { force });
   // A target that was not there yet is looked for again on every poll: the archive may be syncing.
   if (!force && st.rev === state.rev && !state.missing.thread && !state.missing.session) return;
   state.rev = st.rev;
@@ -391,6 +444,16 @@ async function load(force) {
   else if (!convs.length) list.appendChild(el("li", "empty", state.session ? "This session has no conversation yet." : "No conversation yet."));
   byId("n-convs").textContent = String(shownConvs.length);
 
+  /** @type {Orphan[]} */
+  const orphans = (await get("api/orphaned")) || [];
+  const lane = /** @type {HTMLDetailsElement} */ (byId("orphaned"));
+  lane.hidden = !orphans.length;
+  const olist = byId("orphans");
+  clear(olist);
+  orphans.forEach((o) => olist.appendChild(orphan(o)));
+  const waiting = orphans.filter((o) => !o.read_by).length;
+  byId("orphaned-title").textContent = "Orphaned: " + waiting + " waiting, " + (orphans.length - waiting) + " handed on";
+
   const head = byId("session-head");
   head.hidden = !state.session;
   const chip = byId("session-chip");
@@ -399,7 +462,28 @@ async function load(force) {
   await loadThread();
 }
 
+/** The three pages are tabs: arrow keys move between them, as in any tab list. */
+function wireTabs() {
+  const tabs = [byId("tab-board"), byId("tab-traffic"), byId("tab-needs")];
+  /** @param {number} i */
+  const go = (i) => navigate(i === 1 ? { view: "traffic", window: /** @type {any} */ (globalThis).AVTraffic.window() } : i === 2 ? { view: "needs" } : { view: "" }, true).catch(showError);
+  tabs.forEach((t, i) => {
+    t.addEventListener("click", () => go(i));
+    t.addEventListener("keydown", (ev) => {
+      const k = /** @type {KeyboardEvent} */ (ev).key;
+      if (k !== "ArrowLeft" && k !== "ArrowRight" && k !== "Home" && k !== "End") return;
+      ev.preventDefault();
+      const to = k === "Home" ? 0 : k === "End" ? tabs.length - 1 : (i + (k === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length;
+      tabs[to].focus();
+      go(to);
+    });
+  });
+}
+
 function start() {
+  /** @type {any} */ (globalThis).AVTraffic.init({ state: () => state, navigate });
+  /** @type {any} */ (globalThis).AVNeeds.init({ navigate });
+  wireTabs();
   byId("close-thread").addEventListener("click", () => navigate({ thread: "" }, true));
   byId("clear-session").addEventListener("click", () => navigate({ session: "" }, true));
   wireCopy("copy-thread-link", "copy-thread-ref", () =>

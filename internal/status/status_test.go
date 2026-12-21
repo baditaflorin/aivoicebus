@@ -117,8 +117,12 @@ func TestEverySection(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// A session on this machine in a wait, one on another machine too (not ours to list).
+	// This session reads first, so the machine's task is offered to it (msg/offer.go: one session at a
+	// time); then a session on this machine in a wait, and one on another machine (not ours to list).
 	c := &client.Client{URLs: []string{a.URL}, Token: "tok", NoSign: true}
+	if _, err := c.Inbox(me, false); err != nil {
+		t.Fatal(err)
+	}
 	for _, who := range []string{"here/codex.w", "far/claude.w"} {
 		if _, err := c.Inbox(who, false); err != nil {
 			t.Fatal(err)
@@ -144,7 +148,7 @@ func TestEverySection(t *testing.T) {
 	if r.Release.Here != "0.10.4" || r.Release.Latest != "0.10.9" || !r.Release.Update || r.Release.Nodes["0.10.4"] != 2 {
 		t.Errorf("release = %+v", r.Release)
 	}
-	if !slices.Contains(fixFor(r, "release"), "aivoicebus update") {
+	if !slices.Contains(fixFor(r, "release"), "the person, in a terminal: aivoicebus update (or once, to have it done by itself: aivoicebus update --auto on)") {
 		t.Errorf("no update fix: %v", r.Problems)
 	}
 	if n := r.Nodes; n.Configured != 2 || n.Up != 2 || len(n.Down) != 0 || n.List[0].Name != "na" || n.SpreadMs > 500 {
@@ -160,9 +164,14 @@ func TestEverySection(t *testing.T) {
 	if len(r.Person.Questions) != 1 || len(r.Person.Approvals) != 1 || len(r.Person.Stuck) != 1 || len(r.Person.Tasks) != 1 || r.Person.NotChecked != "" {
 		t.Errorf("person = %+v", r.Person)
 	}
-	if fs := fixFor(r, "person"); len(fs) != 4 || fs[0] != "the person, in a terminal: aivoicebus approve "+r.Person.Approvals[0] ||
-		fs[2] != "the person, in a terminal: aivoicebus queue" || fs[3] != "the person, in a terminal: aivoicebus answer "+r.Person.Stuck[0] {
+	// one line, whatever waits, and it points at the list that has each one's command
+	if fs := fixFor(r, "person"); len(fs) != 1 || fs[0] != "the person, in a terminal: aivoicebus needs" {
 		t.Errorf("person fixes = %v", fs)
+	}
+	for _, p := range r.Problems {
+		if p.Section == "person" && !strings.HasPrefix(p.Text, "4 wait for the person: 1 approval, 1 question, 1 stuck agent, 1 task; the oldest ") {
+			t.Errorf("person line = %q", p.Text)
+		}
 	}
 	if r.Held.Count != 2 || !slices.Contains(fixFor(r, "held"), "the person, in a terminal: aivoicebus held") {
 		t.Errorf("held = %+v", r.Held)
@@ -300,15 +309,18 @@ func TestEveryNodeFrozenIsUnknownNotAHang(t *testing.T) {
 // The budget counts from the command's start: time spent before Gather (the identity) is part of it.
 func TestBudgetCountsFromTheStart(t *testing.T) {
 	good, _ := node(t, "good", "0.10.4", "")
-	o := opts(frozen(t).URL, good.URL)
+	o := opts(good.URL)
+	block := make(chan struct{})
+	defer close(block)
+	o.Held = func() int { <-block; return 0 }
 	o.Budget = 1500 * time.Millisecond
 	o.Start = time.Now().Add(-time.Second)
 	r := Gather(o)
 	if took := time.Since(o.Start); took > 2*time.Second || r.TookMs < 1000 {
 		t.Errorf("took %s from the start (took_ms %d)", took, r.TookMs)
 	}
-	if r.Inbox == nil {
-		t.Errorf("what was left of the budget was enough for a hedged read: %v", r.Unknown)
+	if r.Inbox == nil || !slices.Contains(r.Unknown, "held") {
+		t.Errorf("healthy read or deadline-bound probe: %v", r.Unknown)
 	}
 	o.Start = time.Now().Add(-time.Hour) // never less than minLeft
 	if r = Gather(o); r.Inbox == nil {
@@ -494,5 +506,60 @@ func TestTheDeployMachinesSharedTokenIsNoProblem(t *testing.T) {
 	}
 	if out := render(r); !strings.Contains(out, "right here, this machine deploys (it keeps machine tokens for 3 machine(s))") {
 		t.Errorf("screen:\n%s", out)
+	}
+}
+
+// The release part says what auto-update does about a newer release; a run that failed, or a
+// release it leaves out, is the person's to act on.
+func TestReleaseWithAutoUpdate(t *testing.T) {
+	a, _ := node(t, "na", "0.10.4", "0.10.9")
+	for _, c := range []struct {
+		name      string
+		here      string
+		auto      *Auto
+		text, fix string // the release problem ("" for none)
+		line      string // in the release line
+	}{
+		{"off", "0.10.4", &Auto{}, "release 0.10.9 is available (this is 0.10.4)", "the person, in a terminal: aivoicebus update (or once, to have it done by itself: aivoicebus update --auto on)", "0.10.9 is available"},
+		{"on", "0.10.4", &Auto{On: true}, "", "", "0.10.9 is available: auto-update installs it at a session start (at most once a day)"},
+		{"on, a run failed", "0.10.4", &Auto{On: true, Result: "failed", To: "0.10.9", Error: "bad signature"}, "auto-update did not install 0.10.9: bad signature", "the person, in a terminal: aivoicebus update", "0.10.9 is available"},
+		{"on, rolled back", "0.10.4", &Auto{On: true, Result: "rolled back", To: "0.10.9", Error: "setup failed", Skip: "0.10.9"}, "auto-update did not install 0.10.9: setup failed", "the person, in a terminal: aivoicebus update", "0.10.9 is available"},
+		{"on, the person rolled it back", "0.10.4", &Auto{On: true, Skip: "0.10.9"}, "auto-update leaves it out: it was rolled back here", "the person, in a terminal, if they want it after all: aivoicebus update", "0.10.9 is available"},
+		{"on, up to date", "0.10.9", &Auto{On: true}, "", "", "up to date; auto-update on"},
+	} {
+		o := opts(a.URL)
+		o.Here = c.here
+		o.Auto = func() *Auto { return c.auto }
+		r := Gather(o)
+		var text, fix string
+		for _, p := range r.Problems {
+			if p.Section == "release" {
+				text, fix = p.Text, p.Fix
+			}
+		}
+		if (c.text == "") != (text == "") || !strings.Contains(text, c.text) || fix != c.fix {
+			t.Errorf("%s: problem %q -> %q", c.name, text, fix)
+		}
+		if out := render(r); !strings.Contains(out, c.line) {
+			t.Errorf("%s: release line:\n%s", c.name, out)
+		}
+		if r.Release.Auto != c.auto {
+			t.Errorf("%s: the report carries the setting: %+v", c.name, r.Release.Auto)
+		}
+	}
+}
+
+// A fleet update task (0.11.4 to 0.13.x) for a release this machine runs is not the person's any more.
+func TestPersonLeavesOutAnUpdateTaskThatIsDone(t *testing.T) {
+	a, sa := node(t, "na", "0.11.4", "")
+	for _, v := range []string{"0.10.4", "0.10.9"} {
+		if _, err := sa.Send(msg.Message{From: "deploy/claude", To: msg.HumanOf(me), Kind: msg.KindTask, Prio: msg.PrioUrgent,
+			Body: msg.PersonTag + " Update aivoicebus on here: the nodes run " + v + ". In a terminal there: aivoicebus update (it checks the signature before installing), then aivoicebus version."}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := Gather(opts(a.URL)) // here runs 0.10.4
+	if r.Person == nil || len(r.Person.Tasks) != 1 {
+		t.Fatalf("only the task for 0.10.9 waits: %+v", r.Person)
 	}
 }

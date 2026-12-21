@@ -237,9 +237,9 @@ func needSharedToken(c *client.Client, by string) error {
 	case err != nil:
 		return nil
 	case ti.Observer:
-		return errors.New("this token is read-only (an observer token) and cannot retract: ask the user to run it where the shared token is")
+		return errors.New("this token is read-only (an observer token) and cannot retract: ask the user to run it on the machine that sent the message (or where the shared token is, on a mesh that still has one)")
 	case ti.Host != "" && !strings.EqualFold(ti.Host, msg.HostOf(by)):
-		return fmt.Errorf("--as needs the shared token: this machine's token can only act as %s/...; ask the user to run it where the shared token is", oneLine(ti.Host, 60))
+		return fmt.Errorf("--as needs the shared token: this machine's token can only act as %s/...; ask the user to run it where the shared token is, or, on a mesh that retired it, on the machine that sent the message (without --as)", oneLine(ti.Host, 60))
 	}
 	return nil
 }

@@ -15,7 +15,7 @@ import (
 	"github.com/baditaflorin/aivoicebus/internal/view"
 )
 
-//go:embed ui/index.html ui/lib.js ui/viewer.js ui/viewer.css
+//go:embed ui/index.html ui/lib.js ui/viewer.js ui/traffic.js ui/needs.js ui/viewer.css
 var ui embed.FS
 
 // HTTPOptions guard the handler.
@@ -53,6 +53,12 @@ func (v *Viewer) Handler(o HTTPOptions) http.Handler {
 	mux.HandleFunc("/viewer.js", func(w http.ResponseWriter, r *http.Request) {
 		serveFile(w, "ui/viewer.js", "text/javascript; charset=utf-8")
 	})
+	mux.HandleFunc("/traffic.js", func(w http.ResponseWriter, r *http.Request) {
+		serveFile(w, "ui/traffic.js", "text/javascript; charset=utf-8")
+	})
+	mux.HandleFunc("/needs.js", func(w http.ResponseWriter, r *http.Request) {
+		serveFile(w, "ui/needs.js", "text/javascript; charset=utf-8")
+	})
 	mux.HandleFunc("/viewer.css", func(w http.ResponseWriter, r *http.Request) { serveFile(w, "ui/viewer.css", "text/css; charset=utf-8") })
 	mux.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
 		roster, rev, last, lastErr := v.snapshot()
@@ -73,6 +79,20 @@ func (v *Viewer) Handler(o HTTPOptions) http.Handler {
 			return
 		}
 		writeJSON(w, Conversations(v.st.Messages(), titles(roster), session))
+	})
+	mux.HandleFunc("/api/orphaned", func(w http.ResponseWriter, r *http.Request) {
+		roster, _, _, _ := v.snapshot()
+		out := Orphans(roster, v.st.Messages(), v.st.Receipts, time.Now())
+		if out == nil {
+			out = []Orphan{} // never null in JSON
+		}
+		writeJSON(w, out)
+	})
+	mux.HandleFunc("/api/traffic", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, v.traffic(r.URL.Query().Get("hidden") == "1", time.Now()))
+	})
+	mux.HandleFunc("/api/needs", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, v.needsView(time.Now()))
 	})
 	mux.HandleFunc("/api/thread", func(w http.ResponseWriter, r *http.Request) {
 		id := r.URL.Query().Get("id")

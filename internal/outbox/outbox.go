@@ -50,10 +50,15 @@ type Request struct {
 	Attach                                bool // the body carries a log link (a file sets File)
 	TrustRole                             bool // use an unpinned role alias with a single claimant (--trust-role, AIVOICEBUS_TRUST_ROLES=1)
 	// Authored: the sender wrote this message by hand (send, reply, task, the MCP send tool), so it is
-	// also checked for an exact-session target nobody has seen lately and for a priority its own words
-	// contradict (checks.go). The tool's own messages (claims, progress, worker results) leave it off.
+	// also checked for a target that reaches nobody (an exact session nobody has seen lately, a selector
+	// none of whose sessions is live) and for a priority its own words contradict (checks.go). The tool's
+	// own messages (claims, progress, worker results) leave it off.
 	Authored   bool
 	TargetSaid bool // the caller already told the sender whom a reply with no --to goes to
+	// ReadWithin warns when the one session the message names has read nothing for longer than this
+	// (UnreadTarget); 0 never does. send, reply, task, ask and the MCP send and ask tools set it
+	// (ReadWithin, or --read-within); the tool's own messages leave it 0.
+	ReadWithin time.Duration
 	// MaxTurns starts the thread with a turn limit (msg.Message.MaxTurns); 0 is none.
 	MaxTurns int
 	// Deadline starts the thread with a deadline (msg.Message.Deadline); 0 is none.
@@ -63,6 +68,22 @@ type Request struct {
 	// From sends as another identity of this same machine (the scheduler's), signed with the
 	// machine's key like any send; "" is this session. Another machine's name is refused.
 	From string
+	// Amending says the message replaces one already sent to this audience at this priority (Amend):
+	// the urgent fan-out guard, which is about choosing to interrupt that many sessions, is not asked
+	// again. The long-body guard is.
+	Amending bool
+	// Successor marks the message as one the nodes may hand to the session that replaces the one it
+	// names, once that one has been gone for msg.GoneAfter (msg/successor.go). It applies when the
+	// message goes to one exact session and is a note, a question or an answer, and is otherwise left
+	// off, unless SuccessorAsked says the sender asked for it by name: then a message it cannot apply to
+	// is refused with the reason.
+	Successor, SuccessorAsked bool
+	// Wants are the lines a sender adds to say when the message stops mattering (msg.Wants): they are
+	// validated and written after the text. They go on a text message, not a file or a log link.
+	Wants msg.Wants
+	// Test sends the message in the test lane (msg/testlane.go): it reaches only sessions that opted in,
+	// lives at most msg.TestLife and is purged. A reply to a test message is one without asking.
+	Test bool
 }
 
 // Plan is a checked message and what is known about it before it goes out.
@@ -73,10 +94,13 @@ type Plan struct {
 	Readers int  // = Reach for bulletins, 1 for a message to one session
 	Context int  // characters each reader's context receives at session start
 	Notes   []string
-	Alias   string              // how a role alias (@build) was resolved, "" when the target was not one
+	Alias   string              // how a role alias (@build) or a session named without its machine (claude.f324) was resolved, "" when the target was neither
 	Role    *msg.RoleResolution // the same, for output that is read by programs
 	Expiry  time.Duration       // default lifetime that will apply; 0 when none
 	Lowered bool                // the message said it needs nothing and no priority was chosen, so it goes as fyi (Authored)
+	// Successor is set when the message carries the mark that lets the nodes hand it to the session that
+	// replaces the one it names (Request.Successor).
+	Successor bool
 
 	// Recipients names the sessions a message routed by capability (can=...) would reach, and
 	// CapNote warns when only one or two of them declared it: capabilities are claimed by the
@@ -116,12 +140,18 @@ func Prepare(c *client.Client, r Request, warn io.Writer) (Plan, error) {
 			return p, fmt.Errorf("--re: %w", err)
 		}
 	}
+	var approval msg.Message // the approval request this is a reply in, when it is one
+	inApproval := false
+	test := r.Test || msg.IsTestID(r.Re) // a reply to a test message stays in the lane
 	if r.Re != "" {
 		var orig msg.Message
 		var found bool
 		var err error
 		if msg.ValidID(r.Re) {
 			orig, found, err = lookup(c, r.Re)
+		}
+		if found && msg.DecisionShaped(body) {
+			approval, inApproval = approvalRequestOf(c, orig)
 		}
 		switch {
 		case to == "" && !found: // a reply goes back to whoever wrote the message
@@ -150,7 +180,15 @@ func Prepare(c *client.Client, r Request, warn io.Writer) (Plan, error) {
 	if why := msg.TargetProblem(to); why != "" {
 		return p, fmt.Errorf("refused: the target %s: name it with plain letters (`aivoicebus who` lists the sessions)", why)
 	}
+	if inApproval { // the word alone never decides: only the person's signed decision is stored (msg.DecisionProblem)
+		if why := msg.DecisionProblem(approval, body); why != "" {
+			return p, errors.New(msg.ApprovalRefusal(approval.ID, why)) // nextstep: msg.ApprovalRefusal says it
+		}
+	}
 	if f, found := credentialIn(body); found {
+		return p, errors.New("refused: " + secrets.Refusal(f) + " (nothing was sent)") // nextstep: secrets.Refusal says it
+	}
+	if f, found := secrets.Authority(body, inApproval); found { // an approver signature, a pipe link's key: not in a message's text
 		return p, errors.New("refused: " + secrets.Refusal(f) + " (nothing was sent)") // nextstep: secrets.Refusal says it
 	}
 	for _, f := range secrets.Find(body) {
@@ -161,6 +199,11 @@ func Prepare(c *client.Client, r Request, warn io.Writer) (Plan, error) {
 	var err error
 	if to, err = ExpandTarget(to); err != nil {
 		return p, err
+	}
+	if subject, ok := msg.OwnerSubjectOf(to); ok {
+		// owner:SUBJECT is turned into a machine, a session or a person before a message is made (tasks.RouteOwner,
+		// called by send, task, ask and the MCP tools); a message built on it would go to a machine that does not exist.
+		return p, Usagef("owner:%s is resolved before a message is made, and this way of sending did not: send, task and ask do it (`aivoicebus owner get %s` says who it reaches), or send to the machine it names", view.Name(subject, 80), view.Name(subject, 80))
 	}
 	if role, ok := msg.IsRoleAlias(to); ok { // @build: the one live session holding the role, shown
 		res, err := ResolveRole(c, role, me, msg.RoleOpts{
@@ -175,6 +218,32 @@ func Prepare(c *client.Client, r Request, warn io.Writer) (Plan, error) {
 		p.Notes = append(p.Notes, p.Alias)
 		to = res.Target
 	}
+	var roster []msg.RosterEntry // who is around, read once when a check first needs it: a decision, not a display, so probes are counted
+	var rosterErr error
+	rosterRead := false
+	readRoster := func() ([]msg.RosterEntry, error) {
+		if !rosterRead {
+			roster, rosterErr = c.RosterAll()
+			rosterRead = true
+		}
+		return roster, rosterErr
+	}
+	// claude.f324 with no machine is read by the nodes as a machine of that name, which nobody reads as. An
+	// amendment keeps the audience of what it corrects; a reply that answers a message sent that way goes to
+	// the one session of that name even when it is not live, as a reply to a gone session does (below).
+	if !r.Amending && BareSession(to) {
+		if _, err := readRoster(); err != nil {
+			return p, fmt.Errorf("refused: %s names a session without its machine, and the nodes could not say who is around to find it (%v): name it with its machine, as HOST/%s (`aivoicebus who` lists them)", view.Name(to, msg.MaxIdentity), err, view.Name(to, msg.MaxIdentity))
+		}
+		full, how, err := ResolveBare(roster, to, me, time.Now(), LiveWithin, r.Queue || !named)
+		if err != nil {
+			return p, err
+		}
+		if how != "" {
+			p.Alias, to = how, full
+			p.Notes = append(p.Notes, how)
+		}
+	}
 	var sel msg.Selector
 	if msg.IsSelector(to) {
 		if sel, err = msg.ParseSelector(to); err != nil {
@@ -188,8 +257,57 @@ func Prepare(c *client.Client, r Request, warn io.Writer) (Plan, error) {
 		// nothing urgent, no file and no log link goes to them (a pinned role or an explicit --to does)
 		return p, Usagef("refused: %s routes by capability, which any session can claim; an urgent message, a file or a log link never goes to such a route (name the session with --to, or use a pinned role; `aivoicebus who` lists them)", view.Name(to, 80))
 	}
+	if !r.Wants.Empty() {
+		if err := r.Wants.Validate(); err != nil {
+			return p, Usagef("%v", err)
+		}
+		if r.File || r.Attach {
+			return p, Usagef("--done-when, --key and --supersedes go on a text message, not on a file or a log link: run it again without them")
+		}
+		if r.Wants.Supersedes != "" {
+			if ms, err := c.Thread(r.Wants.Supersedes); err == nil {
+				found := false
+				for _, x := range ms {
+					if x.ID == r.Wants.Supersedes {
+						found = true
+						if msg.HostOf(x.From) != msg.HostOf(me) {
+							return p, Usagef("--supersedes %s names a message %s sent: only a message this machine sent can be replaced (`aivoicebus inbox --all` lists them)", x.ID, view.Name(x.From, msg.MaxIdentity))
+						}
+					}
+				}
+				if !found {
+					fmt.Fprintf(warn, "warning: --supersedes %s: the nodes do not hold that message yet, so nothing is replaced until they do\n", view.OneLine(r.Wants.Supersedes, msg.MaxRef))
+				}
+			}
+		}
+		if old := nodeTooOldFor(c, msg.WantsSince); (r.Wants.Key != "" || r.Wants.Supersedes != "") && old != "" {
+			fmt.Fprintf(warn, "warning: %s runs a release older than %s, which does not apply --key or --supersedes: sessions it serves are still shown the earlier message (a hook of %s on leaves it out when it reads both)\n", old, msg.WantsSince, msg.WantsSince)
+		}
+		body = msg.AppendWants(body, r.Wants)
+	}
 	m := msg.Message{ID: msg.NewID(), From: me, To: to, Re: r.Re, Thread: r.Thread, Body: body,
 		Prio: strings.ToLower(r.Prio), Kind: strings.ToLower(r.Kind), MaxTurns: r.MaxTurns, Deadline: int64(r.Deadline / time.Second), BudgetChars: r.BudgetChars}
+	if test {
+		switch why := msg.TestRefusal(m); {
+		case why == "":
+			m.ID = msg.NewTestID()
+		case r.Test:
+			return p, fmt.Errorf("refused: %s: try again without --test", why)
+		default: // only a reply to a test message: one that cannot be a test (an approval request) goes out as it is
+			test = false
+		}
+	}
+	if r.Successor && !test && !r.File && !r.Attach {
+		m.ID = msg.NewSuccessorID()
+		switch {
+		case m.Inheritable():
+			p.Successor = true
+		case r.SuccessorAsked:
+			return p, Usagef("--or-successor: %s", successorWhy(m)) // nextstep: successorWhy says it
+		default: // a reply that cannot be handed on is a plain reply
+			m.ID = msg.NewID()
+		}
+	}
 	if d, err := strconv.Atoi(os.Getenv("AIVOICEBUS_TASK_DEPTH")); err == nil && d > 0 {
 		// Sent from a run a worker started for a task: what this sends is one task deeper.
 		m.Depth = min(d, msg.MaxDepthField)
@@ -239,6 +357,24 @@ func Prepare(c *client.Client, r Request, warn io.Writer) (Plan, error) {
 		}
 		m.TTL = int64(d / time.Second)
 	}
+	if test {
+		if m.TTL > int64(msg.TestLife/time.Second) {
+			return p, Usagef("--ttl: a test message lives at most %s (it is purged after that): run it again with a shorter --ttl, or without --test", SpanShort(msg.TestLife))
+		}
+		if m.TTL == 0 {
+			m.TTL = int64(msg.TestLife / time.Second)
+		}
+		if !m.IsTest() { // cannot happen once the checks above passed; a message that is not a test must never go out as one
+			return p, errors.New("refused: this message could not be made a test message: try again without --test")
+		}
+		old, err := c.TestLane()
+		switch {
+		case err != nil:
+			return p, fmt.Errorf("refused: could not ask the nodes whether they have the test lane: %v", err)
+		case old != "":
+			return p, fmt.Errorf("refused: %s predates the test lane, so it would show a test message to everyone it is addressed to and never purge it: ask the user to update the nodes first (`aivoicebus nodes` lists them)", old)
+		}
+	}
 	if err := m.ValidateOptions(); err != nil {
 		switch {
 		case strings.HasPrefix(err.Error(), "priority"):
@@ -248,13 +384,18 @@ func Prepare(c *client.Client, r Request, warn io.Writer) (Plan, error) {
 		}
 		return p, err
 	}
-	if r.Authored && !r.File && !r.Attach {
+	if r.Authored && !r.File && !r.Attach && !test {
 		l := LintPriority(body, r.Prio, m.Kind)
 		if l.Lower {
 			m.Prio, p.Lowered = msg.PrioFYI, true
 		}
 		if l.Warning != "" {
 			fmt.Fprintln(warn, l.Warning)
+		}
+	}
+	if (r.Authored || r.Amending) && !r.File && !r.Attach {
+		if w := LintRelativeTimes(body, time.Now()); w != "" {
+			fmt.Fprintln(warn, w)
 		}
 	}
 
@@ -293,21 +434,61 @@ func Prepare(c *client.Client, r Request, warn io.Writer) (Plan, error) {
 		}
 	}
 
-	roster, rosterErr := c.RosterAll() // a decision, not a display: probes are counted
-	if now := time.Now(); r.Authored && rosterErr == nil {
+	if p.Successor && r.SuccessorAsked { // a node that predates the mark delivers the message to the session it names only
+		if old, err := c.Successor(); err == nil && old != "" {
+			fmt.Fprintf(warn, "warning: %s does not hand mail to the session that replaces an ended one: a session reading from it is not given this message if %s is gone (update the nodes: `aivoicebus nodes`)\n", old, view.Name(to, msg.MaxIdentity))
+		}
+	}
+	said := false   // a note about whom the message goes to has been made
+	warned := false // the sender was told the session it names has not been seen lately
+	roster, rosterErr = readRoster()
+	if now := time.Now(); r.Authored && !test && rosterErr == nil { // a test message has its own, stricter check below
 		if st, stale := StaleTarget(roster, to, me, now, LiveWithin); stale {
 			switch {
 			case !named: // the answer goes where its asker is, whatever happened since: say so and send it
 				fmt.Fprintln(warn, st.Warning(now, LiveWithin))
+				warned = true
+				if p.Successor {
+					p.Notes, said = append(p.Notes, successorLine(st, roster, me, now)), true
+				}
+			case p.Successor && r.SuccessorAsked && st.HasSuccessor():
+				p.Notes, said = append(p.Notes, successorLine(st, roster, me, now)), true
 			case !r.Queue && !r.Force:
-				return p, errors.New(st.Refusal(now, LiveWithin))
+				text := st.Refusal(now, LiveWithin)
+				if p.Successor && r.SuccessorAsked {
+					text += "\n  --or-successor does not help here: " + st.NoSuccessor()
+				}
+				return p, errors.New(text)
 			}
 		}
+		if q, quiet := QuietSelector(roster, to, me, now, LiveWithin); quiet && !r.Queue && !r.Force {
+			return p, errors.New(q.Refusal(now, LiveWithin))
+		}
+	}
+	if now := time.Now(); !test && rosterErr == nil && !said && !warned { // UnreadTarget is off when r.ReadWithin is 0
+		if u, unread := UnreadTarget(roster, to, me, now, r.ReadWithin); unread {
+			u.FindOwner(func(subject string) (msg.OwnerResolution, error) { return ResolveOwner(c, subject) })
+			fmt.Fprintln(warn, u.Warning(now))
+		}
+	}
+	if test { // only a session that declared the opt-in, and is around for the ten minutes the message lives, can be reached
+		now := time.Now()
+		roster = slices.DeleteFunc(slices.Clone(roster), func(e msg.RosterEntry) bool {
+			return !msg.OptedIn(e.Labels) || (!e.Listening && now.Sub(e.Seen) > LiveWithin)
+		})
 	}
 	names, known := reachAmong(roster, rosterErr, to, me)
 	n := len(names)
+	// A reply goes to whoever wrote the test message, opted in or not: it is in the lane because of what it answers,
+	// and its reader reads the thread through the lane. Only a message the sender chose to send as a test needs a
+	// recipient that opted in, since nobody else would ever see it.
+	if test && r.Test && known && n == 0 {
+		return p, fmt.Errorf("refused: no session addressed by %s has opted in to the test lane and been seen in the last %s, and a test message lives only %s: a session opts in with AIVOICEBUS_TEST=1 (a worker with `worker --test-lane`); `aivoicebus who %s` shows who is there", to, SpanShort(LiveWithin), SpanShort(msg.TestLife), to)
+	}
 	if w := ListenerWarning(roster, to, me, time.Now()); w != "" {
 		fmt.Fprintln(warn, w)
+	} else if n := BusyNote(roster, to, m); n != "" {
+		fmt.Fprintln(warn, n)
 	}
 	p.Reach, p.Known = n, known
 	if known && usesCaps(sel) {
@@ -337,10 +518,13 @@ func Prepare(c *client.Client, r Request, warn io.Writer) (Plan, error) {
 		p.Readers = n
 	}
 	p.Context = contextChars(m)
+	if test {
+		p.Notes = append(p.Notes, "test message: reaches opted-in sessions only, is never put into a hook's context, and is purged about "+SpanShort(msg.TestLife)+" after it was sent")
+	}
 	if !r.Force {
 		// A task interrupts the sessions it reaches only until one of them takes it, so a task to a
 		// machine with many sessions is not refused; a task to everyone still is.
-		if m.Priority() == msg.PrioUrgent && known && n >= UrgentFanout && (m.Kind != msg.KindTask || to == "all") {
+		if m.Priority() == msg.PrioUrgent && known && n >= UrgentFanout && !r.Amending && (m.Kind != msg.KindTask || to == "all") {
 			return p, fmt.Errorf("an urgent message to %s would interrupt %d sessions; run it again with --prio ask, or a narrower target (`aivoicebus who` lists them), or --force if that is what you want", to, n)
 		}
 		if known && n >= BulkReaders && utf8.RuneCountInString(body) > BulkChars {
@@ -348,11 +532,15 @@ func Prepare(c *client.Client, r Request, warn io.Writer) (Plan, error) {
 		}
 	}
 
+	window := ReachWindowText
+	if test {
+		window = SpanShort(LiveWithin) // the sessions counted above are the opted-in ones seen this recently
+	}
 	switch {
 	case known && n > 0:
-		p.Notes = append(p.Notes, fmt.Sprintf("reaches %d session(s) seen in the last %s", n, ReachWindowText))
+		p.Notes = append(p.Notes, fmt.Sprintf("reaches %d session(s) seen in the last %s", n, window))
 	case known:
-		p.Notes = append(p.Notes, "no matching session seen in the last "+ReachWindowText+"; it waits for one to start")
+		p.Notes = append(p.Notes, "no matching session seen in the last "+window+"; it waits for one to start")
 	}
 	if m.TTL == 0 && msg.IsBulletin(to) {
 		p.Expiry = msg.DefaultLife(m.Priority())
@@ -360,6 +548,9 @@ func Prepare(c *client.Client, r Request, warn io.Writer) (Plan, error) {
 	}
 	if p.Lowered {
 		p.Notes = append(p.Notes, LoweredNote)
+	}
+	if p.Successor && r.SuccessorAsked && !said {
+		p.Notes = append(p.Notes, fmt.Sprintf("if %s is gone for %s with this unread, it goes to the session that replaces it", view.Name(m.To, msg.MaxIdentity), SpanShort(msg.GoneAfter)))
 	}
 	p.Msg = m
 	return p, nil
@@ -398,9 +589,13 @@ func LineFilter() func(line string) (string, bool) {
 }
 
 // Credential reports the kind of credential body holds, exactly as a send would refuse it: this
-// machine's own secrets matched exactly, else anything shaped like a credential.
+// machine's own secrets matched exactly, else anything shaped like a credential, an approver
+// signature or a pipe link with its key.
 func Credential(body string) (kind string, found bool) {
 	f, found := credentialIn(body)
+	if !found {
+		f, found = secrets.Authority(body, false)
+	}
 	return f.Kind, found
 }
 
@@ -439,9 +634,28 @@ func ExpandTarget(to string) (string, error) {
 }
 
 // Send writes the planned message to the mesh and remembers it as the last one sent from this
-// machine, so `retract` can take it back without being given the id.
-func (p Plan) Send(c *client.Client) (msg.Message, error) {
-	out, err := c.Send(p.Msg)
+// machine, so `retract` can take it back without being given the id. When another message holds its id
+// it goes out under a fresh one of the same shape (client.SendRedrawing), and the plan holds the id it
+// went out under: `send` tells a repeat of earlier words (a node's answer under another id) from a new message by it.
+func (p *Plan) Send(c *client.Client) (msg.Message, error) {
+	out, sent, err := c.SendRedrawing(p.Msg)
+	p.Msg = sent
+	if err != nil {
+		var se *client.StatusError
+		if errors.As(err, &se) && se.Code == http.StatusUnprocessableEntity && strings.Contains(se.Text, "looks like it contains") {
+			err = fmt.Errorf("%w (nothing was sent)", err) // the node's own credential backstop
+		}
+		return out, err
+	}
+	rememberSent(out)
+	return out, nil
+}
+
+// SendOnce is Send for a message whose id is part of something else its sender signed (the person's
+// fingerprint mark, which covers the id): it is never redrawn under a fresh id, because that would
+// make the mark say something the message no longer is. A node holding the id already is client.IDTaken.
+func (p *Plan) SendOnce(c *client.Client) (msg.Message, error) {
+	out, err := c.SendOnce(p.Msg)
 	if err != nil {
 		var se *client.StatusError
 		if errors.As(err, &se) && se.Code == http.StatusUnprocessableEntity && strings.Contains(se.Text, "looks like it contains") {
@@ -470,6 +684,9 @@ func (p Plan) Describe(w io.Writer) {
 		prio += ", " + m.Kind
 	}
 	fmt.Fprintf(w, "  priority  %s\n", prio)
+	if p.Successor {
+		fmt.Fprintf(w, "  successor if %s is gone for %s with this unread, it goes to the session that replaces it\n", view.Name(m.To, msg.MaxIdentity), SpanShort(msg.GoneAfter))
+	}
 	if p.Lowered {
 		fmt.Fprintln(w, "            lowered to fyi because the words say nothing is needed; --prio ask to interrupt")
 	}
@@ -580,6 +797,9 @@ func (p Plan) CapLines() []string {
 // once: one that holds it is enough. A node that cannot be reached is skipped, and the error of
 // the ordinary read is what is returned when none could answer.
 func lookup(c *client.Client, id string) (msg.Message, bool, error) {
+	if msg.IsTestID(id) { // a test message is in a thread read only when the read asks for the lane
+		c = c.WithLane()
+	}
 	find := func(ms []msg.Message) (msg.Message, bool) {
 		for _, m := range ms {
 			if m.ID == id {
@@ -677,6 +897,18 @@ func nodeTooOldFor(c *client.Client, since string) string {
 	return ""
 }
 
+// SpanShort is SpanText without the zero parts of a duration: 30m, 10m, 1h.
+func SpanShort(d time.Duration) string {
+	s := SpanText(d)
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s") // 10m0s is 10m, 1h0m0s is 1h0m ...
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m") // ... is 1h
+	}
+	return s
+}
+
 // SpanText writes a duration the way --ttl reads it: whole days as 3d.
 func SpanText(d time.Duration) string {
 	if d%(24*time.Hour) == 0 {
@@ -722,6 +954,30 @@ func ListenerWarning(roster []msg.RosterEntry, to, me string, now time.Time) str
 	return fmt.Sprintf("warning: %s, but %s on %s %s listening: %s. If you meant the one standing by, send to it instead.",
 		named, plural(len(others), "another session", "other sessions"), view.Name(host, msg.MaxIdentity),
 		plural(len(others), "is", "are"), strings.Join(others, ", "))
+}
+
+// BusyNote is a note when to names one session that is in a wait right now which would not take
+// m (msg.FeatureWaitScope): it waits for a reply in another conversation, so m waits for its next
+// prompt, and a --wait-reply sender knows why no answer comes at once. "" when there is nothing to
+// say, or when m answers a message whose thread only the node knows.
+func BusyNote(roster []msg.RosterEntry, to string, m msg.Message) string {
+	if m.Thread == "" {
+		if m.Re != "" {
+			return ""
+		}
+		m.Thread = m.ID // a message that answers nothing starts its own conversation
+	}
+	for _, e := range roster {
+		if !strings.EqualFold(e.Me, to) || e.Busy() == "" || e.Accepts(m) {
+			continue
+		}
+		what := e.Busy()
+		if e.Waits.Thread != "" {
+			what = "waiting for a reply in another conversation (" + view.Name(e.Waits.Thread, msg.MaxIdentity) + ")"
+		}
+		return fmt.Sprintf("note: %s is %s; it sees this at its next prompt", view.Name(e.Me, msg.MaxIdentity), view.Name(what, 2*msg.MaxIdentity))
+	}
+	return ""
 }
 
 func plural(n int, one, many string) string {

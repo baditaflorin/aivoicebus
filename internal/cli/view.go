@@ -159,6 +159,8 @@ func observerClient(nodes, tokenFile string, allowFull bool, s Streams) (*client
 	switch {
 	case err != nil:
 		return nil, fmt.Errorf("checking the token with the nodes: %v", err)
+	case info.Replication:
+		return nil, errors.New("this is the nodes' replication token, which belongs on the nodes only: ask the user for the mesh's observer token")
 	case !info.Observer && !allowFull:
 		return nil, errors.New("this token can send and read inboxes, not only observe: ask the user for the mesh's observer token, or run it again with --allow-full-token")
 	case !info.Observer:
