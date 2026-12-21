@@ -61,6 +61,7 @@ func Run(o Options) (runErr error) {
 	if err != nil {
 		return err
 	}
+	seen := newSeenBoard(filepath.Join(o.DataDir, "token-seen.json"))
 	runCtx, cancel := context.WithCancel(context.Background())
 	var drainDone chan struct{}
 	defer func() {
@@ -72,6 +73,7 @@ func Run(o Options) (runErr error) {
 				runErr = errors.Join(runErr, errors.New("server shutdown did not finish: check the node log with `journalctl -u aivoicebus.service` before restarting"))
 			}
 		}
+		seen.flush() // after the requests in flight: what they noted is written too
 		runErr = errors.Join(runErr, st.Close())
 	}()
 	var peers []string
@@ -112,7 +114,7 @@ func Run(o Options) (runErr error) {
 	}
 	h := WithBootstrap(NewHandler(st, "", WithTokenSet(tokens), WithObserverToken(observer), WithReleaseDir(o.ReleaseDir),
 		WithNode(o.Node), WithRequireSigned(o.RequireSigned), WithPeerBoard(board), WithReady(Ready(st, board, len(peers))),
-		WithShares(sh, shareReady(sh, shBoard, len(peers)))), o.BootstrapKey, o.BootstrapFile, o.BootstrapMaxAge)
+		WithShares(sh, shareReady(sh, shBoard, len(peers))), withSeenBoard(seen)), o.BootstrapKey, o.BootstrapFile, o.BootstrapMaxAge)
 	srv := defaultLimits().server(o.Addr, h)
 	// A stop (systemd sends SIGTERM) writes the roster to disk first, so a restart
 	// or an upgrade does not forget who is around.

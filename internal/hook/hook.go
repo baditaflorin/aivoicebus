@@ -69,6 +69,11 @@ func setClock(f func() time.Time) (restore func()) {
 // hook output that is not urgent asks it, so there is one setting and one place that reads it.
 func quietNow() bool { return config.LoadQuiet().Active(clock()) }
 
+// background is the runs (session start and prompt) that are going on in a goroutine of their own. A run that gives up at
+// its deadline leaves its goroutine behind, to end by itself: a process that is about to exit does not care, but a test
+// that goes on to remove the home that goroutine writes into does, and waits for it (see the tests' runSettled).
+var background sync.WaitGroup
+
 // Deadline bounds the whole hook. Past it the hook gives up without a word, apart from the
 // daily warning when the inbox read it gave up on was the third failure in a row.
 var Deadline = 2500 * time.Millisecond
@@ -110,7 +115,9 @@ func Run(args []string, stdin io.Reader, out io.Writer) {
 	var pending *ackSet
 	var note meshNote
 	done := make(chan struct{})
+	background.Add(1)
 	go func() {
+		defer background.Done()
 		defer close(done)
 		defer func() { _ = recover() }()
 		pending = run(args, stdin, &buf, deadline, &note)
@@ -139,8 +146,9 @@ const (
 
 // ackBudget bounds the acknowledgements sent after a hook has written its output. A message
 // is acknowledged only once it has been handed over, so a slow node costs an
-// acknowledgement (the message is shown again next time), never a message nobody saw.
-const ackBudget = 600 * time.Millisecond
+// acknowledgement (the message is shown again next time), never a message nobody saw. A variable only so a test that is
+// not about the budget can keep it from cutting what it counts.
+var ackBudget = 600 * time.Millisecond
 
 // maxAcksPerRun caps acknowledgements per run; a backlog is cleared over several runs.
 const maxAcksPerRun = 100
@@ -417,7 +425,10 @@ var trustedKeys = release.TrustedKeys
 // was set up reaches it without anyone touching it. It runs after the hook has
 // written its output and with a short timeout, so it costs a session start at most
 // a fraction of a second, once a day.
-func refreshNodes() { discovery.RefreshIfDue(trustedKeys(), time.Now(), discovery.StartBudget) }
+func refreshNodes() { discovery.RefreshIfDue(trustedKeys(), time.Now(), refreshBudget) }
+
+// refreshBudget is how long refreshNodes may take; a variable only for the tests, like ackBudget.
+var refreshBudget = discovery.StartBudget
 
 // countWriter counts what passes through it.
 type countWriter struct {

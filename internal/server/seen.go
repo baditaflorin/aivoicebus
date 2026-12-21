@@ -20,6 +20,13 @@ import (
 // answer to the hand-over must have been sent with the machine token. It is kept per node, in memory
 // and in token-seen.json in the data dir (mode 600), so a restart (a rollout) does not forget it, and
 // says nothing about a token beyond its kind and its name in the token file.
+//
+// The file is written like presence.json and ratelimits.json in the store: by the request that
+// changed the record, when the last write is seenEvery old, and by flush when the node stops.
+// A change that comes sooner waits in memory for the next one or for the stop. There is no timer:
+// a background writer would outlive the node it belongs to (a test that removes the data dir the
+// moment it ends found the file being written into it, "directory not empty"), and a crash loses
+// the same few seconds it loses for the roster.
 
 // maxSeenHosts bounds the record: a shared token can send as any made-up machine name.
 const maxSeenHosts = 1024
@@ -31,18 +38,19 @@ type seenBoard struct {
 	hosts   map[string]*msg.TokenSeen
 	now     func() time.Time
 	path    string    // token-seen.json, "" to keep nothing on disk
-	written time.Time // when the file was last written
-	pending bool      // a write is scheduled
+	written time.Time // when a write was last tried
+	dirty   bool      // the record changed since it was last written
+	every   time.Duration
 }
 
-// seenEvery bounds how often the record is written: at most once in this long, the last change
-// always written after it.
+// seenEvery bounds how often the record is written on a change: at most once in this long. What
+// changed in between is written by the next change after it, or by flush.
 const seenEvery = 5 * time.Second
 
 // newSeenBoard starts from what path holds (nothing when it is "", missing or unreadable: the
 // record is a convenience, and a node starts without it rather than refuse to start).
 func newSeenBoard(path string) *seenBoard {
-	b := &seenBoard{hosts: map[string]*msg.TokenSeen{}, now: time.Now, path: path}
+	b := &seenBoard{hosts: map[string]*msg.TokenSeen{}, now: time.Now, path: path, every: seenEvery}
 	if path == "" {
 		return b
 	}
@@ -60,28 +68,33 @@ func newSeenBoard(path string) *seenBoard {
 	return b
 }
 
-// saveLocked writes the record now if it was not written in the last seenEvery, else once that
-// has passed. The caller holds mu.
+// saveLocked marks the record changed and writes it unless it was written in the last b.every. The
+// caller holds mu.
 func (b *seenBoard) saveLocked() {
-	if b.path == "" || b.pending {
+	if b.path == "" {
 		return
 	}
-	if wait := seenEvery - b.now().Sub(b.written); wait > 0 {
-		b.pending = true
-		time.AfterFunc(wait, func() {
-			b.mu.Lock()
-			defer b.mu.Unlock()
-			b.pending = false
-			b.writeLocked()
-		})
-		return
+	b.dirty = true
+	if b.now().Sub(b.written) >= b.every {
+		b.writeLocked()
 	}
-	b.writeLocked()
+}
+
+// flush writes the record if it changed since it was last written: the node calls it when it
+// stops, so a change made in the last seconds is not forgotten by the restart.
+func (b *seenBoard) flush() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.path != "" && b.dirty {
+		b.writeLocked()
+	}
 }
 
 // writeLocked writes the record atomically, mode 600. A failure is ignored: it only means a
-// restart forgets. The caller holds mu.
+// restart forgets, and the record stays dirty for the next try, which is not before b.every has
+// passed (the throttle counts attempts, as for presence.json). The caller holds mu.
 func (b *seenBoard) writeLocked() {
+	b.written = b.now()
 	raw, err := json.Marshal(b.hosts)
 	if err != nil {
 		return
@@ -96,7 +109,7 @@ func (b *seenBoard) writeLocked() {
 		os.Remove(tmp.Name())
 		return
 	}
-	b.written = b.now()
+	b.dirty = false
 }
 
 // kindOf is the kind of token p authenticated with: machine or shared (the observer cannot act as anyone).

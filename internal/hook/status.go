@@ -129,7 +129,8 @@ type meshNote struct {
 // it late. The late f goes on in the background, and is harmless: it only sets the note.
 func within(f func() string) string {
 	res := make(chan string, 1)
-	go func() { res <- f() }()
+	background.Add(1) // a test waits for the late f, which writes into its home
+	go func() { defer background.Done(); res <- f() }()
 	budget := noteBudget
 	if override := noteBudgetOverride.Load(); override > 0 {
 		budget = time.Duration(override)

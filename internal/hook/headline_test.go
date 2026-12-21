@@ -110,7 +110,7 @@ func TestThePromptHookNeverShortensWhatItShows(t *testing.T) {
 	t.Setenv("AIVOICEBUS_ME", "air/codex")
 	s.Send(msg.Message{From: "other/agent", To: "all", Body: incident(), Prio: msg.PrioUrgent})
 	var out strings.Builder
-	Run([]string{"--tool", "claude", "--event", "prompt"}, nil, &out)
+	runSettled(t, []string{"--tool", "claude", "--event", "prompt"}, nil, &out)
 	if got := out.String(); strings.Contains(got, "for the rest") || !strings.Contains(got, "URGENT message(s) arrived") || !strings.Contains(got, "removed node_modules") {
 		t.Errorf("an urgent broadcast is shown with the usual cut on a prompt:\n%s", got)
 	}
