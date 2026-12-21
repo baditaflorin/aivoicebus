@@ -29,6 +29,13 @@ Set `AIVOICEBUS_SKIP_LAB=1` to leave the lab out while you iterate.
 ## Rules
 
 - Write tests for every behaviour you add or change, and make sure a test can fail (run it once against the old code).
+- A test must not depend on how busy the machine is (CI runs on a loaded build host under the race detector). Nothing may write
+  into a directory after the test that owns it has returned: no timer or goroutine that outlives its owner (a test removes its
+  temp dir at once, and `TempDir RemoveAll cleanup: ... directory not empty` is such a writer), and a test that makes a command
+  give up waits for what the command left running. Do not assert an upper bound on elapsed time; assert what bounds it (a value,
+  or "it returned while the node still held the request"). A read from a node other than the one written to goes through
+  `eventually` or a replication gate. Before sending a test change, run it many times squeezed, for example
+  `docker run --cpus 1.5 ... go test -race -count=20 ./internal/hook`.
 - Never put credential-shaped literals in tests: build them from fragments at run time, so scanners and GitHub push
   protection stay quiet (see `internal/secrets/corpus_test.go`).
 - A new package under `internal/` must be added to the dependency table in `arch_test.go`, with the smallest set of
