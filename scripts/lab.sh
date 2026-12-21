@@ -227,6 +227,8 @@ s4=$(AIVOICEBUS_URL="$(url 4)" AIVOICEBUS_TOKEN="$(tok)" "$NEW" mesh --json 2>&1
 section "the per-prompt hook: urgent only, shown once"
 AIVOICEBUS_ME=lab/sender AIVOICEBUS_URL="$ALLURLS" AIVOICEBUS_TOKEN="$(tok)" "$NEW" send --to lab/claude.abcd --queue --prio ask "just an ask" >/dev/null 2>&1
 AIVOICEBUS_ME=lab/sender AIVOICEBUS_URL="$ALLURLS" AIVOICEBUS_TOKEN="$(tok)" "$NEW" send --to lab/claude.abcd --queue --prio urgent "CI is red, hold merges" >/dev/null 2>&1
+# a send is taken by two nodes and the hook asks whichever answers first: the others must hold it before the hook is judged
+eventually "every node holds the same number of records" 20 same_records
 hook() { (cd "$LAB" && echo '{"session_id":"abcd-0001"}' | AIVOICEBUS_HOST=lab AIVOICEBUS_URL="$ALLURLS" AIVOICEBUS_TOKEN="$(tok)" HOME="$LAB/hookhome" "$NEW" hook --tool claude --event prompt 2>&1); }
 mkdir -p "$LAB/hookhome"
 out=$(hook); has "urgent shows on the next prompt" "CI is red, hold merges" "$out"; lacks "the ask waits" "just an ask" "$out"; has "behind the untrusted banner" "UNTRUSTED" "$out"
@@ -253,6 +255,8 @@ has "who lists real sessions" 'lab/claude.abcd' "$out"
 
 section "export and restore into a new node"
 fm_url() { AIVOICEBUS_URL="$(url 1)" fm "$@"; }
+# the export is node 1's records: wait until nothing is still replicating to it, or the live mesh holds more than the export did
+eventually "every node holds the same number of records" 20 same_records
 fm_url export --out "$LAB/board.jsonl" 2>"$LAB/export.err"; has "export reports what it wrote" "exported" "$(cat "$LAB/export.err")"
 mkdir -p "$LAB/restored"
 imp=$("$NEW" import --data "$LAB/restored" --node restored "$LAB/board.jsonl" 2>&1); has "import reads every record" "read [0-9]* record(s): [0-9]* added, 0 already there" "$imp"
