@@ -35,6 +35,10 @@ export AIVOICEBUS_HEALTH_WAIT=12 AIVOICEBUS_VERIFY_WAIT=5 AIVOICEBUS_WATCH_INTER
 PORT=7777
 FAILED=0
 cleanup() {
+  if [ "$FAILED" = 1 ]; then # what a failing run leaves to look at: the last flapping rollout, and what each node said last
+    [ ! -f "$LAB/ro-f.log" ] || { echo "--- the last flapping rollout:"; cat "$LAB/ro-f.log"; }
+    for d in "$LAB"/nodes/*/; do echo "--- ${d%/}/var/serve.log, last lines:"; tail -n 12 "$d/var/serve.log" 2>/dev/null; done
+  fi
   for d in "$LAB"/nodes/*/; do
     [ -f "$d/run/pid" ] && { LAB_ROOT="${d%/}" systemctl stop aivoicebus 2>/dev/null; }
   done
@@ -71,7 +75,7 @@ printf '#!/bin/sh\necho "this release is broken" >&2\nexit 1\n' >"$LAB/bins/brok
 # a release that comes up and then crashes: it serves until the lab touches $LAB/flap, then dies and the supervisor restarts it
 # (see flap_rollout). Not a life of fixed length from its start: how long a start takes depends on how busy the machine is, and
 # on a busy one the node was dead before it ever answered, or between two lives when the rollout looked at it.
-printf '#!/bin/sh\nif [ "$1" = version ]; then exec %s version; fi\n%s "$@" &\nP=$!\nwhile [ ! -e "%s" ] && kill -0 $P 2>/dev/null; do sleep 0.1; done\nrm -f "%s"\nkill $P 2>/dev/null\nwait $P 2>/dev/null\nexit 1\n' "$LAB/bins/real603" "$LAB/bins/real603" "$LAB/flap" "$LAB/flap" >"$LAB/bins/flapping"
+printf '#!/bin/sh\nif [ "$1" = version ]; then exec %s version; fi\n%s "$@" &\nP=$!\nwhile [ ! -e "%s" ] && kill -0 $P 2>/dev/null; do sleep 0.1; done\nrm -f "%s"\nkill $P 2>/dev/null\nexit 1\n' "$LAB/bins/real603" "$LAB/bins/real603" "$LAB/flap" "$LAB/flap" >"$LAB/bins/flapping"
 chmod +x "$LAB"/bins/*
 OLD="$LAB/bins/old"; NEW="$LAB/bins/new"
 echo "  built 6.0.0 and 6.0.1 and two that misbehave"
@@ -81,6 +85,12 @@ release_dir() { # release_dir <name> <version> <binary>
   cp "$3" "$d/aivoicebus-linux-amd64"; chmod +x "$d/aivoicebus-linux-amd64"
   printf '{\n  "version": "%s"\n}\n' "$2" >"$d/manifest.json"; echo lab >"$d/manifest.sig"
   echo "$d"
+}
+# on_release <n> <version>: node n runs that release and none of its peer links is down, which is what the rollout looks for
+# before it calls a node "already on" a release. Right after an install that takes a few seconds, more on a busy machine.
+on_release() {
+  local j; j=$(http "$TOKEN_FILE" "$(url "$1")/v1/health")
+  [ "$(grep -o '"version":"[^"]*"' <<<"$j" | head -1 | cut -d'"' -f4)" = "$2" ] && ! grep -q '"ok":false' <<<"$j"
 }
 # flap_rollout <release dir>: roll out the flapping release and, once the canary is soaking, make it crash, so the soak has a
 # restart to see however long the machine takes to start a node. Sets out and rc, as the plain rollouts do.
@@ -710,6 +720,7 @@ has "the lock is free again" "release lock: free" "$(lock status)"
 
 section "a resumed rollout whose canary crash-loops stops before the other nodes"
 AIVOICEBUS_BIN="$LAB/bins/flapping" deploy/install.sh --apply n1 >/dev/null 2>&1   # an interrupted run left n1 on it
+eventually "n1 is on the flapping release with its peers linked" 30 on_release 1 6.0.3
 pids=""; for i in 2 3 4 5; do pids="$pids $(node_pid $i)"; done
 flap_rollout "$REL3"
 [ $rc != 0 ] && pass "rollout exits non-zero" || fail "a crash-looping canary 'passed'"
@@ -722,6 +733,7 @@ eventually "and node 1 ends on the old release, not the bad one" 15 n1_runs 6.0.
 
 section "a resumed canary with no previous binary to go back to says so loudly"
 AIVOICEBUS_BIN="$LAB/bins/flapping" deploy/install.sh --apply n1 >/dev/null 2>&1
+eventually "n1 is on the flapping release with its peers linked" 30 on_release 1 6.0.3
 rm -f "$LAB/nodes/lab_n1/usr/local/bin/aivoicebus.prev"
 pids=""; for i in 2 3 4 5; do pids="$pids $(node_pid $i)"; done
 flap_rollout "$REL3"
