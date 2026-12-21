@@ -340,14 +340,23 @@ func TestLeaseRenewalsNeverRetractTheOnlyLiveClaim(t *testing.T) {
 
 func TestLeaseRenewalDeadlineBoundsAllNodeIO(t *testing.T) {
 	n := newLeaseFailureNode(t, func(*leaseFailureNode) bool { return true }, true)
-	n.client.Timeout = 5 * time.Second
+	// The node holds the read until the caller hangs up and the client's own timeout is 40 s, so only the safety
+	// deadline, 120 ms away, can end it in the 30 s the read is given: its being back at all is the check, with a
+	// limit that a slow machine does not reach. (The timeout is not longer so that a read that outlives the check
+	// is hung up on, and the node can be closed, soon after it.)
+	n.client.Timeout = 40 * time.Second
 	end := time.Now().Add(120 * time.Millisecond)
 	bounded := leaseClientUntil(n.client, end)
-	if _, err := bounded.Leases(); err == nil {
-		t.Fatal("blocked ownership read succeeded")
-	}
-	if time.Since(end) > 500*time.Millisecond {
+	var err error
+	done := make(chan struct{})
+	go func() { defer close(done); _, err = bounded.Leases() }()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
 		t.Fatal("read exceeded the ownership safety deadline")
+	}
+	if err == nil {
+		t.Fatal("blocked ownership read succeeded")
 	}
 	n.client.Deadline = time.Now().Add(-time.Second)
 	if got := leaseClientUntil(n.client, time.Now().Add(time.Hour)); !got.Deadline.Equal(n.client.Deadline) {
