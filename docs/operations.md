@@ -346,7 +346,9 @@ a log of its own that `/v1/health` does not count. Only then does it take the li
 (a `# removed` line keeps the node's alias and address), refresh the remaining nodes' peer lists one at
 a time, and verify: every remaining node answers with every peer link up and none to the leaving node,
 `aivoicebus selftest` through the remaining nodes goes through, they all hold whatever any of them holds,
-and `aivoicebus mesh` finds nothing wrong. The dry run reads the same things and changes nothing.
+and `aivoicebus mesh` finds nothing wrong. The dry run reads the same things and changes nothing. It works on a
+mesh whose shared token is retired too: this machine's own token reads the rest, and the shared spaces' feed,
+which a machine token may not read, is asked for with the replication token kept here.
 
 After `--apply` the node keeps running, so a machine that still lists it keeps working, but nothing pulls
 from it any more. A message, ack or retraction written to it then also reached another node (clients

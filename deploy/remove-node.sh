@@ -30,6 +30,8 @@
 # signed node list a remaining node serves; then it disables and stops the service. Its data stays on
 # the host. --gone is for a node that no longer answers at all: its records cannot be compared, so
 # anything only it held is lost; it refuses while the node answers.
+# On a mesh whose shared token is retired (deploy/node-token.sh), TOKEN_FILE is this machine's own token: it
+# reads all of the above except the shared spaces' feed, which is asked for with the replication token.
 # What it does NOT do, and prints as next steps: the signed node list (it needs the release key), the
 # machines and dashboards whose AIVOICEBUS_URL names the node, other copies of nodes.conf, network rules.
 set -euo pipefail
@@ -77,6 +79,10 @@ rest_urls() { local n ip; for n in "${REST[@]}"; do IFS=: read -r _ _ ip <<<"$n"
 # puts a file on one node, not on a quorum: they are compared record by record.
 # pairs_of <json>: the "origin seq" of every record in a shared-space answer.
 pairs_of() { grep -o '"origin":"[^"]*","seq":[0-9]*' <<<"$1" | sed 's/^"origin":"\([^"]*\)","seq":\([0-9]*\)$/\1 \2/' || true; }
+# feed <http_get|http_code> <url>: the shared spaces' feed is what one node asks of another, and a machine
+# token may not read it. Once the shared token is retired TOKEN_FILE is this machine's own, so the feed is
+# asked for with the replication token (the first line: the one every node takes).
+feed() { if shared_retired; then "$1" <(node_token_lines | head -n1) "$2"; else "$1" "$TOKEN_FILE" "$2"; fi; }
 # shares_of <ip>: "thread origin seq" for each shared-space record the node can serve (a key, or a version
 # whose chunks are all there): the threads from /v1/share/sync, what is complete from /v1/share/index.
 # Nothing for a node without shared spaces; status 1 when it does not answer.
@@ -84,8 +90,8 @@ shares_of() {
   local vv="" enc page pairs threads="" t i=0
   while [ "$i" -lt 1000 ]; do
     enc=$(awk 'NF == 2 { printf "%s%%22%s%%22%%3A%s", (n++ ? "%2C" : ""), $1, $2 }' <<<"$vv")
-    if ! page=$(http_get "$TOKEN_FILE" "http://$1:$PORT/v1/share/sync?vv=%7B$enc%7D"); then
-      [ "$(http_code "$TOKEN_FILE" "http://$1:$PORT/v1/share/sync")" = 404 ] && return 0 # a release from before shared spaces
+    if ! page=$(feed http_get "http://$1:$PORT/v1/share/sync?vv=%7B$enc%7D"); then
+      [ "$(feed http_code "http://$1:$PORT/v1/share/sync")" = 404 ] && return 0 # a release from before shared spaces
       return 1
     fi
     pairs=$(pairs_of "$page")
@@ -202,7 +208,7 @@ if [ "$MODE" = stop ]; then
   echo "   no signed node list served by a remaining node names it"
   if j=$(health "$IP"); then
     held=$(log_vector "$j") # read before the others: they only grow, so what it pulled from them is in their vectors by then
-    hs=$(shares_of "$IP" || true)
+    hs=$(shares_of "$IP") || { echo "$NAME answers, but its shared spaces cannot be compared (/v1/share/sync, /v1/share/index): not stopping it" >&2; exit 1; }
     report_extra "$(vector_missing "$(rest_top)" "$held")" "$(shares_missing "$(rest_shares)" "$hs")" || exit 1
   else
     echo "   $NAME does not answer on $IP:$PORT (stopped already?)"
@@ -339,7 +345,7 @@ done
 echo "   aivoicebus mesh: nothing wrong"
 if [ "$MODE" = remove ] && j=$(health "$IP"); then
   held=$(log_vector "$j") # read before the others, as in --stop
-  hs=$(shares_of "$IP" || true)
+  hs=$(shares_of "$IP") || { echo "$NAME is out of the mesh, but its shared spaces cannot be compared now: run $0 $NAME --stop before stopping it" >&2; exit 1; }
   report_extra "$(vector_missing "$(rest_top)" "$held")" "$(shares_missing "$(rest_shares)" "$hs")" || exit 1
 fi
 
