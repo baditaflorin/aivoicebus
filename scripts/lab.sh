@@ -68,8 +68,10 @@ build() { CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags="-s -w -X $P
 build 6.0.0 "$LAB/bins/old" && build 6.0.1 "$LAB/bins/new" && build 6.0.3 "$LAB/bins/real603" && build 6.0.5 "$LAB/bins/real605" && build 6.0.6 "$LAB/bins/real606" &&
   build 6.0.8 "$LAB/bins/real608" && build 6.0.9 "$LAB/bins/real609" && build 6.1.0 "$LAB/bins/real610" || { echo "build failed"; exit 1; }
 printf '#!/bin/sh\necho "this release is broken" >&2\nexit 1\n' >"$LAB/bins/broken"
-# a release that comes up and then keeps crashing: serves for 3s, dies, is restarted by the supervisor
-printf '#!/bin/sh\nif [ "$1" = version ]; then exec %s version; fi\n%s "$@" &\nP=$!\nsleep 3\nkill $P 2>/dev/null\nexit 1\n' "$LAB/bins/real603" "$LAB/bins/real603" >"$LAB/bins/flapping"
+# a release that comes up and then crashes: it serves until the lab touches $LAB/flap, then dies and the supervisor restarts it
+# (see flap_rollout). Not a life of fixed length from its start: how long a start takes depends on how busy the machine is, and
+# on a busy one the node was dead before it ever answered, or between two lives when the rollout looked at it.
+printf '#!/bin/sh\nif [ "$1" = version ]; then exec %s version; fi\n%s "$@" &\nP=$!\nwhile [ ! -e "%s" ] && kill -0 $P 2>/dev/null; do sleep 0.1; done\nrm -f "%s"\nkill $P 2>/dev/null\nwait $P 2>/dev/null\nexit 1\n' "$LAB/bins/real603" "$LAB/bins/real603" "$LAB/flap" "$LAB/flap" >"$LAB/bins/flapping"
 chmod +x "$LAB"/bins/*
 OLD="$LAB/bins/old"; NEW="$LAB/bins/new"
 echo "  built 6.0.0 and 6.0.1 and two that misbehave"
@@ -79,6 +81,17 @@ release_dir() { # release_dir <name> <version> <binary>
   cp "$3" "$d/aivoicebus-linux-amd64"; chmod +x "$d/aivoicebus-linux-amd64"
   printf '{\n  "version": "%s"\n}\n' "$2" >"$d/manifest.json"; echo lab >"$d/manifest.sig"
   echo "$d"
+}
+# flap_rollout <release dir>: roll out the flapping release and, once the canary is soaking, make it crash, so the soak has a
+# restart to see however long the machine takes to start a node. Sets out and rc, as the plain rollouts do.
+flap_rollout() {
+  local wr
+  rm -f "$LAB/flap"
+  deploy/rollout.sh "$1" --unsigned --apply --soak 10 --expect 6.0.3 >"$LAB/ro-f.log" 2>&1 &
+  wr=$!
+  eventually "the rollout reaches the canary's soak" 60 grep -q soaking "$LAB/ro-f.log"
+  touch "$LAB/flap"
+  wait "$wr"; rc=$?; out=$(cat "$LAB/ro-f.log")
 }
 
 # ---- the four nodes
@@ -206,7 +219,8 @@ start=$(date +%s%N)
 M=$(AIVOICEBUS_ME=lab/sender AIVOICEBUS_URL="$(url 2),$(url 1),$(url 3)" AIVOICEBUS_TOKEN="$(tok)" "$NEW" send --to lab/reader --queue "sent while node 2 is frozen" 2>&1)
 ms=$(( ($(date +%s%N) - start) / 1000000 ))
 has "a send still succeeds" "^sent " "$M"
-[ $ms -lt 4000 ] && pass "send took ${ms}ms" || fail "send took ${ms}ms"
+# the frozen node costs a send about 3s (the client's per-node timeout when it asks every node), never the 8s default timeout
+[ $ms -lt 7000 ] && pass "send took ${ms}ms" || fail "send took ${ms}ms"
 kill -CONT "$(serve_pid 2)"
 eventually "node 2 catches up after it thaws" 20 bash -c "AIVOICEBUS_ME=lab/reader AIVOICEBUS_URL='$(url 2)' AIVOICEBUS_TOKEN='$(tok)' '$NEW' inbox --all --full | grep -q 'frozen'"
 
@@ -351,7 +365,7 @@ now=""; for i in 2 3 4; do now="$now $(node_pid $i)"; done
 
 section "canary rollout: a release that crash-loops is caught by the soak"
 REL3=$(release_dir flapping 6.0.3 "$LAB/bins/flapping")
-out=$(deploy/rollout.sh "$REL3" --unsigned --apply --soak 6 --expect 6.0.3 2>&1); rc=$?
+flap_rollout "$REL3"
 [ $rc != 0 ] && pass "rollout exits non-zero" || fail "a flapping release 'succeeded'"
 has "the soak noticed the restarts" "restarted [0-9]* -> [0-9]* time" "$out"; has "and rolled the canary back" "rolled back and healthy" "$out"
 [ "$(version_of 1)" = 6.0.1 ] && pass "the canary runs 6.0.1 again" || fail "the canary runs $(version_of 1)"
@@ -697,7 +711,7 @@ has "the lock is free again" "release lock: free" "$(lock status)"
 section "a resumed rollout whose canary crash-loops stops before the other nodes"
 AIVOICEBUS_BIN="$LAB/bins/flapping" deploy/install.sh --apply n1 >/dev/null 2>&1   # an interrupted run left n1 on it
 pids=""; for i in 2 3 4 5; do pids="$pids $(node_pid $i)"; done
-out=$(deploy/rollout.sh "$REL3" --unsigned --apply --soak 6 --expect 6.0.3 2>&1); rc=$?
+flap_rollout "$REL3"
 [ $rc != 0 ] && pass "rollout exits non-zero" || fail "a crash-looping canary 'passed'"
 has "the soak saw the restarts" "restarted [0-9]* -> [0-9]* time" "$out"
 now=""; for i in 2 3 4 5; do now="$now $(node_pid $i)"; done
@@ -710,7 +724,7 @@ section "a resumed canary with no previous binary to go back to says so loudly"
 AIVOICEBUS_BIN="$LAB/bins/flapping" deploy/install.sh --apply n1 >/dev/null 2>&1
 rm -f "$LAB/nodes/lab_n1/usr/local/bin/aivoicebus.prev"
 pids=""; for i in 2 3 4 5; do pids="$pids $(node_pid $i)"; done
-out=$(deploy/rollout.sh "$REL3" --unsigned --apply --soak 6 --expect 6.0.3 2>&1); rc=$?
+flap_rollout "$REL3"
 [ $rc != 0 ] && has "rollout exits non-zero and names the problem" "CANNOT ROLL BACK n1" "$out" || fail "rollout 'succeeded' or stayed quiet (exit $rc)"
 has "saying the node is still on the bad release" "STILL ON release 6.0.3" "$out"
 now=""; for i in 2 3 4 5; do now="$now $(node_pid $i)"; done
