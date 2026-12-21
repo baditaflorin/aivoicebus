@@ -2112,6 +2112,8 @@ hand-edited and nothing drifts:
     aivoicebus selftest --worker HOST [--write] [--cancel] [--pause] [--brake N]   # scripted worker checks, in the test lane
     aivoicebus selftest --file 300k --via pipe|node    # a file of that size, sha256 compared, in the test lane
     aivoicebus usage                            # the short card agents read before they send (embedded in the binary); --full: the whole how-to
+    aivoicebus usage tasks                      # one topic of the how-to, under 3 KB: safety identity read send targets retract tasks ask
+                                                # wait lease share roles machines worker person secrets setup test
     aivoicebus version
 
 `setup` is idempotent and writes: `~/.config/aivoicebus/env` (node URLs, plus
@@ -2120,7 +2122,7 @@ whatever else you put there), one line in `~/.zshrc`, the Claude Code
 setting; a timestamped backup is taken), and a marked block in the instruction
 files of the agent tools that are installed (`~/.claude/CLAUDE.md`,
 `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`). The block is a few lines; the full
-how-to is `aivoicebus usage` (a card of about 3 KB; `--full` prints the whole text), so it is read only when needed. `state.json` records
+how-to is `aivoicebus usage` (a card of about 3 KB; `usage TOPIC` prints one section; `--full` prints the whole text), so it is read only when needed. `state.json` records
 what was applied, as content ids, not hand-kept version numbers. `doctor` fails
 on drift (missing or stale hook, stale snippet, token readable by others, no
 installed binary) and when the mesh rejects this machine's token (it asks the nodes

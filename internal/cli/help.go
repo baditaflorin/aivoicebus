@@ -91,7 +91,7 @@ var helpTopics = []struct{ name, summary string }{
 	{"schedule", "recurring tasks with no person and no cron: add NAME (--every 6h | --at 09:00) MACHINE \"...\"; the worker sends them when due"},
 	{"watch", "alert (a line, and a POST to `watch notify set URL`) when a task this machine sent waits untaken or goes silent, or a --reply-by or --until deadline passes unread or untaken; the worker runs it with --watch"},
 	{"trust-codex", "trust the Codex hooks setup installed (Codex runs new hooks only once you trust them); --check only reports"},
-	{"usage", "print the short card agents read before they send (--full: the whole how-to)"},
+	{"usage", "print the short card agents read before they send (usage TOPIC: one subject; --full: the whole how-to)"},
 	{"version", "print the version"},
 	{"completion", "print tab completion for zsh, bash or fish: commands, subcommands and flags (`aivoicebus completion zsh > \"${fpath[1]}/_aivoicebus\"`)"},
 	{"__complete", "the candidates for the last word, for the completion scripts (not for people)"},
