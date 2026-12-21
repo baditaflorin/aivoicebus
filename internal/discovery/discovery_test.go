@@ -290,45 +290,72 @@ func TestRefreshIfDueLearnsWhenStaleAndLeavesAFreshListAlone(t *testing.T) {
 	}
 }
 
-// hungMesh is nodes that accept a request and never answer it (for a bounded time, so a test
-// that fails does not hang): what a half-dead node does to a session start.
-func hungMesh(t *testing.T, n int) []string {
+// finishesWithin runs f and fails the test if it has not returned after limit. It is for "this must not wait for
+// ever" checks: the limit is generous, because what is guarded against is a wait that does not end, not a slow
+// machine, and f must not call t.Fatal.
+func finishesWithin(t *testing.T, limit time.Duration, f func()) {
 	t.Helper()
-	var urls []string
+	done := make(chan struct{})
+	go func() { defer close(done); f() }()
+	select {
+	case <-done:
+	case <-time.After(limit):
+		t.Fatalf("still running after %v", limit)
+	}
+}
+
+// hungMesh is n nodes that accept a request and never answer it: each holds the request until the caller hangs up
+// (or the test ends), which is what a half-dead node does to a session start. asked counts the requests that reached
+// the nodes.
+func hungMesh(t *testing.T, n int) (urls []string, asked *atomic.Int64) {
+	t.Helper()
+	asked = new(atomic.Int64)
+	release := make(chan struct{})
 	for i := 0; i < n; i++ {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			asked.Add(1)
 			select {
 			case <-r.Context().Done():
-			case <-time.After(5 * time.Second):
+			case <-release:
 			}
 		}))
 		t.Cleanup(srv.Close)
 		urls = append(urls, srv.URL)
 	}
-	return urls
+	t.Cleanup(func() { close(release) }) // registered after the servers' Close, so it runs before them
+	return urls, asked
 }
 
-func TestTheBudgetIsOneDeadlineForTheWholeRefreshNotPerRequest(t *testing.T) {
-	urls := hungMesh(t, 4)
+// refreshHungMesh is RefreshIfDue against n nodes that never answer.
+func refreshHungMesh(t *testing.T, n int, budget time.Duration) (asked int64) {
+	t.Helper()
+	urls, requests := hungMesh(t, n)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("AIVOICEBUS_URL", strings.Join(urls, ","))
 	t.Setenv("AIVOICEBUS_TOKEN", "tok")
-	start := time.Now()
-	RefreshIfDue(nil, time.Now(), 200*time.Millisecond) // four nodes x two files, each hanging
-	if d := time.Since(start); d > 700*time.Millisecond {
-		t.Errorf("the refresh must end at its budget across all nodes, took %s", d)
+	// back at all: nothing but the budget can end a request to a node that never answers
+	finishesWithin(t, 30*time.Second, func() { RefreshIfDue(nil, time.Now(), budget) })
+	return requests.Load()
+}
+
+// The budget is one deadline for the whole refresh, not one per request: the first request to a node that never
+// answers takes all of it, so the nodes after it are not asked, and four nodes of two files each cost one budget,
+// not eight. Counting what reached the nodes says that without a clock; a refresh that gave each request its own
+// budget would have asked every node.
+func TestTheBudgetIsOneDeadlineForTheWholeRefreshNotPerRequest(t *testing.T) {
+	if asked := refreshHungMesh(t, 4, 200*time.Millisecond); asked > 1 {
+		t.Errorf("the budget was spent on the first node that never answered, but %d requests were made", asked)
 	}
 }
 
+// A session start must not be noticed: the budget it gives the refresh is under a second (a number, not a
+// measurement), and a refresh with that budget does not go on to the nodes after a first that never answers.
 func TestTheStartBudgetIsShortEnoughNotToBeNoticed(t *testing.T) {
-	urls := hungMesh(t, 2)
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("AIVOICEBUS_URL", strings.Join(urls, ","))
-	t.Setenv("AIVOICEBUS_TOKEN", "tok")
-	start := time.Now()
-	RefreshIfDue(nil, time.Now(), StartBudget)
-	if d := time.Since(start); d > time.Second {
-		t.Errorf("a session start with hung nodes took %s", d)
+	if StartBudget > time.Second {
+		t.Errorf("a session start may spend %v on learning the node list", StartBudget)
+	}
+	if asked := refreshHungMesh(t, 2, StartBudget); asked > 1 {
+		t.Errorf("a session start with hung nodes made %d requests", asked)
 	}
 }
 
@@ -349,14 +376,14 @@ func TestAnUnwritableConfigDirMeansNoAttemptRatherThanOneAtEveryStart(t *testing
 	}
 }
 
+// The Timeout of an hour would let a request to a node that never answers wait for that hour; only the deadline,
+// 150 ms away, can end it, so the call being back at all is the deadline cutting it.
 func TestAClientDeadlineBoundsARequestThatTheTimeoutWouldAllow(t *testing.T) {
-	urls := hungMesh(t, 1)
-	c := &client.Client{URLs: urls, Token: "tok", Timeout: 5 * time.Second, Deadline: time.Now().Add(150 * time.Millisecond)}
-	start := time.Now()
-	if _, err := c.FetchRelease("nodes.json", 1<<10); err == nil {
+	urls, _ := hungMesh(t, 1)
+	c := &client.Client{URLs: urls, Token: "tok", Timeout: time.Hour, Deadline: time.Now().Add(150 * time.Millisecond)}
+	var err error
+	finishesWithin(t, 30*time.Second, func() { _, err = c.FetchRelease("nodes.json", 1<<10) })
+	if err == nil {
 		t.Fatal("a hung node cannot answer")
-	}
-	if d := time.Since(start); d > time.Second {
-		t.Errorf("the deadline did not cut the request: %s", d)
 	}
 }
