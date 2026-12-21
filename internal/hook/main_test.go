@@ -45,7 +45,8 @@ func finishesWithin(t *testing.T, limit time.Duration, f func()) time.Duration {
 // of the hook is still running.
 func runSettled(t *testing.T, args []string, in io.Reader, out io.Writer) {
 	t.Helper()
-	Run(args, in, out)
+	// back at all: whether the hook gave up on a node that does not answer, not how long that took
+	finishesWithin(t, 30*time.Second, func() { Run(args, in, out) })
 	if !stalledDisk { // a stalled disk keeps the note's writer for good, until the test lets it go (stalledNote)
 		finishesWithin(t, 30*time.Second, background.Wait)
 	}

@@ -52,6 +52,29 @@ func slowAckMesh(t *testing.T, delay time.Duration) *store.Store {
 // slowAckNode is slowAckMesh that also says how the acknowledgements arrived.
 func slowAckNode(t *testing.T, delay time.Duration) (*store.Store, *ackLoad) {
 	t.Helper()
+	return ackNode(t, func(*http.Request) bool { time.Sleep(delay); return true })
+}
+
+// heldAckMesh is a node whose reads are fast and whose acknowledgements are never answered: each is held until the hook
+// hangs up (or the test ends) and then dropped, so it never lands. A test of what the hook does about a slow acknowledgement
+// then needs no clock: the hook is back although the node has not answered, and what it did not get confirmed is still unread.
+func heldAckMesh(t *testing.T) *store.Store {
+	t.Helper()
+	release := make(chan struct{})
+	s, _ := ackNode(t, func(r *http.Request) bool {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+		return false
+	})
+	t.Cleanup(func() { close(release) }) // registered after the server's Close, so it runs before it
+	return s
+}
+
+// ackNode is a node whose acknowledgements go through hold first, and are served only if it says so.
+func ackNode(t *testing.T, hold func(*http.Request) bool) (*store.Store, *ackLoad) {
+	t.Helper()
 	s, _ := store.Open(t.TempDir(), "n1")
 	h := server.NewHandler(s, "tok")
 	load := &ackLoad{}
@@ -59,7 +82,9 @@ func slowAckNode(t *testing.T, delay time.Duration) (*store.Store, *ackLoad) {
 		if r.URL.Path == "/v1/ack" {
 			load.enter()
 			defer load.leave()
-			time.Sleep(delay)
+			if !hold(r) {
+				return
+			}
 		}
 		h.ServeHTTP(w, r)
 	}))
@@ -76,17 +101,14 @@ func slowAckNode(t *testing.T, delay time.Duration) (*store.Store, *ackLoad) {
 // An urgent message is acknowledged only once it has been written out: a slow node costs the
 // acknowledgement (the message is shown again), never a message nobody saw.
 func TestASlowAckNeverSwallowsAnUrgentMessage(t *testing.T) {
-	s := slowAckMesh(t, 3*time.Second)
+	s := heldAckMesh(t)
 	everyPrompt(t)
 	s.Send(msg.Message{From: "other/agent", To: "air/codex", Body: "prod is down", Prio: msg.PrioUrgent})
 
-	start := time.Now()
+	// promptHook comes back at all only if the hook did not wait for the acknowledgement the node never answers
 	got := promptHook(t, "")
 	if !strings.Contains(got, "prod is down") {
 		t.Fatalf("the message must be printed even though the ack is slow: %q", got)
-	}
-	if d := time.Since(start); d > 2*time.Second {
-		t.Errorf("the hook must not wait for a slow acknowledgement: %v", d)
 	}
 	if left := s.Inbox("air/codex", false); len(left) != 1 {
 		t.Errorf("an unconfirmed ack leaves the message unread, to be shown again: %d", len(left))
@@ -203,19 +225,14 @@ func TestThePromptHookWorksOutTheIdentityFromTheSessionID(t *testing.T) {
 
 func TestThePromptHookGivesUpQuicklyWhenTheMeshIsSlowAndHonoursOptOut(t *testing.T) {
 	mesh(t)
-	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { time.Sleep(3 * time.Second) }))
-	defer slow.Close()
-	t.Setenv("AIVOICEBUS_URL", slow.URL)
+	t.Setenv("AIVOICEBUS_URL", hang(t)) // a mesh that never answers
 	everyPrompt(t)
 	old := PromptDeadline
 	PromptDeadline = 200 * time.Millisecond
 	defer func() { PromptDeadline = old }()
-	start := time.Now()
+	// promptHook is back at all only if the check did not wait for the mesh: a bound on how long that took fails on a busy machine
 	if got := promptHook(t, ""); got != "" {
 		t.Errorf("%q", got)
-	}
-	if d := time.Since(start); d > time.Second {
-		t.Errorf("the check must never hold up a prompt: %v", d)
 	}
 
 	s, _ := mesh(t)

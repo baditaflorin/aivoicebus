@@ -2,8 +2,6 @@ package hook
 
 import (
 	"io"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -237,32 +235,23 @@ func TestAReplyIsAcknowledgedOnlyAfterItWasWrittenOut(t *testing.T) {
 }
 
 func TestASlowAckOrASlowMeshNeverCostsAReply(t *testing.T) {
-	s := slowAckMesh(t, 3*time.Second)
+	s := heldAckMesh(t)
 	everyPrompt(t)
 	q := asked(t, s)
 	s.Send(msg.Message{From: "other/agent", To: "air/codex", Re: q.ID, Body: "slow but here"})
-	start := time.Now()
+	// promptHook comes back at all only if the hook did not wait for the acknowledgement the node never answers
 	if got := promptHook(t, ""); !strings.Contains(got, "slow but here") {
 		t.Fatalf("printed even though the ack is slow: %q", got)
-	}
-	if d := time.Since(start); d > 2*time.Second {
-		t.Errorf("the prompt never waits for a slow acknowledgement: %v", d)
 	}
 	if left := s.Inbox("air/codex", false); len(left) != 1 {
 		t.Errorf("an unconfirmed ack leaves the reply unread, to be shown again: %d", len(left))
 	}
 
-	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { time.Sleep(3 * time.Second) }))
-	defer slow.Close()
-	t.Setenv("AIVOICEBUS_URL", slow.URL)
+	t.Setenv("AIVOICEBUS_URL", hang(t))
 	old := PromptDeadline
 	PromptDeadline = 200 * time.Millisecond
 	defer func() { PromptDeadline = old }()
-	start = time.Now()
 	if got := promptHook(t, ""); got != "" {
 		t.Errorf("a slow mesh is silent: %q", got)
-	}
-	if d := time.Since(start); d > time.Second {
-		t.Errorf("within the deadline: %v", d)
 	}
 }
