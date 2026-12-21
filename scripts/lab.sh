@@ -35,8 +35,8 @@ export AIVOICEBUS_HEALTH_WAIT=12 AIVOICEBUS_VERIFY_WAIT=5 AIVOICEBUS_WATCH_INTER
 PORT=7777
 FAILED=0
 cleanup() {
-  if [ "$FAILED" = 1 ]; then # what a failing run leaves to look at: the last flapping rollout, and what each node said last
-    [ ! -f "$LAB/ro-f.log" ] || { echo "--- the last flapping rollout:"; cat "$LAB/ro-f.log"; }
+  if [ "$FAILED" = 1 ]; then # what a failing run leaves to look at: the flapping rollouts, and what each node said last
+    for f in "$LAB"/ro-f*.log; do [ ! -f "$f" ] || { echo "--- ${f##*/}, a flapping rollout:"; cat "$f"; }; done
     for d in "$LAB"/nodes/*/; do echo "--- ${d%/}/var/serve.log, last lines:"; tail -n 12 "$d/var/serve.log" 2>/dev/null; done
   fi
   for d in "$LAB"/nodes/*/; do
@@ -93,15 +93,18 @@ on_release() {
   [ "$(grep -o '"version":"[^"]*"' <<<"$j" | head -1 | cut -d'"' -f4)" = "$2" ] && ! grep -q '"ok":false' <<<"$j"
 }
 # flap_rollout <release dir>: roll out the flapping release and, once the canary is soaking, make it crash, so the soak has a
-# restart to see however long the machine takes to start a node. Sets out and rc, as the plain rollouts do.
+# restart to see however long the machine takes to start a node. Sets out and rc, as the plain rollouts do. Each call has a log
+# of its own: waiting for "soaking" in a log an earlier call left would find it at once, and the crash would come before the rollout.
+FLAPS=0
 flap_rollout() {
-  local wr
+  local wr log
+  FLAPS=$((FLAPS + 1)); log="$LAB/ro-f$FLAPS.log"
   rm -f "$LAB/flap"
-  deploy/rollout.sh "$1" --unsigned --apply --soak 10 --expect 6.0.3 >"$LAB/ro-f.log" 2>&1 &
+  deploy/rollout.sh "$1" --unsigned --apply --soak 10 --expect 6.0.3 >"$log" 2>&1 &
   wr=$!
-  eventually "the rollout reaches the canary's soak" 60 grep -q soaking "$LAB/ro-f.log"
+  eventually "the rollout reaches the canary's soak" 60 grep -q soaking "$log"
   touch "$LAB/flap"
-  wait "$wr"; rc=$?; out=$(cat "$LAB/ro-f.log")
+  wait "$wr"; rc=$?; out=$(cat "$log")
 }
 
 # ---- the four nodes
