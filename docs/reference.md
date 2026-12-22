@@ -1012,6 +1012,15 @@ says. It also reports a deadline (below) that passed with nobody having read the
 with `--watch 15m` (`worker install --agent codex --watch 15m`), so a machine that runs a worker
 needs nothing else.
 
+**The scorecard.** `aivoicebus stats [--since 7d] [--json]` is what a change to this program is meant to move. Of
+the tasks sent to agents since then (every machine's, as the node that has seen most of them counts; a task for the
+person, a test and a probe are left out): how many a session took, how many were closed (someone other than the
+sender replied, ended the conversation or set it `done`), how many of those had no person anywhere in the
+conversation (no message from or to `<machine>/human`, no approval request, nothing the person settled), how many
+nobody took in 30 minutes, and how long from sending to taking (half, and nine in ten). From this machine's own log:
+the characters each session was given. And how many of the configured nodes answer. A node gives counts only, no
+ids, names or text; nodes from before this say so, and the rest still shows.
+
 **What it costs.** `aivoicebus tokens [--since 24h] [--json]` says what aivoicebus cost on this
 machine: per session, the context it put in (the hooks' output, MCP tool results, and the read
 commands an agent ran: `inbox`, `wait`, `thread` and the like), as characters and an estimate of

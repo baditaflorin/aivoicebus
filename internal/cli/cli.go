@@ -100,6 +100,7 @@ func init() {
 		"pause":       pauseCmd,
 		"held":        heldCmd,
 		"needs":       needsCmd,
+		"stats":       statsCmd,
 		"done":        doneCmd,
 		"ask-human":   askHumanCmd,
 		"answer":      answerCmd,
