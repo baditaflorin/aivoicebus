@@ -962,6 +962,57 @@ eventually "restored new unit again expands the preserved On value" 15 retention
 AIVOICEBUS_NODE_LEASE_RETENTION_ARGS='' AIVOICEBUS_BIN="$NEW" deploy/install.sh --apply n1 >/dev/null 2>&1
 ok "explicit empty args return to Off" retention_mode off
 
+section "an install takes nothing from a node: its observer token, its own-address firewall, the way it is run"
+# The binary a node already runs, so these installs change no version for the sections after them.
+runs() { cp "$LAB/nodes/lab_n$1/usr/local/bin/aivoicebus" "$LAB/bins/runs-n$1" && echo "$LAB/bins/runs-n$1"; }
+N2="$LAB/nodes/lab_n2"
+obs_kept() { [ -s "$N2/etc/aivoicebus/observer-token" ] && [ -f "$N2/etc/systemd/system/aivoicebus.service.d/observer.conf" ] && grep -q '^OBSERVER_ARGS=--observer' "$N2/etc/aivoicebus/node.env"; }
+obs_answers() { [ "$(code "$OBS" "$(url 2)/v1/health")" = "$1" ]; }
+B=$(runs 2)
+out=$(AIVOICEBUS_OBSERVER_TOKEN_FILE="$LAB/no-observer" AIVOICEBUS_BIN="$B" deploy/install.sh --apply n2 2>&1); rc=$?
+[ $rc = 0 ] && obs_kept && pass "an install from a machine without the observer token keeps the node's" || fail "observer setup lost (exit $rc): $out"
+eventually "and the node still takes it" 15 obs_answers 200
+out=$(AIVOICEBUS_NODE_OBSERVER=no deploy/install.sh --apply n2 2>&1); [ $? = 2 ] && pass "install.sh refuses another value of AIVOICEBUS_NODE_OBSERVER" || fail "install.sh took AIVOICEBUS_NODE_OBSERVER=no: $out"
+out=$(AIVOICEBUS_NODE_OBSERVER=0 AIVOICEBUS_BIN="$B" deploy/install.sh --apply n2 2>&1); rc=$?
+[ $rc = 0 ] && [ ! -e "$N2/etc/aivoicebus/observer-token" ] && [ ! -e "$N2/etc/systemd/system/aivoicebus.service.d/observer.conf" ] && pass "AIVOICEBUS_NODE_OBSERVER=0 removes it" || fail "observer removal (exit $rc): $out"
+eventually "and the node refuses it" 15 obs_answers 401
+deploy/install.sh --apply --tokens-only n2 >/dev/null 2>&1
+[ ! -e "$N2/etc/aivoicebus/observer-token" ] && pass "a tokens-only run does not put it back" || fail "tokens-only installed the observer token"
+AIVOICEBUS_BIN="$B" deploy/install.sh --apply n2 >/dev/null 2>&1
+eventually "a full install from the machine that has it puts it back" 15 obs_answers 200
+
+touch "$N2/drop-self"
+out=$(AIVOICEBUS_BIN="$B" deploy/install.sh --apply n2 2>&1); rc=$?
+[ $rc = 0 ] && has "a node whose firewall drops its own address is still found healthy" "cannot reach its own address" "$out" || fail "own-address drop read as a failure (exit $rc): $out"
+out=$(AIVOICEBUS_BIN="$LAB/bins/broken" deploy/install.sh --apply n2 2>&1); rc=$?
+[ $rc != 0 ] && has "and a release that does not come up there is still reported" "NOT healthy" "$out" || fail "broken release passed behind the firewall (exit $rc): $out"
+AIVOICEBUS_BIN="$B" deploy/install.sh --apply n2 >/dev/null 2>&1
+DROPREL=$(release_dir dropped 6.2.0 "$LAB/bins/broken")
+out=$(deploy/rollout.sh "$DROPREL" --unsigned --apply --canary n2 --soak 1 2>&1); rc=$?
+[ $rc != 0 ] && has "a rollout rolls such a node back and sees that it is up again" "rolled back and healthy" "$out" || fail "rollback behind the firewall (exit $rc): $out"
+rm -f "$N2/drop-self"
+
+# n4 run another way: its unit is stopped and something else serves its address.
+B=$(runs 4)
+nodectl 4 stop
+"$B" serve --node n4 --addr "127.0.0.14:$PORT" --data "$LAB/run-another-way" --token-file "$TOKEN_FILE" >"$LAB/run-another-way.log" 2>&1 &
+OTHER=$!
+eventually "something else serves n4's address" 15 curl -fsS "http://127.0.0.14:$PORT/healthz"
+n4_files() { sha256sum "$LAB/nodes/lab_n4/etc/aivoicebus/node.env" "$LAB/nodes/lab_n4/etc/aivoicebus/token" "$LAB/nodes/lab_n4/usr/local/bin/aivoicebus" "$LAB/nodes/lab_n4/etc/systemd/system/aivoicebus.service"; }
+before=$(n4_files)
+out=$(AIVOICEBUS_BIN="$B" deploy/install.sh --apply n4 2>&1); rc=$?
+[ $rc = 3 ] && has "install.sh leaves a node run another way alone, and says so" "run another way" "$out" || fail "install.sh on a node run another way (exit $rc): $out"
+[ "$(n4_files)" = "$before" ] && pass "and changes nothing on it" || fail "install.sh changed a node run another way"
+kill "$OTHER" 2>/dev/null; wait "$OTHER" 2>/dev/null
+nodectl 4 start
+eventually "n4 is back under its unit" 15 curl -fsS "http://127.0.0.14:$PORT/healthz"
+
+out=$(deploy/rollout.sh "$REL10" --unsigned --skip nobody 2>&1); [ $? != 0 ] && has "rollout.sh --skip refuses a node that is not there" "no node named nobody" "$out" || fail "--skip nobody: $out"
+v1=$(version_of 1)
+out=$(deploy/rollout.sh "$REL10" --unsigned --apply --skip n1 --soak 1 2>&1); rc=$?
+[ $rc = 0 ] && has "rollout.sh --skip leaves a node out and names it" "n1: left as it is" "$out" || fail "rollout --skip (exit $rc): $out"
+[ "$(version_of 1)" = "$v1" ] && lacks "and never installs on it" "== n1" "$out" || fail "the skipped node changed: $v1 -> $(version_of 1)"
+
 section "removing a node, checked while the shared token is still in use"
 rmn() { AIVOICEBUS_HOST=labdeploy AIVOICEBUS_VERIFY_BIN="$NEW" deploy/remove-node.sh "$@" 2>&1; }
 out=$(rmn n5); rc=$?
