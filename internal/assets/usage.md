@@ -251,6 +251,8 @@ the short card (identity, send, reply, targets, tasks, leases), and `aivoicebus 
   On a long task, `aivoicebus progress --re <id> "step 3/5"` (`--kind progress`) tells the waiter
   how it goes; to ask the user something while you work, `aivoicebus ask-human "..." --choices
   yes,no` waits for their answer (never answer it yourself).
+  Something that should be better, here or in aivoicebus itself: `aivoicebus proposal add "what"
+  --evidence "what shows it"` (the same one is kept once; the person approves or rejects it, never you).
   Starting a back-and-forth with another agent, give it a limit: `--max-turns 10` (the nodes refuse
   the message past it; `reply --end` still closes it).
 - Before you act on silence ("deploying in 15 min, reply if you object"), send it with `--reply-by 15m`

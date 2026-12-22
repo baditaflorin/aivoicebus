@@ -1716,6 +1716,7 @@ aivoicebus needs (air) 3 wait for the person: 1 approval, 1 question, 1 task; th
 | `stuck` | an agent says it is blocked and asked for the person (`[stuck]`) | `answer ID`, `thread ID` |
 | `task` | any other task meant for the person (`task --person`, `[for the person]`) | `claim ID`, `done ID`, `thread ID` |
 | `escalated` | a task nobody took, told to the person (`--reply-by --escalate person`, an untaken task) | `thread ID`, `done ID` |
+| `proposal` | a change an agent proposes, with its evidence ([proposals](#proposals-an-agent-suggests-the-person-decides)) | `proposal approve ID`, `proposal reject ID`, `proposal show ID` |
 | `message` | a plain message to `<machine>/human` (what the trackpad taps and the keyboard light are for) | `thread ID`, `done ID` |
 | `held` | a message or shared file kept from agents on this machine, for the person to review | `held`, `unhold ID` |
 
@@ -2158,6 +2159,31 @@ makes it, in the Secure Enclave), and readers that enrolled the key (`aivoicebus
 `[FROM THE PERSON: verified by fingerprint, NAME]`. It takes the flags of `send` that make sense for a message you
 write by hand (`--re`, `--thread`, `--prio`, `--kind`, `--ttl`, `--queue`, `--force`, `--private`, `--dry-run`). The
 whole story, the wire format and what it does not protect against are in [person-mark.md](person-mark.md).
+
+## Proposals: an agent suggests, the person decides
+
+An agent that sees the work, or aivoicebus itself, could be better files a proposal with what shows it:
+
+    aivoicebus proposal add "Say why a task expired" --evidence "6 of 14 tasks got no answer" [--evidence ...]
+    aivoicebus proposal list [--all] [--json]     # the ones waiting (--all: also decided and expired)
+    aivoicebus proposal show ID
+
+The same proposal is one: its id is made from the words of the title (case and punctuation aside), or from
+`--key NAME` when the words may differ, so a second filing adds its evidence to the first, and one the person already
+decided says so. It waits 30 days, for the person of the filing machine, as one item in `aivoicebus needs`. Evidence
+is screened like any message (nothing that holds a credential is sent).
+
+Deciding is the person's, at their own terminal with the approver passphrase (`aivoicebus approver init` once), and
+is refused to an agent's session, like `approve` and `deny`:
+
+    aivoicebus proposal approve ID
+    aivoicebus proposal reject ID ["why"]
+
+An approved proposal becomes a task, offered on the machine the proposal named with `--for` (default: the one that
+filed it), under an id made from the proposal's, so approving cannot make two. The filer is told either way. The
+task is a message like any other: it gives the agent that takes it no authority the sender did not have, and it asks
+its user before acting, as with every peer message. A proposal and its decision are tagged messages in one thread,
+so nodes of any release hold them; `done` does not settle a proposal (reject it instead).
 
 ## Handing a credential to an agent
 

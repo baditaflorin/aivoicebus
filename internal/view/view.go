@@ -629,7 +629,7 @@ func PersonLine(m msg.Message) string {
 	room := PersonLineRunes - utf8.RuneCountInString(head) - utf8.RuneCountInString(tail)
 	line, _, _ := strings.Cut(strings.TrimSpace(m.Body), "\n")
 	if !strings.HasPrefix(line, msg.TokenHandTag) && !strings.HasPrefix(line, msg.ApprovalTag) && sealedText(m) == m.Body && room >= personMinSummary+4 {
-		for _, t := range []string{msg.PersonTag, msg.AskPrefix, msg.StuckPrefix} {
+		for _, t := range []string{msg.PersonTag, msg.AskPrefix, msg.StuckPrefix, msg.ProposalTag} {
 			line = strings.TrimPrefix(line, t)
 		}
 		if q := OneLine(Sanitise(line), room-4); q != "" { // room less the quotes, the space and an ellipsis
@@ -656,6 +656,8 @@ func personKind(m msg.Message) string {
 		return "question"
 	case msg.IsStuck(line):
 		return "stuck agent"
+	case msg.IsProposal(m):
+		return "proposal"
 	case m.Kind == msg.KindTask:
 		return "task"
 	}

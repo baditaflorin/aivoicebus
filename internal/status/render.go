@@ -325,9 +325,10 @@ func orDash(v string) string {
 // counts is how many of each kind wait for the person.
 func (p *Person) counts() map[string]int {
 	return map[string]int{needs.KindApproval: len(p.Approvals), needs.KindQuestion: len(p.Questions), needs.KindStuck: len(p.Stuck),
-		needs.KindToken: p.tokens, needs.KindTask: len(p.Tasks) - p.tokens, needs.KindEscalated: len(p.Escalated), needs.KindMessage: len(p.Messages)}
+		needs.KindToken: p.tokens, needs.KindTask: len(p.Tasks) - p.tokens, needs.KindEscalated: len(p.Escalated), needs.KindMessage: len(p.Messages),
+		needs.KindProposal: len(p.Proposals)}
 }
 
 func (p *Person) total() int {
-	return len(p.Questions) + len(p.Approvals) + len(p.Stuck) + len(p.Tasks) + len(p.Escalated) + len(p.Messages)
+	return len(p.Questions) + len(p.Approvals) + len(p.Stuck) + len(p.Tasks) + len(p.Escalated) + len(p.Messages) + len(p.Proposals)
 }

@@ -73,6 +73,7 @@ var helpTopics = []struct{ name, summary string }{
 	{"ask-human", "ask this machine's person a question and wait: they answer on the phone (choice buttons) or with `aivoicebus answer`"},
 	{"needs", "everything that waits for the person, oldest first: age, machine, sender, kind, a safe one-line subject and the exact command to type (printed, never run); --all-machines, --within, --count, --check, --json"},
 	{"answer", "the person's side of ask-human and stuck: list the open questions and blocked agents, or answer one (in a terminal)"},
+	{"proposal", "propose a change, with its evidence (`proposal add \"...\" --evidence ...`), and list them; the same proposal is one; the person approves (it becomes a task) or rejects it at their terminal"},
 	{"state", "a conversation's handshake, seen by both sides: state ID ready \"note\" moves it (offered, taken, ready, doing, done, stuck, declined), --wait-state ready 10m waits for it"},
 	{"progress", "say how a task goes, to whoever waits on it: progress --re ID \"step 3/5\" (waits show it and go on)"},
 	{"stuck", "say you are blocked instead of going silent: stuck \"blocked on X\" [--re ID] [--need person|peer|TOOL]; the task's sender and your person (or a listening peer) are told"},
