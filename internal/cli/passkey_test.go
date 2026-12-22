@@ -85,6 +85,9 @@ func TestAQuestionIsTakenBackAtTheComputer(t *testing.T) {
 		t.Fatal(code, out, e)
 	}
 	list := `{"0123456789abcdef":{"session":"s","title":"Palette","ask":"Blue or green?","at":"` + time.Now().UTC().Format(time.RFC3339) + `"}}`
+	if err := os.MkdirAll(config.Dir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(config.Dir(), "person-questions.json"), []byte(list), 0o600); err != nil {
 		t.Fatal(err)
 	}
