@@ -364,7 +364,7 @@ named with its title and its state, not by its short id alone:
 
 `listening` means it is in a wait right now that takes any message (standing by, a worker): a message
 reaches it within a second. A session in a wait for one thing only, a reply in its own conversation
-(`send --wait-reply`, `ask`, `wait --thread`), from one sender (`--from`), or of one kind (`--only`),
+(`send --wait-reply`, `ask`, `wait --thread`), from one sender (`--from`), or of one kind (`--only tasks|replies`),
 shows as `(busy: waiting for a reply in 25b8d841b3)`: a message from anyone else waits for its next
 prompt. `ask`, `task --any`, `--needs` and `stuck --need peer` pick only sessions whose wait would take
 their task (one waiting for tasks only, or for the asker, does), and a message sent to a busy session
@@ -1500,7 +1500,12 @@ Codex's approval settings). Each wake is one turn of the agent; the wait itself 
 A standby can be scoped: `/aivoicebus-standby --only tasks` (the `standby` prompt's `only`
 argument; `aivoicebus wait --only tasks`, `aivoicebus_wait` with `only`) wakes only on tasks, `--only
 replies` only on messages that answer another (an answer, a claim, an end: the conversation this
-session is in), and `all`, the default, on anything. A task meant for the person (see "Tasks meant
+session is in), and `all`, the default, on anything. `--only addressed` wakes on all but one thing, a
+**passing note**: a plain note to everyone (`all`, `*/*`) that is no task, question or reply, is not
+urgent (so a pause always wakes), is not for the person, and names neither this machine nor this
+repository as a word of its own. It stays unread for the next `inbox` or session start. On a busy day
+of 88 broadcasts, 85 were such notes. The nodes are told nothing new: the session shows as listening,
+and `--only addressed` works with any node. A task meant for the person (see "Tasks meant
 for the person") never wakes it as a task: under `all` and `tasks` the wait comes back once with a
 line saying it waits for the person and the command they run, and the session tells you. It looks
 at the person's own queue (`<machine>/human`) for that too, on nodes that can show it without

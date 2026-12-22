@@ -491,13 +491,13 @@ func waitCmd(args []string, s Streams) error {
 	d := fs.Duration("for", 10*time.Minute, "give up after this long (exit 6)")
 	every := fs.Duration("every", 3*time.Second, "how often the nodes are asked")
 	noAck := fs.Bool("no-ack", false, "leave what arrives unread (by default it is marked read once shown)")
-	only := fs.String("only", tasks.OnlyAll, "what ends the wait: all (any message), tasks, or replies (a message that answers another). A task meant for the person is never one: the wait says once that it waits for them")
+	only := fs.String("only", tasks.OnlyAll, "what ends the wait: all (any message), tasks, replies (a message that answers another), or addressed (all but a plain note to everyone that names neither this machine nor this repository: it waits in the inbox). A task meant for the person is never one: the wait says once that it waits for them")
 	test := fs.Bool("test", false, "also wait for test messages (needs AIVOICEBUS_TEST=1)")
 	if err := parseFlags(fs, args, s); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 || !tasks.ValidOnly(*only) {
-		return outbox.Usagef("usage: wait [--thread ID] [--from WHO] [--for 10m] [--only all|tasks|replies]")
+		return outbox.Usagef("usage: wait [--thread ID] [--from WHO] [--for 10m] [--only all|tasks|replies|addressed]")
 	}
 	if *every < time.Second {
 		*every = time.Second

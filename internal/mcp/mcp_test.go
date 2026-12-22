@@ -849,7 +849,7 @@ func TestWaitToolSaysOnceThatATaskWaitsForThePersonAndOnlyScopesIt(t *testing.T)
 	if text, _ := s.call("aivoicebus_wait", map[string]any{"seconds": 5, "only": "tasks"}); !strings.Contains(text, task.ID) || strings.Contains(text, "build is green") {
 		t.Errorf("only tasks: %q", text)
 	}
-	if text, isErr := s.call("aivoicebus_wait", map[string]any{"only": "everything"}); !isErr || !strings.Contains(text, "`all`, `tasks` or `replies`") {
+	if text, isErr := s.call("aivoicebus_wait", map[string]any{"only": "everything"}); !isErr || !strings.Contains(text, "`all`, `tasks`, `replies` or `addressed`") {
 		t.Errorf("a bad only: %v %q", isErr, text)
 	}
 }

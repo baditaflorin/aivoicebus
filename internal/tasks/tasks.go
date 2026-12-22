@@ -158,10 +158,15 @@ const (
 	OnlyAll     = "all"
 	OnlyTasks   = msg.WaitOnlyTasks
 	OnlyReplies = msg.WaitOnlyReplies
+	// OnlyAddressed is every message but a plain note to everyone that names neither this machine
+	// nor this repository (PassingNote): that one waits in the inbox.
+	OnlyAddressed = "addressed"
 )
 
 // ValidOnly reports whether o is one of the Only words ("" is all).
-func ValidOnly(o string) bool { return o == "" || o == OnlyAll || o == OnlyTasks || o == OnlyReplies }
+func ValidOnly(o string) bool {
+	return o == "" || o == OnlyAll || o == OnlyTasks || o == OnlyReplies || o == OnlyAddressed
+}
 
 // Filter says which arriving messages end a wait. With Progress set, a claim (someone took the
 // task) does not end it: it is reported through Progress and marked read, and the wait goes on
@@ -179,16 +184,21 @@ type Filter struct {
 	Person       func(msg.Message) bool
 	// Stop, when set, picks claims and progress messages that end the wait like an answer instead
 	// of going to Progress (a wait for a conversation state stops on a state message).
-	Stop func(msg.Message) bool
+	Stop  func(msg.Message) bool
+	names []string // what names the waiting session, its machine and repository: set by Wait
 }
 
 // Match reports whether m is what the wait is for.
-func (f Filter) Match(m msg.Message) bool { return f.Scope().Accepts(m) }
+func (f Filter) Match(m msg.Message) bool {
+	return f.Scope().Accepts(m) && (f.Only != OnlyAddressed || !PassingNote(m, f.names))
+}
 
-// Scope is what the wait accepts, as a held read tells the node (msg.FeatureWaitScope).
+// Scope is what the wait accepts, as a held read tells the node (msg.FeatureWaitScope). A wait
+// that lets passing notes by is told as one that takes anything: the session listens for whatever
+// is meant for it, and no node needs to know the difference.
 func (f Filter) Scope() msg.WaitScope {
 	w := msg.WaitScope{Thread: f.Thread, From: f.From, Only: f.Only}
-	if w.Only == OnlyAll {
+	if w.Only == OnlyAll || w.Only == OnlyAddressed {
 		w.Only = ""
 	}
 	return w
@@ -204,6 +214,7 @@ func Wait(ctx context.Context, c *client.Client, me string, f Filter, d, every t
 	ctx, cancel := context.WithTimeout(ctx, d)
 	defer cancel()
 	deadline, _ := ctx.Deadline()
+	f.names = []string{msg.HostOf(me), c.Labels["host"], c.Labels["repo"]}
 	// A node that holds reads open (msg.FeatureInboxWait) answers as soon as something arrives;
 	// with an older one this asks every `every`.
 	held, peek := false, false

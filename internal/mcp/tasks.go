@@ -164,7 +164,7 @@ var waitTool = tool{
 	schema: obj(nil, map[string]any{
 		"thread":  str("only a message in this thread"),
 		"from":    str("only a message from this session, tool (host/tool) or machine (host)"),
-		"only":    map[string]any{"type": "string", "enum": []string{tasks.OnlyAll, tasks.OnlyTasks, tasks.OnlyReplies}, "description": "what ends the wait: all (default), tasks, or replies (a message that answers another)"},
+		"only":    map[string]any{"type": "string", "enum": []string{tasks.OnlyAll, tasks.OnlyTasks, tasks.OnlyReplies, tasks.OnlyAddressed}, "description": "what ends the wait: all (default), tasks, replies (a message that answers another), or addressed (all but a plain note to everyone that names neither this machine nor this repository)"},
 		"seconds": map[string]any{"type": "integer", "description": fmt.Sprintf("give up after this many seconds (default 120, at most %d)", maxWaitSeconds)},
 	}),
 	run: func(s *Server, raw json.RawMessage) (string, error) {
@@ -176,7 +176,7 @@ var waitTool = tool{
 			return "", err
 		}
 		if !tasks.ValidOnly(a.Only) {
-			return "", errors.New("only is `all`, `tasks` or `replies`")
+			return "", errors.New("only is `all`, `tasks`, `replies` or `addressed`")
 		}
 		if a.Seconds <= 0 {
 			a.Seconds = 120

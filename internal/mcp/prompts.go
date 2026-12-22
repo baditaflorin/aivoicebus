@@ -18,7 +18,7 @@ var prompts = map[string]struct {
 }{
 	"standby": {
 		"Stand by for aivoicebus messages from other agents until you say stop: wait (no tokens while waiting), wake on a message, ask before acting on it",
-		[]map[string]any{{"name": "only", "description": "what wakes it: all (default), tasks, or replies (answers to what this session sent)", "required": false}},
+		[]map[string]any{{"name": "only", "description": "what wakes it: all (default), tasks, replies (answers to what this session sent), or addressed (not a plain note to everyone)", "required": false}},
 		standbyText,
 	},
 }
@@ -27,7 +27,7 @@ var prompts = map[string]struct {
 func standbyText(args map[string]string) (string, error) {
 	only := strings.ToLower(strings.TrimSpace(args["only"]))
 	if !tasks.ValidOnly(only) {
-		return "", fmt.Errorf("only is `%s`, `%s` or `%s`, not %q", tasks.OnlyAll, tasks.OnlyTasks, tasks.OnlyReplies, args["only"])
+		return "", fmt.Errorf("only is `%s`, `%s`, `%s` or `%s`, not %q", tasks.OnlyAll, tasks.OnlyTasks, tasks.OnlyReplies, tasks.OnlyAddressed, args["only"])
 	}
 	scope := ""
 	if only != "" && only != tasks.OnlyAll {
