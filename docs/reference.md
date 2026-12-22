@@ -2152,6 +2152,38 @@ most 3 are shown in all, each as the 300-character cut, never as a headline (urg
 replies to this session are exempt from that rule). It acknowledges what it shows, with a receipt,
 only after writing it, and is silent otherwise.
 
+### Messages while a session works: `aivoicebus deliver`
+
+    aivoicebus deliver                      # the setting, and which tools have the hooks
+    aivoicebus deliver shadow               # decide and write it down, show nothing
+    aivoicebus deliver on [--share 25]      # show them; with a share, to that percentage of sessions (the others stay in shadow)
+    aivoicebus deliver off                  # the default: takes the hooks out again
+    aivoicebus deliver ... --tools claude   # for one tool only (claude, codex; default: both, when installed)
+
+A question to a session that is working used to wait for its next start. Shown at once, every message would
+pull agents off their task. So each has a moment (`internal/hook/moment.go`):
+
+| Moment | What | Shown |
+|---|---|---|
+| now | urgent to this session; an answer to a message it sent; a message the person signed; a pause of the mesh | after the tool call that is running |
+| break | a question, a note or a task to this session | at the end of the turn, or with the person's next prompt |
+| quiet | fyi, progress, claims, anything to a group | at the next session start, as before |
+
+The brakes: at most one interruption in 10 minutes; a thread comes up at most twice until the person writes
+again; a turn is kept going for a message once, never twice in a row, not again within 10 minutes and not in a
+session idle for 50 minutes (its prompt cache is gone). Quiet hours hold back all but urgent. A message is shown
+whole (up to 2,000 characters), at most 3 at a time, under a line that says to finish the current step first.
+
+How it stays cheap: the hook after a tool call is a few tests by the shell the tool starts anyway, and starts
+aivoicebus only when something waits. What waits is kept in `~/.config/aivoicebus/deliver.d/` (mode 0700; the
+words of a private message are never written there) by one background process a machine, `hook --event watch`,
+which looks at each session at work every 15 seconds and ends by itself after an hour without one. It only peeks:
+nothing is marked read before a hook showed it, and no task is offered because of it. Any error means silence,
+and the message comes at the next session start.
+
+Claude Code: `PostToolUse` and `Stop` entries in `~/.claude/settings.json`. Codex: the same events in
+`~/.codex/hooks.json`, after `aivoicebus trust-codex`. `setup` never adds them; it keeps the ones there current.
+
 Claude Code: `SessionStart` and `UserPromptSubmit` entries in `~/.claude/settings.json`,
 installed by `aivoicebus setup`. Codex / Gemini: no hook configured; they follow the
 instruction-file snippet (`aivoicebus inbox --ack` at start). If either tool

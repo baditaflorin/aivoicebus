@@ -80,6 +80,7 @@ func init() {
 		"ask":       askCmd,
 		"claim":     claimCmd,
 		"decline":   declineCmd,
+		"deliver":   deliverCmd,
 		"queue":     queueCmd,
 		"wait":      waitCmd,
 		"ping":      pingCmd,
