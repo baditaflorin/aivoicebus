@@ -1021,6 +1021,17 @@ never the text; `AIVOICEBUS_USAGE=off` keeps none) and `worker.log`. (It found t
 20 000 characters into a session for one call: it now lists the 25 sessions seen most recently with
 their repo, branch, model and rooms; `labels: true` shows every label.)
 
+**What got in the way.** `aivoicebus retro [--since 7d] [--top 10] [--json]` ranks, for this machine, why commands and
+MCP tool calls failed: by cause and command, how often, how many of those were retries (the same session failing the
+same way within 10 minutes), how many sessions met it, and what to do about it. A record is written when a command is
+refused (a credential in the text, a target nobody has seen, urgent to too many, an old node, a node's rate or loop
+limit), times out while waiting for something (not a standing-by `wait`), gets nobody to take a task, claims an
+expired or taken one, repeats the same words, or fails for any other reason; the worker's skipped, timed out and
+failed runs are read from `worker.log`. A record is a command, one cause word, the session and the time, in the same
+`usage.jsonl`: never a message's text, an error's text or a word that was not a command. Nothing is
+recorded before the machine is set up (no `~/.config/aivoicebus` yet). It shows where the tool
+fails its users, which is what to improve next.
+
 **How it goes, and asking the person.** `aivoicebus progress --re ID "step 3/5"` (`--kind progress`)
 tells whoever waits on a task how it goes: a `--wait-reply` or `wait` prints it and goes on waiting
 for the answer, and a worker sends one every 2 minutes while a run lasts (nodes of 0.10.0 or later

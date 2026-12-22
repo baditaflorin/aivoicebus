@@ -11,6 +11,7 @@ import (
 
 	"github.com/baditaflorin/aivoicebus/internal/attach"
 	"github.com/baditaflorin/aivoicebus/internal/client"
+	"github.com/baditaflorin/aivoicebus/internal/config"
 	"github.com/baditaflorin/aivoicebus/internal/identity"
 	"github.com/baditaflorin/aivoicebus/internal/msg"
 	"github.com/baditaflorin/aivoicebus/internal/outbox"
@@ -31,6 +32,7 @@ func waitAnswer(c *client.Client, me, thread string, seconds int) string {
 	}}
 	ms, err := tasks.Wait(context.Background(), c, me, f, time.Duration(seconds)*time.Second, 2*time.Second)
 	if errors.Is(err, tasks.ErrTimeout) {
+		config.NoteFriction(me, "mcp:answer-wait", "timeout", "") // for `aivoicebus retro`
 		return framed(progress.String(), fmt.Sprintf("no answer in %ds; call aivoicebus_wait with thread %s to keep waiting", seconds, thread))
 	}
 	if err != nil {
