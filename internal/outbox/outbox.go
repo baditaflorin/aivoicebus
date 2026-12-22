@@ -549,6 +549,11 @@ func Prepare(c *client.Client, r Request, warn io.Writer) (Plan, error) {
 	if p.Lowered {
 		p.Notes = append(p.Notes, LoweredNote)
 	}
+	if !test && !r.Amending {
+		if note := repeatedNote(m, r.Wants, time.Now()); note != "" {
+			p.Notes = append(p.Notes, note)
+		}
+	}
 	if p.Successor && r.SuccessorAsked && !said {
 		p.Notes = append(p.Notes, fmt.Sprintf("if %s is gone for %s with this unread, it goes to the session that replaces it", view.Name(m.To, msg.MaxIdentity), SpanShort(msg.GoneAfter)))
 	}
@@ -985,4 +990,27 @@ func plural(n int, one, many string) string {
 		return one
 	}
 	return many
+}
+
+// repeatedAfter is how many notes to everyone a session sends in a day before a further one is
+// told how to make it replace one.
+const repeatedAfter = 2
+
+// repeatedNote tells a session that keeps writing notes to everyone, with nothing that says which
+// replaces which, that they all stand side by side in every session's inbox. "" for any other
+// message. It goes by sent.json, so it sees only the machine's last few messages.
+func repeatedNote(m msg.Message, w msg.Wants, now time.Time) string {
+	if m.To != "all" || m.Kind != "" || m.Re != "" || m.Priority() == msg.PrioUrgent || w.Key != "" || w.Supersedes != "" {
+		return ""
+	}
+	n := 0
+	for _, e := range SentFrom(msg.HostOf(m.From)) {
+		if e.From == m.From && e.To == "all" && now.Sub(e.At) < sentWindow {
+			n++
+		}
+	}
+	if n < repeatedAfter {
+		return ""
+	}
+	return fmt.Sprintf("you sent %d or more other notes to everyone today, and each stands beside this one: --key SUBJECT replaces your earlier note on a subject (`aivoicebus news` shows what stands), --to @repo=NAME reaches fewer", n)
 }

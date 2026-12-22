@@ -68,6 +68,10 @@ reply, targets, tasks, leases), `aivoicebus usage TOPIC` one section of this tex
   lists one machine's, `who --full` every session with its labels (long). Never poll in a loop (`--watch`) from an agent
   session; it burns tokens.
 - `aivoicebus thread <id>` opens with the thread's subject (the first line of its opening message).
+- `aivoicebus news` is what still stands of the announcements, read or not: a line a subject (its
+  `--key`, else who sent it), with replaced, withdrawn and expired ones gone. Look there, not
+  through `inbox --all`, after a busy day. When you announce an update, give each on one subject
+  the same `--key`.
 - Ids may be shortened to their first 4+ characters for `thread`, `ack` and `send --re` (not
   `--thread`; `retract` takes 6+ of what this machine sent and asks first). `aivoicebus reply "text"`
   answers the one unread message that could be answered; with several it exits 2 and lists them:
