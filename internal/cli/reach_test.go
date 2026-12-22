@@ -69,7 +69,7 @@ func TestSendSaysWhoItReachesAndWhenItExpires(t *testing.T) {
 	if code != 0 || !strings.HasPrefix(out, "sent ") {
 		t.Fatalf("%d %q %q", code, out, e)
 	}
-	for _, want := range []string{"reaches 1 session(s) seen in the last 24h", "expires in 3d"} {
+	for _, want := range []string{"reaches 1 session(s) seen in the last 24h", "expires in 1d"} {
 		if !strings.Contains(e, want) {
 			t.Errorf("a selector send should say %q: %q", want, e)
 		}

@@ -83,7 +83,7 @@ func TestSessionStartShowsAnOldBroadcastAsOneLineButNotARecentOne(t *testing.T) 
 
 func TestSessionStartDoesNotShortenAnUrgentBroadcast(t *testing.T) {
 	s, _ := mesh(t)
-	s.SetClock(func() time.Time { return time.Now().Add(-30 * time.Hour) })
+	s.SetClock(func() time.Time { return time.Now().Add(-20 * time.Hour) })
 	s.Send(msg.Message{From: "other/agent", To: "all", Body: incident(), Prio: msg.PrioUrgent})
 	s.SetClock(time.Now)
 	got := runHook(t, "")

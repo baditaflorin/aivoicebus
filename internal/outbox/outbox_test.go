@@ -69,7 +69,7 @@ func TestDryRunReportsReachExpiryAndCostAndSendsNothing(t *testing.T) {
 	}
 	var out strings.Builder
 	p.Describe(&out)
-	for _, want := range []string{"dry run: nothing was sent", "to        @repo=alpha", "priority  ask", "expires   in 3d", "reaches   3 session(s)", "characters in each reader's session start"} {
+	for _, want := range []string{"dry run: nothing was sent", "to        @repo=alpha", "priority  ask", "expires   in 1d", "reaches   3 session(s)", "characters in each reader's session start"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("missing %q:\n%s", want, out.String())
 		}

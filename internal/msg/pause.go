@@ -11,6 +11,9 @@ import (
 // and sessions are told to stop acting on peer messages. Anyone may pull the brake. Only a person
 // at a terminal on the machine that paused takes it off ("[aivoicebus resume]"), or time does.
 
+// MaxPause is the longest a pause may be.
+const MaxPause = 7 * 24 * time.Hour
+
 const (
 	pausePrefix  = "[aivoicebus pause] until "
 	resumePrefix = "[aivoicebus resume]"

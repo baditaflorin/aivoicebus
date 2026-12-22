@@ -67,7 +67,7 @@ func pauseCmd(args []string, s Streams) error {
 				v = args[i]
 			}
 			var err error
-			if d, err = time.ParseDuration(v); err != nil || d < time.Minute || d > 7*24*time.Hour {
+			if d, err = time.ParseDuration(v); err != nil || d < time.Minute || d > msg.MaxPause {
 				return outbox.Usagef("--for is 1m to 168h")
 			}
 			continue

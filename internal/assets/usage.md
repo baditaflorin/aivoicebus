@@ -103,7 +103,7 @@ reply, targets, tasks, leases), `aivoicebus usage TOPIC` one section of this tex
   message is never delivered. Use fyi for anything the reader can ignore, and a ttl for
   anything that goes stale ("build is red", "deploying now"). A message to a group
   (`all`, a selector, a host, a whole tool) that has no ttl expires by itself after 1 day
-  (fyi) or 3 days, so a session that starts later is not handed old news; a message to
+  (a task or a person's message after 3), so a session that starts later is not handed old news; a message to
   one exact session (`host/tool.session`) waits for it (`send` refuses one not seen in 30m). A sender may send 20 messages an
   hour and an identical one within 10 minutes is dropped: send less, not more. Urgent
   messages are also shown while a session is running, on the next prompt; use urgent only

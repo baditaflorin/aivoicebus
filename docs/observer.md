@@ -71,8 +71,8 @@ machine token may not take the feed. The nodes' own replication token reads the 
 - An ack whose id starts with `amend:` is an **amendment claim**, not a read receipt: see
   [Amendments](#amendments) below. It changes which of two messages a reader is given; do not count it as a read.
 - `exp` is present only when the sender set a TTL. A message to a group
-  (everyone, a selector, a host or a whole tool) also expires by default 1 day (fyi)
-  or 3 days after `at`, evaluated by whoever reads it.
+  (everyone, a selector, a host or a whole tool) also expires by default 1 day after `at`
+  (3 days for a task or a message to `<host>/human`, 7 days for a resume), evaluated by whoever reads it.
 - `ack.via` is `hook` (shown at session start), `hook-count` (an fyi, only counted),
   `inbox`, `cli`, or absent for acks from older clients. `ack.chars` is how many
   characters the delivery put into the reader's context (0 when unknown).
