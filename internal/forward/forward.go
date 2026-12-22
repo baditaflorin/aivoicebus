@@ -164,7 +164,7 @@ func (f *Forwarder) judge(m msg.Message, now time.Time) decision {
 		return decision{why: "it is meant for the person on this machine (" + msg.PersonStep(m) + "), not for an agent"}
 	}
 	if why := msg.HoldReason(m); why != "" && !config.Released(m.ID) {
-		config.NoteHeld(m.ID, why)
+		config.NoteHeld(m.ID, why, msg.HeldUntil(m))
 		return decision{why: "held for the user: " + why + " (aivoicebus held)"}
 	}
 	switch {
