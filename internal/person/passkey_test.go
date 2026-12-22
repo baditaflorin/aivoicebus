@@ -120,6 +120,38 @@ func TestASignInIsShortAndFromTheEnrolledPage(t *testing.T) {
 	}
 }
 
+func TestAHoldIsJudgedByItsOwnTime(t *testing.T) {
+	k, now := enrolled(t), time.Now()
+	long := k.HoldFor(t, 20*time.Minute, 8*time.Hour, nil).SignIn
+	changed, stranger := long, persontest.New(t).HoldFor(t, time.Minute, time.Hour, nil).SignIn
+	changed.Hold--
+	for name, c := range map[string]struct {
+		s    person.SignIn
+		at   time.Time
+		want string
+	}{
+		"now":                {long, now, ""},
+		"after the sign-in":  {long, now.Add(7 * time.Hour), ""},
+		"after the hold":     {long, now.Add(9 * time.Hour), "no longer keeps"},
+		"changed":            {changed, now, "was changed"},
+		"too long":           {k.HoldFor(t, time.Minute, 9*time.Hour, nil).SignIn, now, "for longer than"},
+		"before the sign-in": {k.HoldFor(t, 10*time.Minute, time.Minute, nil).SignIn, now, "malformed"},
+		"by another passkey": {stranger, now, ""},
+	} {
+		_, err := person.JudgeHold(c.s, c.at)
+		if name == "by another passkey" {
+			if err == nil {
+				t.Error("a stranger's hold counts")
+			}
+		} else if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := person.JudgeSignIn(long, now.Add(time.Hour)); err == nil {
+		t.Error("the hold lets someone answer")
+	}
+}
+
 func TestWithNoPasskeyNothingIsTaken(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	if _, err := person.JudgeSignIn(persontest.New(t).SignInFor(t, time.Minute, nil).SignIn, time.Now()); err == nil {
@@ -129,7 +161,7 @@ func TestWithNoPasskeyNothingIsTaken(t *testing.T) {
 
 // The page signs with JavaScript: these bytes are pinned in its tests too.
 func TestTheSignedBytesAreTheOnesThePageSigns(t *testing.T) {
-	s := person.SignIn{Nonce: "n", Key: "k", Exp: 1800000000}
+	s := person.SignIn{Nonce: "n", Key: "k", Exp: 1800000000, Hold: 1800003600}
 	if got := base64.RawURLEncoding.EncodeToString(s.Challenge()); got != signInVector {
 		t.Errorf("sign-in challenge %s", got)
 	}
@@ -139,7 +171,7 @@ func TestTheSignedBytesAreTheOnesThePageSigns(t *testing.T) {
 	}
 }
 
-const signInVector = "lTplKrz7USzItJJq2w29aeqmuDLYQKx1mf7CxisIgtQ"
+const signInVector = "9dEgsqaj6YuxvOMbQpHs_nlulgIBKR8mNaVeoxCJzPA"
 
 func TestAWireBodyReadsBackAndNothingElseDoes(t *testing.T) {
 	body, err := person.Wire(person.WireAsk, asked())

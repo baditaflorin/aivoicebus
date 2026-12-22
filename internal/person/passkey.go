@@ -30,16 +30,20 @@ const (
 	answerDomain = "aivoicebus-person answer v1\n"
 	// SignInTTL is the longest one touch may last.
 	SignInTTL = 20 * time.Minute
+	// HoldTTL is the longest a machine may be asked to keep questions for the page.
+	HoldTTL = 8 * time.Hour
 
 	usedFile    = "person-answers-used"
 	clockLeeway = 2 * time.Minute
 )
 
-// SignIn is a passkey's word that Key may answer for the person until Exp.
+// SignIn is a passkey's word for two things: Key may answer for the person until Exp, and machines may keep their
+// questions for the page until Hold. A hold only makes an agent wait; it never lets anyone answer.
 type SignIn struct {
 	Nonce      string `json:"nonce"`
-	Key        string `json:"key"` // the browser's temporary P-256 key, as ParsePublic reads it
-	Exp        int64  `json:"exp"` // unix seconds
+	Key        string `json:"key"`  // the browser's temporary P-256 key, as ParsePublic reads it
+	Exp        int64  `json:"exp"`  // unix seconds
+	Hold       int64  `json:"hold"` // unix seconds, not before Exp
 	ClientData []byte `json:"client_data"`
 	AuthData   []byte `json:"auth_data"`
 	Sig        []byte `json:"sig"`
@@ -71,7 +75,7 @@ func signed(domain string, fields ...string) []byte {
 
 // Challenge is what the page hands the passkey to sign.
 func (s SignIn) Challenge() []byte {
-	sum := sha256.Sum256(signed(signInDomain, s.Nonce, s.Key, strconv.FormatInt(s.Exp, 10)))
+	sum := sha256.Sum256(signed(signInDomain, s.Nonce, s.Key, strconv.FormatInt(s.Exp, 10), strconv.FormatInt(s.Hold, 10)))
 	return sum[:]
 }
 
@@ -80,8 +84,29 @@ func (a Answer) SignedBytes() []byte {
 	return signed(answerDomain, append([]string{a.Nonce, a.Machine, a.Session, a.Question, a.Asked, strconv.FormatInt(a.Exp, 10)}, a.Answers...)...)
 }
 
-// JudgeSignIn checks s against the passkeys enrolled on this machine and returns the name of the one that signed it.
+// JudgeHold checks that s asks this machine to keep its questions now, and returns until when.
+func JudgeHold(s SignIn, now time.Time) (time.Time, error) {
+	if _, err := judgePasskey(s, now); err != nil {
+		return time.Time{}, err
+	}
+	until := time.Unix(s.Hold, 0)
+	if !now.Before(until) {
+		return time.Time{}, errors.New("the page no longer keeps questions")
+	}
+	return until, nil
+}
+
+// JudgeSignIn checks that s may answer now, and returns the name of the passkey that signed it.
 func JudgeSignIn(s SignIn, now time.Time) (string, error) {
+	name, err := judgePasskey(s, now)
+	if err == nil && !now.Before(time.Unix(s.Exp, 0)) {
+		return "", errors.New("the sign-in has expired")
+	}
+	return name, err
+}
+
+// judgePasskey checks s against the passkeys enrolled on this machine, and that neither of its times is too far off.
+func judgePasskey(s SignIn, now time.Time) (string, error) {
 	if !validNonce(s.Nonce) {
 		return "", errors.New("the sign-in is malformed")
 	}
@@ -95,11 +120,13 @@ func JudgeSignIn(s SignIn, now time.Time) (string, error) {
 	why := errors.New("no passkey is enrolled on this machine")
 	for _, k := range keys { // a page does not know which name its passkey has here, and there are few
 		if why = verifyAssertion(k, s.Challenge(), s.ClientData, s.AuthData, s.Sig); why == nil {
-			switch exp := time.Unix(s.Exp, 0); {
-			case !now.Before(exp):
-				return "", errors.New("the sign-in has expired")
-			case exp.Sub(now) > SignInTTL+clockLeeway:
+			switch {
+			case time.Unix(s.Exp, 0).Sub(now) > SignInTTL+clockLeeway:
 				return "", fmt.Errorf("the sign-in claims to last longer than %s", SignInTTL)
+			case time.Unix(s.Hold, 0).Sub(now) > HoldTTL+clockLeeway:
+				return "", fmt.Errorf("it claims to keep questions for longer than %s", HoldTTL)
+			case s.Hold < s.Exp:
+				return "", errors.New("the sign-in is malformed")
 			}
 			return k.Name, nil
 		}

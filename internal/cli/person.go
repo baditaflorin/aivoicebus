@@ -28,6 +28,7 @@ const personUsage = `usage:
 
   aivoicebus person passkey trust NAME PUBLIC-KEY PAGE   believe answers signed with a passkey on that web page
   aivoicebus person passkey list | untrust NAME
+  aivoicebus person questions [take [ID]]       the questions kept for that page; take: ask them in the app instead
 
   aivoicebus say --to TARGET "text"             send as yourself: you touch the sensor, readers see [FROM THE PERSON]
 
@@ -59,10 +60,13 @@ func personCmd(args []string, s Streams) error {
 	case "test":
 		return personTest(args[1:], s)
 	}
-	if args[0] == "passkey" {
+	switch args[0] {
+	case "passkey":
 		return personPasskey(args[1:], s)
+	case "questions":
+		return personQuestions(args[1:], s)
 	}
-	return outbox.Usagef("unknown person command %q (init, show, list, trust, untrust, test or passkey): `aivoicebus person -h` lists them", args[0])
+	return outbox.Usagef("unknown person command %q (init, show, list, trust, untrust, test, passkey or questions): `aivoicebus person -h` lists them", args[0])
 }
 
 func defaultPersonName() string {

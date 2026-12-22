@@ -49,11 +49,18 @@ type Browser struct {
 	SignIn person.SignIn
 }
 
-// SignInFor signs a new browser in with the passkey s for ttl; edit, when given, changes the assertion first.
+// SignInFor signs a new browser in with the passkey s for ttl, with a hold as long; edit, when given, changes the
+// assertion first.
 func (s *Signer) SignInFor(t testing.TB, ttl time.Duration, edit func(*Assertion)) Browser {
 	t.Helper()
+	return s.HoldFor(t, ttl, ttl, edit)
+}
+
+// HoldFor is SignInFor with a hold of its own length.
+func (s *Signer) HoldFor(t testing.TB, ttl, hold time.Duration, edit func(*Assertion)) Browser {
+	t.Helper()
 	b := Browser{Key: New(t)}
-	in := person.SignIn{Nonce: Nonce(), Key: b.Key.B64(), Exp: time.Now().Add(ttl).Unix()}
+	in := person.SignIn{Nonce: Nonce(), Key: b.Key.B64(), Exp: time.Now().Add(ttl).Unix(), Hold: time.Now().Add(hold).Unix()}
 	u, _ := url.Parse(Origin)
 	as := Assertion{Type: "webauthn.get", Origin: Origin, RPID: u.Hostname(), Flags: 0x05, Challenge: in.Challenge()}
 	if edit != nil {

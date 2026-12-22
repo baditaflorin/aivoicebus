@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -13,6 +15,7 @@ import (
 	"github.com/baditaflorin/aivoicebus/internal/identity"
 	"github.com/baditaflorin/aivoicebus/internal/outbox"
 	"github.com/baditaflorin/aivoicebus/internal/person"
+	"github.com/baditaflorin/aivoicebus/internal/view"
 )
 
 // questionHookCmd offers an agent's question to the person's web page, as the agent's hook (hook.RunQuestion).
@@ -22,6 +25,38 @@ func questionHookCmd(args []string, s Streams) error {
 	if s.In != nil {
 		hook.RunQuestion(ctx, args, s.In, s.Out)
 	}
+	return nil
+}
+
+// personQuestions lists the questions kept here for the web page, or hands them back to the agents' own apps. It needs
+// neither the page nor the mesh, and anyone may run it: all it can do is have the app ask.
+func personQuestions(args []string, s Streams) error {
+	if len(args) == 0 {
+		ks, err := hook.KeptQuestions()
+		if err != nil {
+			return err
+		}
+		if len(ks) == 0 {
+			fmt.Fprintln(s.Out, "no question is kept for the page here")
+		}
+		for _, id := range slices.SortedFunc(maps.Keys(ks), func(a, b string) int { return ks[a].At.Compare(ks[b].At) }) {
+			k := ks[id]
+			fmt.Fprintf(s.Out, "%s  %s  %s  %s\n", id[:8], k.At.Local().Format("15:04"), view.OneLine(k.Title, 40), view.OneLine(k.Ask, 100))
+		}
+		return nil
+	}
+	if args[0] != "take" || len(args) > 2 {
+		return outbox.Usagef("usage: person questions | person questions take [ID]")
+	}
+	id := strings.Join(args[1:], "")
+	n, err := hook.TakeBack(id)
+	switch {
+	case err != nil:
+		return err
+	case n == 0 && id != "":
+		return outbox.NotFoundf("no question %s is kept here: `aivoicebus person questions` lists them", id)
+	}
+	fmt.Fprintf(s.Out, "%d handed back: the app asks within a few seconds\n", n)
 	return nil
 }
 

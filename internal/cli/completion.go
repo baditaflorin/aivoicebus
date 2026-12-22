@@ -24,7 +24,7 @@ var completionSubs = map[string][]string{
 	"lease":     {"take", "release", "list"},
 	"room":      {"join", "leave", "invite", "say", "wait", "who"},
 	"approver":  {"init", "show"},
-	"person":    {"init", "show", "list", "trust", "untrust", "test", "passkey"},
+	"person":    {"init", "show", "list", "trust", "untrust", "test", "passkey", "questions"},
 	"trust-key": {"add", "list", "rm"},
 	"release":   {"keygen", "seal-key", "pubkey", "pack", "verify", "nodes"},
 	"share":     {"put", "get", "ls", "notes", "add"},

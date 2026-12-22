@@ -2,9 +2,12 @@ package cli
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/baditaflorin/aivoicebus/internal/config"
 	"github.com/baditaflorin/aivoicebus/internal/person"
 	"github.com/baditaflorin/aivoicebus/internal/person/persontest"
 )
@@ -72,5 +75,29 @@ func TestAMacWithAFingerprintKeyAsksForTheFingerToEnrolAPasskey(t *testing.T) {
 	mac.Err = nil
 	if code, _, e := run(t, "", "person", "passkey", "trust", "phone", k.B64(), persontest.Origin); code != 0 {
 		t.Fatal(e)
+	}
+}
+
+func TestAQuestionIsTakenBackAtTheComputer(t *testing.T) {
+	mesh(t)
+	calledBy(t, true) // it can only make the app ask, so an agent may run it too
+	if code, out, e := run(t, "", "person", "questions"); code != 0 || !strings.Contains(out, "no question is kept") {
+		t.Fatal(code, out, e)
+	}
+	list := `{"0123456789abcdef":{"session":"s","title":"Palette","ask":"Blue or green?","at":"` + time.Now().UTC().Format(time.RFC3339) + `"}}`
+	if err := os.WriteFile(filepath.Join(config.Dir(), "person-questions.json"), []byte(list), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, out, _ := run(t, "", "person", "questions"); !strings.Contains(out, "01234567") || !strings.Contains(out, "Palette") || !strings.Contains(out, "Blue or green?") {
+		t.Fatal(out)
+	}
+	if code, _, e := run(t, "", "person", "questions", "take", "ffff"); code == 0 || !strings.Contains(e, "no question ffff") {
+		t.Fatal(code, e)
+	}
+	if code, out, e := run(t, "", "person", "questions", "take"); code != 0 || !strings.Contains(out, "1 handed back") {
+		t.Fatal(code, out, e)
+	}
+	if _, out, _ := run(t, "", "person", "questions"); !strings.Contains(out, "no question is kept") {
+		t.Fatal(out)
 	}
 }

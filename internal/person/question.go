@@ -18,7 +18,8 @@ const PageDefault = "hub/answers"
 // The kinds of a Wire body.
 const (
 	WireAsk     = "ask"     // hook to page: Question
-	WireSignIn  = "signin"  // page to hook: SignIn, the person is there
+	WireHeld    = "held"    // hook to page: Held, is a hold on (and is this question still kept)?
+	WireSignIn  = "signin"  // page to hook: SignIn, whose hold is on
 	WireAnswer  = "answer"  // page to hook: Answer
 	WireRelease = "release" // page to hook: ask in the app instead
 	WireOutcome = "outcome" // hook to page: Outcome
@@ -47,6 +48,11 @@ type Question struct {
 	Title   string    `json:"title,omitempty"`
 	Asked   string    `json:"asked"` // []Ask as JSON: the page signs this very text
 	At      time.Time `json:"at"`
+}
+
+// Held asks the page whether it keeps questions; ID names the question the hook waits with, "" when it only wants to know.
+type Held struct {
+	ID string `json:"id"`
 }
 
 // Outcome is what became of a question.

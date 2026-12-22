@@ -1,15 +1,18 @@
 # Answering an agent's question from a web page
 
 An agent asks its person a question with options. The person, on any computer or phone, touches a passkey (Touch ID, Face ID) once and
-then answers from a web page for up to 20 minutes. The machine that runs the agent checks every answer itself and gives it to the agent
+then answers from a web page for up to 20 minutes. Questions asked while the person is away are kept for the page. The machine that runs the agent checks every answer itself and gives it to the agent
 as the answer to that question. Nothing is typed or pasted in the agent's app.
 
 ## What is signed
 
 1. **The sign-in.** The browser makes a temporary P-256 key it cannot export. The passkey signs, in one touch, that key's public half, a
-   nonce and an expiry at most 20 minutes away (`person.SignIn`).
+   nonce, an expiry at most 20 minutes away, and until when machines may keep questions for the page: the **hold**, at most 8 hours
+   (`person.SignIn`).
 2. **Each answer.** The temporary key signs a nonce, the machine, the full session id, the question's random id, the questions exactly as
    the machine sent them, an expiry no later than the sign-in's, and the answers (`person.Answer`). The answer carries the sign-in.
+
+A hold only makes an agent wait. It answers nothing: after the 20 minutes an answer needs a new touch, however long the hold lasts.
 
 The page's server passes both on. It holds neither key, so it can lose or delay an answer, but not make, change or reuse one. A machine takes
 an answer only when all of this holds against its own records:
@@ -40,17 +43,32 @@ ordinary answer to its question, so this is not enforced by the signature. Two t
 
 The agent's own permission prompts are untouched: no answer from here approves one.
 
-## When the app asks instead
+## How long a question waits, and when the app asks instead
 
-The hook prints nothing, and the agent asks in its own app, when:
+While a hold is on, a question waits for the page: when nobody is signed in, when the page is closed, and through a restart of its server
+of up to 5 minutes (the relay keeps the open questions in a file, `answers.Options.Keep`). The hook prints nothing, and the agent asks in its
+own app, when:
 
 - no passkey is enrolled on the machine, or the mesh cannot be reached: at once;
-- nobody is signed in on the page: after 5 seconds;
-- the person signs out, hands the question back, or the sign-in ends;
-- the page has been closed for 3 minutes, or its server or the mesh has been silent for 45 seconds;
-- in any case after an hour.
+- no hold is on: as soon as the page says so, or after 5 seconds without a word from it;
+- the hold ends, by its time or because the person ends it on the page;
+- the person hands the question back, on the page or at the computer;
+- the page's server or the mesh has been silent for 5 minutes, or the page no longer knows the question (looked at every 10 minutes).
 
-While the page holds a question, the app at the computer shows the tool as running. To answer there, hand the question back on the page.
+While a question waits, the app at the computer shows its tool as running. To answer there instead, without the page or the mesh:
+
+```sh
+aivoicebus person questions              # the questions kept here
+aivoicebus person questions take [ID]    # all of them, or one: the app asks within a few seconds
+```
+
+## Questions at the end of a turn
+
+An agent in Claude's desktop app often ends its turn with a question in the app's `wrap_up` tool. Nothing waits then, so no page can answer it.
+**Only while a hold is on**, the same hook stops such a call and gives the reason: ask it with `AskUserQuestion` first. The text says that
+it comes from a hook and not from the person. It cannot loop: one question is stopped once, another only after the session did use the question
+tool, and after three stops without an answer from the page the session is left alone for 12 hours. Questions the page may not decide, and
+buttons of the app itself (commit, merge), are not stopped. A question written only in the closing message is not seen by this.
 
 ## The parts
 
@@ -77,11 +95,11 @@ aivoicebus person passkey untrust NAME
 ```
 
 and Claude Code gets this hook (`setup` does not install it). It is Claude Code's documented way to give `AskUserQuestion` its answers
-([hooks](https://code.claude.com/docs/en/hooks)):
+([hooks](https://code.claude.com/docs/en/hooks)). The timeout is longer than the longest hold; a hook cut off by it leaves the question to the app:
 
 ```json
-{"hooks": {"PreToolUse": [{"matcher": "AskUserQuestion",
-  "hooks": [{"type": "command", "command": "aivoicebus question-hook --tool claude", "timeout": 3900}]}]}}
+{"hooks": {"PreToolUse": [{"matcher": "AskUserQuestion|mcp__ccd_turn__wrap_up",
+  "hooks": [{"type": "command", "command": "aivoicebus question-hook --tool claude", "timeout": 30000}]}]}}
 ```
 
 An earlier try woke an idle session with a signed text (`Stop` hook, `asyncRewake`). It was delivered, but the sessions did not take it as the
