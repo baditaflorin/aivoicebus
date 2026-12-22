@@ -135,7 +135,7 @@ func BriefWith(w io.Writer, ms []msg.Message, maxBody int, headline Headliner) {
 		}
 		cut[i].Body = shown
 	}
-	Messages(w, cut)
+	messages(w, cut, ms)
 }
 
 // graphemeCut is where to cut r to keep at most n runes without splitting what is drawn as one
@@ -282,6 +282,9 @@ func tagParts(m msg.Message) []tagPart {
 	case m.PersonBad != "":
 		add("[PERSON MARK NOT VALID: "+OneLine(m.PersonBad, 160)+"]", RoleBad)
 	}
+	if m.Person == "" && msg.ClaimsPerson(m) { // words anyone can type, next to the tag nobody can
+		add(msg.PersonClaimTag, RoleWarn)
+	}
 	if m.Private {
 		add("[private]", RoleWarn)
 	}
@@ -321,15 +324,19 @@ func tags(m msg.Message, st Style) string {
 // Messages writes each message as a header line followed by its body. What a peer chose is
 // sanitised here: identities and refs as OneLine (a node already refuses control characters, but
 // not invisible formatting ones), the body by sanitise.
-func Messages(w io.Writer, ms []msg.Message) {
+func Messages(w io.Writer, ms []msg.Message) { messages(w, ms, ms) }
+
+// messages is Messages where whole holds the same messages as they were read: the markers are judged on those,
+// so what was cut from a body still counts.
+func messages(w io.Writer, ms, whole []msg.Message) {
 	st := StyleOf(w)
-	for _, m := range ms {
+	for i, m := range ms {
 		body := sanitise(attach.Render(m.ID, sealedText(m)))
 		if m.Amends != nil && m.Amends.Read != "" { // told what it replaces, in words that are the program's, not a peer's
 			body = msg.AmendNotice(m.At, OneLine(m.Amends.Read, msg.MaxRef)) + "\n" + body
 		}
 		fmt.Fprintf(w, "%s %s  %s%s %s %s  %s  %s%s\n%s\n", st.Dim("---"), st.ID(HeaderRef(m.ID)), st.From(HeaderName(m.From)), st.Dim(TitleSuffix(m.FromTitle)),
-			st.Dim("->"), HeaderName(msg.ShortTarget(m.To)), st.Dim("thread="+HeaderRef(m.Thread)), st.Dim(When(m.At, now())), tags(m, st), body)
+			st.Dim("->"), HeaderName(msg.ShortTarget(m.To)), st.Dim("thread="+HeaderRef(m.Thread)), st.Dim(When(m.At, now())), tags(whole[i], st), body)
 		fmt.Fprint(w, taskLine(m, st))
 	}
 }
