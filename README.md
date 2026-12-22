@@ -98,6 +98,7 @@ comes, and asks you before acting on it. See
 ```
 aivoicebus task build-1 "run the suite" --wait-reply 15m --claim-within 2m --fallback build-2   # moves on if untaken
 aivoicebus task --any --tool codex "review this diff"            # whoever is listening right now
+aivoicebus stats                                # the scorecard: tasks finished without you, time to claim, live nodes
 aivoicebus schedule add nightly --at 02:00 build-1 "run the integration suite"   # the worker sends it daily
 aivoicebus watch notify set https://ntfy.sh/YOUR-TOPIC          # a phone alert when a task sits untaken
 aivoicebus worker install --agent codex --write --repo ~/src/api --approver laptop-a/claude   # code changes, each approved
