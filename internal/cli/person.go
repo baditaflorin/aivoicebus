@@ -26,6 +26,9 @@ const personUsage = `usage:
   aivoicebus person untrust NAME                forget a key (a lost or replaced Mac)
   aivoicebus person test                        sign a made-up challenge with your finger and check it, sending nothing
 
+  aivoicebus person passkey trust NAME PUBLIC-KEY PAGE   believe answers signed with a passkey on that web page
+  aivoicebus person passkey list | untrust NAME
+
   aivoicebus say --to TARGET "text"             send as yourself: you touch the sensor, readers see [FROM THE PERSON]
 
 A message from you is otherwise a message from one of the sessions on your Mac, and any of them (an agent
@@ -56,7 +59,10 @@ func personCmd(args []string, s Streams) error {
 	case "test":
 		return personTest(args[1:], s)
 	}
-	return outbox.Usagef("unknown person command %q (init, show, list, trust, untrust or test): `aivoicebus person -h` lists them", args[0])
+	if args[0] == "passkey" {
+		return personPasskey(args[1:], s)
+	}
+	return outbox.Usagef("unknown person command %q (init, show, list, trust, untrust, test or passkey): `aivoicebus person -h` lists them", args[0])
 }
 
 func defaultPersonName() string {

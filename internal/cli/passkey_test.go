@@ -1,0 +1,69 @@
+package cli
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/baditaflorin/aivoicebus/internal/person"
+	"github.com/baditaflorin/aivoicebus/internal/person/persontest"
+)
+
+func calledBy(t *testing.T, agent bool) {
+	old := agentCaller
+	agentCaller = func() (bool, string) { return agent, "a test" }
+	t.Cleanup(func() { agentCaller = old })
+}
+
+func TestEnrollingAPasskeyIsThePersonsAlone(t *testing.T) {
+	mesh(t)
+	k := persontest.New(t)
+	raw, _ := k.Public()
+	fp := person.Fingerprint(raw)
+	trust := func() (int, string, string) {
+		return run(t, "", "person", "passkey", "trust", "phone", k.B64(), persontest.Origin)
+	}
+	calledBy(t, true)
+	if code, _, e := trust(); code == 0 || !strings.Contains(e, "run by an agent") {
+		t.Fatalf("an agent enrolled a passkey: %d %s", code, e)
+	}
+	calledBy(t, false)
+	if code, _, e := trust(); code == 0 || !strings.Contains(e, "needs you at a terminal") {
+		t.Fatalf("%d %s", code, e)
+	}
+	typeAnswers(t, "0000-0000-0000-0000", " "+strings.ToUpper(fp)+" ", "y")
+	if code, _, e := trust(); code == 0 || !strings.Contains(e, "nothing was enrolled") {
+		t.Fatalf("%d %s", code, e)
+	}
+	if ks, _ := person.Passkeys(); len(ks) != 0 {
+		t.Fatal(ks)
+	}
+	if code, out, e := trust(); code != 0 || !strings.Contains(out, "does not show the\ntext you sign") {
+		t.Fatalf("%d %s %s", code, out, e)
+	}
+	if _, out, _ := run(t, "", "person", "passkey", "list"); !strings.Contains(out, fp) || !strings.Contains(out, persontest.Origin) {
+		t.Fatal(out)
+	}
+	if code, _, e := run(t, "", "person", "passkey", "untrust", "phone"); code != 0 {
+		t.Fatal(e)
+	}
+	if ks, _ := person.Passkeys(); len(ks) != 0 {
+		t.Fatal(ks)
+	}
+}
+
+func TestAMacWithAFingerprintKeyAsksForTheFingerToEnrolAPasskey(t *testing.T) {
+	mesh(t)
+	calledBy(t, false)
+	mac := withFinger(t, "mac")
+	k := persontest.New(t)
+	raw, _ := k.Public()
+	mac.Err = errNoTerminal
+	typeAnswers(t, person.Fingerprint(raw), person.Fingerprint(raw))
+	if code, _, _ := run(t, "", "person", "passkey", "trust", "phone", k.B64(), persontest.Origin); code == 0 {
+		t.Fatal("enrolled without the finger")
+	}
+	mac.Err = nil
+	if code, _, e := run(t, "", "person", "passkey", "trust", "phone", k.B64(), persontest.Origin); code != 0 {
+		t.Fatal(e)
+	}
+}

@@ -38,7 +38,7 @@ var allowed = map[string][]string{
 	"server":     {"client", "config", "msg", "release", "secrets", "sharestore", "store", "version"},
 	"wants":      {"identity", "msg", "release", "version"},
 	"needs":      {"client", "msg", "release", "view"},                                                                                    // client: the look at the person's inbox; view: every word of a peer's reaches a list only as a safe line
-	"hook":       {"client", "config", "discovery", "identity", "msg", "needs", "outbox", "release", "tasks", "version", "view", "wants"}, // tasks: telling the person about a task nobody took
+	"hook":       {"client", "config", "discovery", "identity", "msg", "needs", "outbox", "person", "release", "tasks", "version", "view", "wants"}, // person: judging an answer the person signed with a passkey; tasks: telling the person about a task nobody took
 	"agentcfg":   {"assets", "config", "version"},
 	"listen":     {"client", "config", "msg", "sound", "view"}, // client: Peek, and the record of taps every session shares; sound: the tap; view: a node's words only as safe lines
 	"discovery":  {"client", "config", "release"},

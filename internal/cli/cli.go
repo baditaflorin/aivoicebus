@@ -117,6 +117,7 @@ func init() {
 		"token":       tokenCmd,
 		"resume":      resumeCmd,
 		"approver":    approverCmd,
+		"answer-hook": answerHookCmd,
 		"person":      personCmd,
 		"say":         sayCmd,
 		"deny":        denyCmd,
@@ -192,7 +193,7 @@ func Run(args []string, s Streams) int {
 // (identity.AgentCaller: the variable, or an agent tool above this process): a Codex or Gemini
 // shell is an agent's session too.
 func agentReader(command string) bool {
-	if command == "hook" || command == "mcp" {
+	if command == "hook" || command == "answer-hook" || command == "mcp" {
 		return true
 	}
 	agent, _ := identity.AgentCaller()

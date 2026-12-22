@@ -182,6 +182,12 @@ func PersonTag(name string) string {
 	return "[FROM THE PERSON: verified by fingerprint, " + OneLine(name, 40) + "]"
 }
 
+// PasskeyTag is the marker of an answer the person signed with a passkey on a web page. It is worded apart from
+// PersonTag because it proves less: the dialog did not show the text (docs/passkey-answers.md).
+func PasskeyTag(name string) string {
+	return "[FROM THE PERSON: verified by passkey, " + OneLine(name, 40) + "]"
+}
+
 // personTagRe matches what a peer would write to pass for the markers above.
 var personTagRe = regexp.MustCompile(`\[(FROM THE PERSON|PERSON MARK)`)
 
@@ -230,6 +236,8 @@ func tagParts(m msg.Message) []tagPart {
 		add("[unsigned]", RoleWarn)
 	}
 	switch { // the person's own mark (a fingerprint touch on an enrolled Mac): the one thing a peer's text cannot do
+	case m.Person != "" && m.PersonBy == msg.PersonByPasskey:
+		add(PasskeyTag(m.Person), RoleGood)
 	case m.Person != "":
 		add(PersonTag(m.Person), RoleGood)
 	case m.PersonBad != "":

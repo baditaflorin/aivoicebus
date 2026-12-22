@@ -24,7 +24,7 @@ var completionSubs = map[string][]string{
 	"lease":     {"take", "release", "list"},
 	"room":      {"join", "leave", "invite", "say", "wait", "who"},
 	"approver":  {"init", "show"},
-	"person":    {"init", "show", "list", "trust", "untrust", "test"},
+	"person":    {"init", "show", "list", "trust", "untrust", "test", "passkey"},
 	"trust-key": {"add", "list", "rm"},
 	"release":   {"keygen", "seal-key", "pubkey", "pack", "verify", "nodes"},
 	"share":     {"put", "get", "ls", "notes", "add"},
@@ -86,7 +86,7 @@ func completeCmd(args []string, s Streams) error {
 // flagsOf runs `aivoicebus PATH... -h` in this process with no input and keeps the flag names. Only
 // the commands `help` lists qualify (a test proves -h is harmless for each of them).
 func flagsOf(path []string) []string {
-	if !listed(path[0]) || path[0] == "hook" || path[0] == "mcp" { // internal: run by the tools, not by people
+	if !listed(path[0]) || path[0] == "hook" || path[0] == "answer-hook" || path[0] == "mcp" { // internal: run by the tools, not by people
 		return nil
 	}
 	fn, ok := commands[path[0]]
