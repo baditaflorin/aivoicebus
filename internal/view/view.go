@@ -182,8 +182,55 @@ func PersonTag(name string) string {
 	return "[FROM THE PERSON: verified by fingerprint, " + OneLine(name, 40) + "]"
 }
 
-// personTagRe matches what a peer would write to pass for the markers above.
-var personTagRe = regexp.MustCompile(`\[(FROM THE PERSON|PERSON MARK)`)
+// personTags are how the person's tags start, as msg.ScreenText reads them with the blanks left out.
+var personTags = [...]string{"fromtheperson", "personmark", "claimstheperson"}
+
+// unTag is s with nothing in it that a reader could take for one of the person's tags, which this program
+// draws after a header and nowhere else: the bracket that opens it becomes a round one and its words lower
+// case. A tag is recognised as it is seen, not as it is spelled: with look-alike letters, any other opening
+// bracket, characters that draw nothing inside it, or blanks and line breaks between its words.
+func unTag(s string) string {
+	r := []rune(s)
+	changed := false
+	for i, c := range r {
+		if c == '(' || c == '{' || !unicode.Is(unicode.Ps, c) {
+			continue
+		}
+		if n := tagWords(r[i+1:]); n > 0 {
+			r[i], changed = '(', true
+			for j := i + 1; j <= i+n; j++ {
+				r[j] = unicode.ToLower(r[j])
+			}
+		}
+	}
+	if !changed {
+		return s
+	}
+	return string(r)
+}
+
+// tagWords is how many runes at the start of r spell the first words of one of the personTags; 0 for none.
+// It stops at the first character that fits none of them.
+func tagWords(r []rune) int {
+	seen := ""
+	for i, c := range r {
+		if unicode.IsSpace(c) || msg.BlankLetter(c) {
+			continue
+		}
+		seen += msg.ScreenText(string(c))
+		fits := false
+		for _, t := range personTags {
+			if strings.HasPrefix(seen, t) {
+				return i + 1
+			}
+			fits = fits || strings.HasPrefix(t, seen)
+		}
+		if !fits {
+			return 0
+		}
+	}
+	return 0
+}
 
 // now is the clock used to mark expired messages; tests replace it.
 var now = time.Now
@@ -359,9 +406,6 @@ func sanitise(s string) string { return clean(s, framingLike) }
 // parses a body, as the pause check parses "[aivoicebus pause]", must still find it.
 func clean(s string, quote func(string) bool) string {
 	s = msg.StripEscapes(s)
-	// The person's tags are drawn by this program after a header and nowhere else: text that wears one is
-	// not the person's.
-	s = personTagRe.ReplaceAllStringFunc(s, strings.ToLower)
 	var b strings.Builder
 	var prev rune
 	for _, r := range s {
@@ -380,7 +424,8 @@ func clean(s string, quote func(string) bool) string {
 		b.WriteRune(r)
 		prev = r
 	}
-	lines := strings.Split(controlTagRe.ReplaceAllString(trimJoiners(b.String()), `<\$1`), "\n")
+	// Last, on what is left to see: text that wears one of the person's tags is not the person's.
+	lines := strings.Split(controlTagRe.ReplaceAllString(unTag(trimJoiners(b.String())), `<\$1`), "\n")
 	for i, l := range lines {
 		if quote(l) {
 			lines[i] = "> " + l
@@ -462,7 +507,8 @@ func oneField(s string) string {
 // OneLine is s as one line for an agent's context or a terminal, cut to at most n runes (with an
 // ellipsis): runs of whitespace become one space, and control and invisible formatting
 // characters (an escape character, a right-to-left override) are dropped, so a string a peer
-// chose (an identity, a branch name) cannot redraw or rewrite what is printed around it.
+// chose (an identity, a branch name) cannot redraw or rewrite what is printed around it, nor wear one of the
+// person's tags (unTag).
 func OneLine(s string, n int) string {
 	var out []rune
 	space := false
@@ -483,9 +529,9 @@ func OneLine(s string, n int) string {
 		}
 	}
 	if len(out) > n {
-		return string(out[:n]) + "…"
+		return unTag(string(out[:n])) + "…"
 	}
-	return string(out)
+	return unTag(string(out))
 }
 
 // Sanitise is text a peer wrote, made safe to hand to a terminal or a JSON consumer: what sanitise
