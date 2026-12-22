@@ -28,6 +28,7 @@ func serve(args []string, s Streams) error {
 	every := fs.Duration("sync-every", 3*time.Second, "peer pull interval")
 	rdir := fs.String("release-dir", "", "serve this release directory (manifest, signature, binaries) at /v1/release/")
 	requireSigned := fs.Bool("require-signed", os.Getenv("AIVOICEBUS_REQUIRE_SIGNED") == "1", "refuse messages that carry no valid signature (every client of 0.7.0 or later signs); also AIVOICEBUS_REQUIRE_SIGNED=1")
+	leaving := fs.Bool("leaving", os.Getenv("AIVOICEBUS_LEAVING") == "1", "this node is leaving the mesh: refuse client writes (clients write to another node) while serving reads and the peers' feeds; also AIVOICEBUS_LEAVING=1")
 	leaseMode := fs.String("lease-retention", "off", "scoped lease storage: off (default), observe (index only), or on (explicit opt-in; keeps raw audit history)")
 	leaseHosts := fs.String("lease-retention-hosts", "", "comma-separated exact builder host allowlist; required for on")
 	leaseKeep := fs.Duration("lease-retention-keep", 30*24*time.Hour, "minimum expired-lease identity retention before transient roster cleanup (at least 720h)")
@@ -59,6 +60,7 @@ func serve(args []string, s Streams) error {
 		BootstrapMaxAge: *bmax,
 		ReleaseDir:      *rdir,
 		RequireSigned:   *requireSigned,
+		Leaving:         *leaving,
 		LeaseRetention:  retention,
 		Out:             s.Out,
 	})
