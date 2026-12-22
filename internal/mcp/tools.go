@@ -241,11 +241,11 @@ var sendTool = tool{
 
 var whoTool = tool{
 	name:        "aivoicebus_who",
-	description: "List the agent sessions seen recently with their labels (repo, branch, tool, machine), optionally only those a selector would reach. Use it to check a target before sending.",
+	description: "Who is there: one row per machine naming the sessions to write to (listening or recently active) and their repo, under 2000 characters. With a selector, the sessions it would reach: use it to check a target before sending.",
 	schema: obj(nil, map[string]any{
 		"selector": str("only sessions this selector matches, such as @repo=name"),
 		"within":   str("how recently a session was seen, such as 90m or 3d (default 24h)"),
-		"labels":   map[string]any{"type": "boolean", "description": "every label each session declared, not only repo, branch, tool and model (much longer)"},
+		"labels":   map[string]any{"type": "boolean", "description": "instead, the 25 sessions seen most recently with every label each declared (much longer)"},
 	}),
 	run: func(s *Server, raw json.RawMessage) (string, error) {
 		var a struct {
@@ -294,32 +294,38 @@ var whoTool = tool{
 		cutoff := now.Add(-span)
 		var b strings.Builder
 		fmt.Fprintln(&b, view.UntrustedBanner) // identities and labels are whatever sessions declared about themselves
-		// The most recent first, and only the labels that pick a target: the whole roster with
-		// every label was 20 000 characters of context for one call (found with `aivoicebus tokens`).
+		// The most recent first. A row a machine by default: the whole roster with every label was
+		// 20 000 characters of context for one call (found with `aivoicebus tokens`).
 		sort.SliceStable(roster, func(i, j int) bool { return roster[i].Seen.After(roster[j].Seen) })
-		n := 0
+		var in []msg.RosterEntry
 		for _, e := range roster {
 			if e.Seen.Before(cutoff) || (sel != nil && !sel.Match(e.Labels)) {
 				continue
 			}
-			if n++; n > maxWhoRows {
-				break
-			}
-			labels := e.Labels
-			if !a.Labels {
-				labels = msg.Labels{}
-				for _, k := range []string{"repo", "branch", "model", msg.RoomsLabel} {
-					if v := e.Labels[k]; v != "" {
-						labels[k] = v
-					}
-				}
-			}
-			fmt.Fprintf(&b, "%s  %s\n", view.Session(e, now), view.Name(labels.String(), 300))
+			in = append(in, e)
 		}
-		if n == 0 {
+		if len(in) == 0 {
 			return "(no matching session seen in that time)", nil
 		}
-		if n > maxWhoRows {
+		if !a.Labels {
+			window := "in the last " + outbox.ReachWindowText
+			if a.Within != "" {
+				window = "in the last " + a.Within
+			}
+			selector, more := "", "More: selector @machine=NAME or @repo=NAME; labels: true for every label (long)."
+			if sel != nil {
+				selector, more = sel.String(), "labels: true shows every label of each (long)."
+			}
+			r := view.Roster{Sessions: in, Now: now, Live: outbox.LiveWithin, Me: identity.Me()}
+			for _, line := range r.Lines(selector, window, more, len(view.UntrustedBanner)+1) {
+				fmt.Fprintln(&b, line)
+			}
+			return b.String(), nil
+		}
+		for _, e := range in[:min(len(in), maxWhoRows)] {
+			fmt.Fprintf(&b, "%s  %s\n", view.Session(e, now), view.Name(e.Labels.String(), 300))
+		}
+		if len(in) > maxWhoRows {
 			fmt.Fprintf(&b, "[the %d seen most recently; narrow it with a selector or within]\n", maxWhoRows)
 		}
 		return b.String(), nil

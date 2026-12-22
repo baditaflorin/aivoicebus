@@ -281,9 +281,11 @@ $ aivoicebus ack <ID>
 warning: only 1 node(s) took the write
 [exit 0]
 $ aivoicebus who
-air/codex (seen <TIME>) machine=air,tool=codex can: tool:codex
-imac/claude (seen <TIME>) machine=imac,tool=claude can: tool:claude
-other/agent (seen <TIME>) can: tool:agent
+imac 1 active/1: imac/claude (seen <TIME>) (you)
+other 1 active/1: other/agent (seen <TIME>)
+air 1 active/1: air/codex (seen <TIME>)
+3 session(s) on 3 machine(s) seen in the last 24h, 3 active (in a wait, or seen in the last 30m).
+More: who @machine=NAME | who @repo=NAME | who --full (every session, all labels and capabilities)
 [exit 0]
 # labels and selectors
 $ aivoicebus whoami --labels
@@ -316,7 +318,9 @@ $ aivoicebus inbox
 (no unread messages)
 [exit 0]
 $ aivoicebus who @repo=alpha
-imac/claude (seen <TIME>)  machine=imac,repo=alpha,tool=claude  can: repo:alpha tool:claude
+imac/claude (seen <TIME>) repo=alpha
+1 session(s) seen in the last 24h match @repo=alpha, 1 active.
+`who SELECTOR --full` lists every match with all its labels.
 [exit 0]
 $ aivoicebus who @repo=nobody
 (no session this node knows of matches @repo=nobody)
