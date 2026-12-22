@@ -250,6 +250,9 @@ func Wait(ctx context.Context, c *client.Client, me string, f Filter, d, every t
 				tell = f.Person(m) || tell
 				continue
 			}
+			if f.Thread != "" && f.Progress == nil && msg.IsLapse(m) {
+				continue // the node saying nobody took it is no reply: it stays unread for the inbox
+			}
 			if (m.Kind == msg.KindClaim || m.Kind == msg.KindProgress) && f.Progress != nil && (f.Stop == nil || !f.Stop(m)) {
 				f.Progress(m)
 				_ = c.AckVia(m.ID, me, msg.ViaCLI, 0)

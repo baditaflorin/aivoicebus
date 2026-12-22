@@ -726,6 +726,18 @@ moment make one message (a node refuses a second message under an id it holds); 
 delivering it once the task is taken, withdrawn or expired. The session-start line for the person
 shows it like any task for the person.
 
+**Nothing expires in silence.** A task nobody takes is told, by the node, to the session that sent it and to the
+person of the machine it was meant for, in a line it makes up when they read their inbox and never stores (like a
+retraction notice). The sender gets `[untaken]` after 30 minutes and `[expired untaken]` when the task expires,
+each once, with why: nobody it reaches was seen, how many were shown it and passed it on, or that the named session
+never read it. The person gets the 30-minute line when no session was there to write it (same id as the written one,
+so there is only ever one), and an `[expired untaken]` line when it expires; `aivoicebus done ID` clears a line and
+leaves the task as it is. A node says an expiry for 72 hours after it. A task that was claimed, answered, withdrawn,
+replaced or settled gives no line, nor does an approval or token hand for the person (its sender asks again). The
+lines quote nothing a peer wrote, move the task to nobody and need no approval to read: who may take it is unchanged.
+They need nodes of the release that has them; an older node says nothing, as before. A decline or an `[untaken]` line
+reaching `--wait-reply` or `ask` is shown and takes nothing, so `--fallback` still moves the task on.
+
 None of this is on the wire: the offers a node made are its own memory (a restart forgets them, and
 the read receipts every node replicates say who was shown a task), the decline is a progress message
 every node since 0.10.0 stores, and the line under the task is a field the node sets on the copy it
@@ -1715,7 +1727,7 @@ aivoicebus needs (air) 3 wait for the person: 1 approval, 1 question, 1 task; th
 | `question` | an agent's `[ask-human]` question, with its choices | `answer ID`, `thread ID` |
 | `stuck` | an agent says it is blocked and asked for the person (`[stuck]`) | `answer ID`, `thread ID` |
 | `task` | any other task meant for the person (`task --person`, `[for the person]`) | `claim ID`, `done ID`, `thread ID` |
-| `escalated` | a task nobody took, told to the person (`--reply-by --escalate person`, an untaken task) | `thread ID`, `done ID` |
+| `escalated` | a task nobody took, told to the person (`--reply-by --escalate person`, an untaken or expired task) | `thread ID`, `done ID` (for a line the node made up, `thread` takes the task's id) |
 | `message` | a plain message to `<machine>/human` (what the trackpad taps and the keyboard light are for) | `thread ID`, `done ID` |
 | `held` | a message or shared file kept from agents on this machine, for the person to review | `held`, `unhold ID` |
 
