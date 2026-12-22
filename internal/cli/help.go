@@ -39,6 +39,7 @@ var helpTopics = []struct{ name, summary string }{
 	{"nodes", "show or refresh the node list"},
 	{"selftest", "send a probe through the mesh and read it back; --worker HOST and --file SIZE script the checks agents used to type by hand, in the test lane"},
 	{"hook", "the session hook the tools run (not for people)"},
+	{"answer-hook", "the hook that waits for the person's signed answer to a session (not for people; docs/passkey-answers.md)"},
 	{"mcp", "run the MCP server for tools that speak MCP"},
 	{"export", "write the message log to a file"},
 	{"import", "load an exported log"},
