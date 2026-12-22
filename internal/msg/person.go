@@ -77,14 +77,14 @@ func KnownTool(name string) bool {
 func PersonStep(m Message) string {
 	line, _, _ := strings.Cut(strings.TrimSpace(m.Body), "\n")
 	switch {
+	case IsProposal(m):
+		return "read it: aivoicebus proposal show " + m.ID + " | decide: aivoicebus proposal approve " + m.ID + "  (or: aivoicebus proposal reject " + m.ID + ")"
 	case strings.HasPrefix(line, TokenHandTag):
 		return "aivoicebus token install " + m.ID
 	case strings.HasPrefix(line, ApprovalTag):
 		return "aivoicebus approve " + m.ID + "  (or: aivoicebus deny " + m.ID + ")"
 	case strings.HasPrefix(line, strings.TrimSpace(AskPrefix)):
 		return "aivoicebus answer " + m.ID
-	case IsProposal(m):
-		return "read it: aivoicebus proposal show " + m.ID + " | decide: aivoicebus proposal approve " + m.ID + "  (or: aivoicebus proposal reject " + m.ID + ")"
 	case m.Kind == KindTask:
 		return "already done or not needed: aivoicebus done " + m.ID + " | to do it: aivoicebus claim " + m.ID
 	}

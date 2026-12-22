@@ -1716,9 +1716,9 @@ aivoicebus needs (air) 3 wait for the person: 1 approval, 1 question, 1 task; th
 | `stuck` | an agent says it is blocked and asked for the person (`[stuck]`) | `answer ID`, `thread ID` |
 | `task` | any other task meant for the person (`task --person`, `[for the person]`) | `claim ID`, `done ID`, `thread ID` |
 | `escalated` | a task nobody took, told to the person (`--reply-by --escalate person`, an untaken task) | `thread ID`, `done ID` |
-| `proposal` | a change an agent proposes, with its evidence ([proposals](#proposals-an-agent-suggests-the-person-decides)) | `proposal approve ID`, `proposal reject ID`, `proposal show ID` |
 | `message` | a plain message to `<machine>/human` (what the trackpad taps and the keyboard light are for) | `thread ID`, `done ID` |
 | `held` | a message or shared file kept from agents on this machine, for the person to review | `held`, `unhold ID` |
+| `proposal` | a change an agent proposes, with its evidence ([proposals](#proposals-an-agent-suggests-the-person-decides)) | `proposal approve ID`, `proposal reject ID`, `proposal show ID` |
 
 An item leaves the list when it is **settled the way the existing commands settle it**, never by a rule of its own: the person
 answered it (`answer`, which acks it), approved or denied it (`approve` and `deny` ack the request for the person too, from 0.19.0:
