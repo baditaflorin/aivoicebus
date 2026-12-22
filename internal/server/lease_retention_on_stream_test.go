@@ -23,6 +23,15 @@ import (
 
 var retentionStreamNow = time.Date(2031, 6, 1, 12, 0, 0, 0, time.UTC)
 
+// retentionWait is how long these tests wait for a step that has to happen: a stream reaching its writer, a renewal and a
+// rewrite while the writer is held, a close while it is held, a stream ending once it is let go. Each of them takes
+// milliseconds or does not happen at all: the writer is held until after the step, so a step that it pinned waits for a
+// release that comes only when the test gives up. The limit is there to end a hung test and is never compared with how long a
+// machine takes (a build host under load needed 3 s to set the test up and 2 s for a renewal). It is below the 30 s after
+// which the store cancels a pinned read by itself (historyPin), so that a pin that is never released fails here and is not
+// waited out until it expires.
+const retentionWait = 20 * time.Second
+
 func retentionStreamRecords(count int, withLane bool) []msg.Record {
 	var records []msg.Record
 	add := func(m msg.Message) {
@@ -179,7 +188,7 @@ func TestLeaseRetentionOnHTTPMidstreamReadFailureCannotSucceedPartially(t *testi
 	}
 	select {
 	case <-done:
-	case <-time.After(2 * time.Second):
+	case <-time.After(retentionWait):
 		t.Fatal("failed stream did not terminate")
 	}
 	select {
@@ -225,7 +234,7 @@ func TestLeaseRetentionOnSlowHTTPWriterDoesNotPinRenewalOrTestLaneRewrite(t *tes
 	}()
 	select {
 	case <-entered:
-	case <-time.After(2 * time.Second):
+	case <-time.After(retentionWait):
 		t.Fatal("no actual object reached slow writer")
 	}
 	progress := make(chan error, 1)
@@ -244,7 +253,7 @@ func TestLeaseRetentionOnSlowHTTPWriterDoesNotPinRenewalOrTestLaneRewrite(t *tes
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(retentionWait):
 		t.Fatal("slow network writer pinned a renewal or raw rewrite")
 	}
 	release()
@@ -253,7 +262,7 @@ func TestLeaseRetentionOnSlowHTTPWriterDoesNotPinRenewalOrTestLaneRewrite(t *tes
 		if err != nil {
 			t.Fatal("old snapshot did not survive append/rewrite", err)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(retentionWait):
 		t.Fatal("stream did not finish after writer resumed")
 	}
 }
@@ -265,7 +274,7 @@ func TestLeaseRetentionOnCloseIsNotPinnedBySlowHTTPWriter(t *testing.T) {
 	go func() { _, err := c.Leases(); finished <- err }()
 	select {
 	case <-entered:
-	case <-time.After(2 * time.Second):
+	case <-time.After(retentionWait):
 		t.Fatal("no actual object reached slow writer")
 	}
 	closed := make(chan error, 1)
@@ -275,7 +284,7 @@ func TestLeaseRetentionOnCloseIsNotPinnedBySlowHTTPWriter(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(retentionWait):
 		t.Fatal("slow HTTP writer pinned Store.Close")
 	}
 	release()
@@ -284,7 +293,7 @@ func TestLeaseRetentionOnCloseIsNotPinnedBySlowHTTPWriter(t *testing.T) {
 		if err == nil {
 			t.Fatal("store closure produced a valid partial lease response")
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(retentionWait):
 		t.Fatal("closed store did not terminate the streaming request")
 	}
 }
