@@ -310,3 +310,34 @@ func TestTheWorkerHeartbeatIsInsideQuietAfter(t *testing.T) {
 		t.Errorf("heartbeat every %s, quiet after %s", worker.HeartbeatEvery, tasks.QuietAfter)
 	}
 }
+
+// The person's copy of a stuck call that names a task goes away by itself once that agent ends the
+// task's conversation; while it only reports progress or says stuck again, it stays.
+func TestAStuckNoticeClearsWhenTheAgentEndsTheThread(t *testing.T) {
+	mesh(t)
+	c, _ := client.FromEnv()
+	id := sendTask(t, boss, "lap", "collect the history")
+	t.Setenv("AIVOICEBUS_ME", sb)
+	for _, args := range [][]string{
+		{"claim", id},
+		{"stuck", "--re", id, "waiting for a key"},
+		{"progress", "--re", id, "still waiting for it"},
+		{"stuck", "--re", id, "now the disk is full too"},
+	} {
+		if code, _, e := run(t, "", args...); code != 0 {
+			t.Fatalf("%v: %s", args, e)
+		}
+	}
+	if in, _ := c.Inbox(msg.HumanOf(sb), false); len(in) != 2 {
+		t.Fatalf("both notices wait while the agent works: %+v", in)
+	}
+	if code, _, e := run(t, "", "reply", "--re", id, "--end", "DONE: the history is collected"); code != 0 {
+		t.Fatalf("end: %s", e)
+	}
+	if in, _ := c.Inbox(msg.HumanOf(sb), false); len(in) != 0 {
+		t.Errorf("still handed to the person: %+v", in)
+	}
+	if code, out, _ := run(t, "", "answer"); code != 0 || !strings.Contains(out, "no open questions") {
+		t.Errorf("answer: %d %s", code, out)
+	}
+}

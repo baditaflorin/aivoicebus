@@ -174,7 +174,7 @@ func SendStuck(c *client.Client, r StuckReq, warn io.Writer) (StuckResult, error
 	}
 	where := ""
 	if thread.ID != "" {
-		where = fmt.Sprintf(" (on %s %s, thread %s)", KindWord(thread.Kind), thread.ID, thread.Thread)
+		where = msg.StuckWhere(KindWord(thread.Kind), thread.ID, thread.Thread)
 	}
 	if res.Peer != "" {
 		p, err := outbox.Prepare(c, outbox.Request{To: res.Peer, Kind: msg.KindTask, TargetSaid: true,
