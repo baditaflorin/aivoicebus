@@ -709,12 +709,16 @@ func (s *Store) addMsgLocked(m msg.Message) {
 }
 
 // closedForLocked reports whether m need not be put in front of me: a question to several
-// sessions that someone other than its sender has answered, or a task to several sessions that a
-// session other than me took first (see msg.TaskOwner). An answer or claim its sender retracted
-// does not count, so retracting it opens the question or the task again.
+// sessions that someone other than its sender has answered, a task to several sessions that a
+// session other than me took first (see msg.TaskOwner), or a stuck notice to a person whose sender
+// has moved on (movedOnLocked). An answer or claim its sender retracted does not count, so
+// retracting it opens the question, the task or the notice again.
 func (s *Store) closedForLocked(m msg.Message, me string) bool {
 	if !msg.IsBulletin(m.To) {
 		return false
+	}
+	if s.movedOnLocked(m) {
+		return true
 	}
 	switch m.Kind {
 	case msg.KindQuestion:

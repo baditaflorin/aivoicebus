@@ -1086,7 +1086,16 @@ With `--re` the thread's other side hears it as progress (its wait prints `is ST
 By default (`--need person`) this machine's person hears it too: the whole reason in their inbox
 (`<machine>/human`; `aivoicebus answer` lists it, `aivoicebus answer ID` answers it) and, with a notify
 URL, a phone notification that carries who, which task and the reason cut to 80 characters, never
-the task's or anyone else's words. `--need peer` asks one session listening right now (as `task --any`
+the task's or anyone else's words.
+
+The person's copy goes away by itself once the agent that sent it answers (`reply --kind answer`) or ends
+(`reply --end`) the thread it was stuck in (`--re`), so finished work leaves no notice behind. Progress, a state,
+a plain reply, another `stuck`, a withdrawn answer and anyone else's words do not clear it; a notice sent without
+`--re` names no thread and stays; nothing that must be answered ever goes this way. The nodes judge it when mail
+is read and write nothing, `--all` and `thread ID` still show it, and a node of an older release goes on
+delivering it.
+
+`--need peer` asks one session listening right now (as `task --any`
 picks), and `--need WORD` one listening with that tool or capability (`--need codex`, `--need gpu`),
 as a task it can claim; with nobody listening the person is told instead. A task sent with
 `--wait-reply` also says once when the session that took it goes silent for `--quiet-after` (default
@@ -1776,7 +1785,7 @@ aivoicebus needs (air) 3 wait for the person: 1 approval, 1 question, 1 task; th
 An item leaves the list when it is **settled the way the existing commands settle it**, never by a rule of its own: the person
 answered it (`answer`, which acks it), approved or denied it (`approve` and `deny` ack the request for the person too, from 0.19.0:
 before, the request stayed listed by `answer`, `status` and the hooks until something else acked it), claimed it, settled it with
-`done`, its sender withdrew it (`retract`), a task nobody took was taken or withdrawn, it passed its lifetime, a fleet-update task
+`done`, its sender withdrew it (`retract`), a stuck agent answered or ended the thread it was stuck in, a task nobody took was taken or withdrawn, it passed its lifetime, a fleet-update task
 is for a release this machine already runs, its `--done-when` is met here, or a later message replaced it. The list is what a node
 hands the person when asked without making them a session (`inbox?peek=1`, never an acknowledgement, so looking changes nothing and
 the person never shows on the roster): the nodes apply their own settled rules, `needs` adds none. A message read by an agent on this
