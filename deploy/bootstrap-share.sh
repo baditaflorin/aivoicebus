@@ -8,6 +8,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ACTION="${1:?usage: $0 on|off [node]}"; NODE="${2:-node-a}"
 . deploy/nodes.sh   # NODES from deploy/nodes.conf, the one list of nodes
+. deploy/ops.sh
 ALIAS=""; IP=""
 for n in "${NODES[@]}"; do
   IFS=: read -r name a ip <<<"$n"
@@ -27,7 +28,8 @@ if [ "$ACTION" = on ]; then
     sed -i '/^BOOTSTRAP_ARGS=/d' /etc/aivoicebus/node.env
     echo 'BOOTSTRAP_ARGS=--bootstrap-file /srv/aivoicebus-share/bundle.tgz --bootstrap-key $KEY' >> /etc/aivoicebus/node.env
     systemctl restart aivoicebus
-    for i in \$(seq 1 40); do curl -fsS http://$IP:7777/healthz >/dev/null 2>&1 && break; sleep 1; done"
+    $(node_up_cmd "$IP" 7777 40)
+    up || true"
   CODE=$(curl -s -o /dev/null -w '%{http_code}' "http://$IP:7777/bootstrap/$KEY.tgz")
   [ "$CODE" = 200 ] || { echo "download check failed: HTTP $CODE" >&2; exit 1; }
   echo "serving (24h): http://$IP:7777/bootstrap/$KEY.tgz"
@@ -36,7 +38,8 @@ else
     sed -i '/^BOOTSTRAP_ARGS=/d' /etc/aivoicebus/node.env
     rm -rf /srv/aivoicebus-share
     systemctl restart aivoicebus
-    for i in \$(seq 1 40); do curl -fsS http://$IP:7777/healthz >/dev/null 2>&1 && break; sleep 1; done"
+    $(node_up_cmd "$IP" 7777 40)
+    up || true"
   KEY=$(cat "$KEYFILE" 2>/dev/null || echo none)
   echo "after off: HTTP $(curl -s -o /dev/null -w '%{http_code}' "http://$IP:7777/bootstrap/$KEY.tgz") (expect 404)"
   rm -f "$KEYFILE"

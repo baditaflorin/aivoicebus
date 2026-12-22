@@ -314,6 +314,14 @@ never downgraded; the rollout stops, so nodes after it are never touched. Rollin
 new wire features: a node that predates them stores a selector with alternatives (`a|b`) or an
 exclusion (`!=`) and delivers it to nobody, and `aivoicebus send` warns when it sees one.
 
+An install takes nothing from a node that this machine does not have. Without
+`~/.config/aivoicebus/observer-token` here, each node keeps its observer setup
+(`AIVOICEBUS_NODE_OBSERVER=0` removes it). A node where `aivoicebus.service` does not run while
+something else answers on its address (another unit, a container, a socket proxy) is left alone and
+reported: upgrade it by hand, and give `rollout.sh` `--skip NODE` so it goes on with the others. A node
+whose firewall drops connections to its own address cannot ask itself for `/healthz`; it is taken as
+up when the unit is active and listening, and `rollout.sh` then checks it from your machine as always.
+
 ## Adding a node
 
     deploy/add-node.sh node-d node-d_bastion 10.0.0.9              # the plan

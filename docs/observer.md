@@ -35,9 +35,9 @@ AIVOICEBUS_BIN=… deploy/install.sh --apply <node>
 
 `install.sh` copies the token to `/etc/aivoicebus/observer-token`, hands it to the
 service as a systemd credential (never on a command line) and starts the node with
-`--observer-token-file`. Without the local file the nodes accept the tokens of their token
-file only, and an observer token installed earlier is removed. The token must be at least 24
-characters and differ from every token of the token file.
+`--observer-token-file`. Without the local file each node keeps the observer setup it has,
+so installing from another machine takes nothing away; `AIVOICEBUS_NODE_OBSERVER=0` removes it.
+The token must be at least 24 characters and differ from every token of the token file.
 
 On a mesh that retired its shared token ([operations.md](operations.md#retiring-the-shared-token))
 the observer token is also the one that reads the whole log for a backup (`aivoicebus export`): a
