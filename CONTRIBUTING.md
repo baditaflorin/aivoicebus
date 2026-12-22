@@ -33,8 +33,12 @@ Set `AIVOICEBUS_SKIP_LAB=1` to leave the lab out while you iterate.
   into a directory after the test that owns it has returned: no timer or goroutine that outlives its owner (a test removes its
   temp dir at once, and `TempDir RemoveAll cleanup: ... directory not empty` is such a writer), and a test that makes a command
   give up waits for what the command left running. Do not assert an upper bound on elapsed time; assert what bounds it (a value,
-  or "it returned while the node still held the request"). A read from a node other than the one written to goes through
-  `eventually` or a replication gate. Before sending a test change, run it many times squeezed, for example
+  or "it returned while the node still held the request"). A test of a deadline makes the alternative to it unbounded (a node
+  that never answers, a client timeout or a hedge delay of an hour) and checks that the call came back at all, with a limit
+  of 30 s that a slow machine does not reach; where the guarantee is that nothing more is asked after the budget, count what
+  reached the node. A test that something stays linear compares what it allocates for N and for 4N, not a clock. A read from
+  a node other than the one written to goes through `eventually` or a replication gate; a gate that compares nodes reads each one once and compares those answers (a fresh
+  read for every comparison lets replication move in between, and a node that is still behind passes: `same_records` in the lab). Before sending a test change, run it many times squeezed, for example
   `docker run --cpus 1.5 ... go test -race -count=20 ./internal/hook`.
 - Never put credential-shaped literals in tests: build them from fragments at run time, so scanners and GitHub push
   protection stay quiet (see `internal/secrets/corpus_test.go`).

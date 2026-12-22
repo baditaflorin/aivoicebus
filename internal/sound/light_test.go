@@ -791,21 +791,33 @@ func TestAFlashStartsTheHelperWithTheLockAndEachItemAsItsOwnArgument(t *testing.
 	lightSetup(t)
 	start = realStart
 	lightOn(t)
-	record := filepath.Join(t.TempDir(), "argv")
-	script := "#!/bin/sh\nsleep 1\nfor a in \"$@\"; do echo \"$a\"; done > '" + record + "'\n"
+	dir := t.TempDir()
+	record, hold := filepath.Join(dir, "argv"), filepath.Join(dir, "hold")
+	// The helper records what it was run with and then stays until the test lets it go: Play being back while it is
+	// still running is the check that a flash does not wait for it. A Play that waited would wait for a release that
+	// only comes after it. Taking the hold file away is the release, and a directory that is gone is one too, so the
+	// helper ends whatever happens to the test.
+	script := "#!/bin/sh\nfor a in \"$@\"; do echo \"$a\"; done > '" + record + ".tmp'\nmv '" + record + ".tmp' '" + record + "'\nwhile [ -e '" + hold + "' ]; do sleep 0.05; done\n"
 	if err := os.WriteFile(lightHelperPath(), []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	began := time.Now()
-	Play(Urgent, Options{})
-	if time.Since(began) > 500*time.Millisecond {
+	if err := os.WriteFile(hold, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Remove(hold) })
+	played := make(chan struct{})
+	go func() { defer close(played); Play(Urgent, Options{}) }()
+	select {
+	case <-played:
+	case <-time.After(30 * time.Second):
 		t.Fatal("Play waited for the helper: a hook must not")
 	}
 	var got []byte
-	for i := 0; i < 60 && len(got) == 0; i++ {
-		time.Sleep(100 * time.Millisecond)
+	for end := time.Now().Add(30 * time.Second); len(got) == 0 && time.Now().Before(end); {
+		time.Sleep(10 * time.Millisecond)
 		got, _ = os.ReadFile(record)
 	}
+	os.Remove(hold)
 	want := append([]string{"--lock", filepath.Join(config.Dir(), lightLockFile), "--result", filepath.Join(config.Dir(), lightResultFile)}, lightDefaultArgs(Urgent)...)
 	if strings.TrimSpace(string(got)) != strings.Join(want, "\n") {
 		t.Fatalf("the helper was run with\n%s\nwant\n%s", got, strings.Join(want, "\n"))

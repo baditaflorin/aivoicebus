@@ -152,7 +152,16 @@ M=$(AIVOICEBUS_ME=lab/sender AIVOICEBUS_URL="$(url 1)" AIVOICEBUS_TOKEN="$(tok)"
 has "send to node 1 is accepted" "^sent " "$M"
 mesh_nodes() { AIVOICEBUS_URL="$ALLURLS" AIVOICEBUS_TOKEN="$(tok)" "$NEW" mesh --json 2>/dev/null; }
 eventually "node 4 serves it to the reader" 20 bash -c "AIVOICEBUS_ME=lab/reader AIVOICEBUS_URL='$(url 4)' AIVOICEBUS_TOKEN='$(tok)' '$NEW' inbox --full | grep -q 'hello from node 1'"
-same_records() { [ "$(records_of 1)" = "$(records_of 2)" ] && [ "$(records_of 2)" = "$(records_of 3)" ] && [ "$(records_of 3)" = "$(records_of 4)" ]; }
+# Every node holds the same records. Each node is asked once, and the answers are compared with one another: comparing a fresh
+# answer of one node with a fresh answer of the next lets replication move between the asks, so node 1 asked at 4 records and
+# node 2 asked at 4 (before the write reached either) were "the same", node 2 asked again at 6 was the same as node 3, and the
+# check passed while node 1 still lacked the write (the amend section then found "no other session had read it"). An answer with
+# no records (a node that did not answer in time counts 0) is not agreement either.
+same_records() {
+  local a b c d
+  a=$(records_of 1); b=$(records_of 2); c=$(records_of 3); d=$(records_of 4)
+  [ "$a" -gt 0 ] && [ "$a" = "$b" ] && [ "$b" = "$c" ] && [ "$c" = "$d" ]
+}
 eventually "every node holds the same number of records" 20 same_records
 
 section "a sender takes a message back (retraction)"

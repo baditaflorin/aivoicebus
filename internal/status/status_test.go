@@ -53,6 +53,22 @@ func frozen(t *testing.T) *httptest.Server {
 	return srv
 }
 
+// gatherWithin is Gather, and fails the test if it has not returned after 30 s. That is for "must not wait for ever"
+// (a probe that never returns, a node that never answers): what is guarded against is a screen that does not come,
+// not a slow machine, so no test here compares how long Gather took with its budget.
+func gatherWithin(t *testing.T, o Options) Report {
+	t.Helper()
+	var r Report
+	done := make(chan struct{})
+	go func() { defer close(done); r = Gather(o) }()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("Gather still running after 30s")
+	}
+	return r
+}
+
 // fakeHealth is a node that answers only /v1/health, with h (its clock moved by skew).
 func fakeHealth(t *testing.T, h msg.Health, skew time.Duration) *httptest.Server {
 	t.Helper()
@@ -249,19 +265,18 @@ func TestNothingToDo(t *testing.T) {
 	checkScreen(t, out)
 }
 
-// The hedged-read check of the lab, for the whole screen: with the first node frozen, every part
-// that needs one node still answers, well inside the budget.
+// The hedged-read check of the lab, for the whole screen: with the first node frozen, every part that needs one node
+// still answers, inside the budget. A part that missed the budget is unknown, so no unknown part is the check; the budget
+// is 5 s, twenty times the hedge delay, so that only a node that is not asked, and not a slow machine, leaves a part
+// unknown. The screen itself waits out the budget for the frozen node, which is reported down at the end of it: the parts
+// that did so are asked to be in a second before the screen is drawn (NetSlack), a margin that a stall of less than a
+// second cannot take away. (What a longer stall does to them is what the budget is: the part is unknown.)
 func TestFrozenNodeCostsNoMoreThanTheBudget(t *testing.T) {
 	f := frozen(t)
 	good, _ := node(t, "good", "0.10.4", "")
 	o := opts(f.URL, good.URL)
-	o.Budget = 1500 * time.Millisecond
-	t0 := time.Now()
-	r := Gather(o)
-	took := time.Since(t0)
-	if took > 2*time.Second {
-		t.Errorf("took %s with one node frozen; the budget is 1.5s", took)
-	}
+	o.Budget, o.NetSlack = 5*time.Second, time.Second
+	r := gatherWithin(t, o)
 	if len(r.Unknown) != 0 {
 		t.Errorf("unknown with one node of two up: %v", r.Unknown)
 	}
@@ -277,12 +292,8 @@ func TestFrozenNodeCostsNoMoreThanTheBudget(t *testing.T) {
 // With every node frozen nothing hangs: the parts that need a node are unknown, the rest is shown.
 func TestEveryNodeFrozenIsUnknownNotAHang(t *testing.T) {
 	o := opts(frozen(t).URL, frozen(t).URL)
-	o.Budget = 600 * time.Millisecond
-	t0 := time.Now()
-	r := Gather(o)
-	if took := time.Since(t0); took > 1100*time.Millisecond {
-		t.Errorf("took %s; the budget is 600ms", took)
-	}
+	o.Budget, o.NetSlack = 5*time.Second, time.Second // the nodes' answer, that they are down, is due a second before the screen
+	r := gatherWithin(t, o)                           // back at all: nothing but the budget can end the wait for a node that never answers
 	want := []string{"token", "inbox", "tasks", "person", "pause", "standby"}
 	got := append([]string(nil), r.Unknown...)
 	sort.Strings(got)
@@ -300,30 +311,52 @@ func TestEveryNodeFrozenIsUnknownNotAHang(t *testing.T) {
 		t.Errorf("unknown fix = %v", fs)
 	}
 	out := render(r)
-	if !strings.Contains(out, "? token    unknown: no answer within 600ms") {
+	if !strings.Contains(out, "? token    unknown: no answer within 5000ms") {
 		t.Errorf("screen:\n%s", out)
 	}
 	checkScreen(t, out)
 }
 
-// The budget counts from the command's start: time spent before Gather (the identity) is part of it.
-func TestBudgetCountsFromTheStart(t *testing.T) {
+// The budget counts from the command's start: time spent before Gather (the identity) is part of it, and the parts
+// never get less than minLeft however much of it is gone. The arithmetic is deadlineFor, which takes the clock as an
+// argument, so it is checked on values.
+func TestDeadlineCountsFromTheStart(t *testing.T) {
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name         string
+		start        time.Time
+		budget, left time.Duration
+	}{
+		{"just started", now, 1500 * time.Millisecond, 1500 * time.Millisecond},
+		{"a second spent", now.Add(-time.Second), 1500 * time.Millisecond, 500 * time.Millisecond},
+		{"most of it spent", now.Add(-time.Second), 1200 * time.Millisecond, minLeft},
+		{"all of it spent", now.Add(-time.Hour), 1500 * time.Millisecond, minLeft},
+	} {
+		if got := deadlineFor(c.start, c.budget, now).Sub(now); got != c.left {
+			t.Errorf("%s: %v left, want %v", c.name, got, c.left)
+		}
+	}
+}
+
+// Gather uses it: with a budget of an hour of which all but two seconds is spent, the screen is drawn after about
+// the two seconds, not after the hour. A probe that never returns would hold a screen that counted the budget from
+// Gather's own start for the hour; Gather being back at all is the check.
+func TestGatherCountsTheBudgetFromTheStart(t *testing.T) {
 	good, _ := node(t, "good", "0.10.4", "")
 	o := opts(good.URL)
 	block := make(chan struct{})
 	defer close(block)
 	o.Held = func() int { <-block; return 0 }
-	o.Budget = 1500 * time.Millisecond
-	o.Start = time.Now().Add(-time.Second)
-	r := Gather(o)
-	if took := time.Since(o.Start); took > 2*time.Second || r.TookMs < 1000 {
-		t.Errorf("took %s from the start (took_ms %d)", took, r.TookMs)
-	}
+	o.Budget = time.Hour
+	o.Start = time.Now().Add(-time.Hour + 2*time.Second)
+	r := gatherWithin(t, o)
 	if r.Inbox == nil || !slices.Contains(r.Unknown, "held") {
 		t.Errorf("healthy read or deadline-bound probe: %v", r.Unknown)
 	}
-	o.Start = time.Now().Add(-time.Hour) // never less than minLeft
-	if r = Gather(o); r.Inbox == nil {
+	// never less than minLeft: the nodes are still asked when the budget is long gone
+	o.Start = time.Now().Add(-time.Hour)
+	o.Budget = 1500 * time.Millisecond
+	if r = gatherWithin(t, o); r.Inbox == nil {
 		t.Errorf("no time left at all: %v", r.Unknown)
 	}
 }
@@ -332,15 +365,11 @@ func TestBudgetCountsFromTheStart(t *testing.T) {
 func TestSlowLocalProbeIsBounded(t *testing.T) {
 	a, _ := node(t, "na", "0.10.4", "")
 	o := opts(a.URL)
-	o.Budget = 400 * time.Millisecond
+	o.Budget = 2 * time.Second // long enough that a stall of a second or so does not cost the other parts their answers
 	block := make(chan struct{})
 	defer close(block)
 	o.Held = func() int { <-block; return 0 }
-	t0 := time.Now()
-	r := Gather(o)
-	if took := time.Since(t0); took > 900*time.Millisecond {
-		t.Errorf("took %s", took)
-	}
+	r := gatherWithin(t, o) // back at all, though the probe never returns
 	if !slices.Equal(r.Unknown, []string{"held"}) {
 		t.Errorf("unknown = %v", r.Unknown)
 	}

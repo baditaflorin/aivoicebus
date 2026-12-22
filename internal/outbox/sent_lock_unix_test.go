@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/baditaflorin/aivoicebus/internal/msg"
 )
 
 // patient makes remembering wait long enough that a busy machine cannot make a test skip an entry:
@@ -116,13 +118,19 @@ func TestASendIsNeverHeldUpByAnotherThatHoldsTheLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	began := time.Now()
-	out, err := p.Send(c)
+	// The lock is held until this test lets go of it, after the send: a send that waited for it, instead of giving up
+	// remembering after sentLockWait, would never come back. Back at all is the check, with a limit that a slow
+	// machine does not reach.
+	var out msg.Message
+	done := make(chan struct{})
+	go func() { defer close(done); out, err = p.Send(c) }()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("remembering gives up quickly instead of holding the send up: the send is still waiting")
+	}
 	if err != nil || out.ID == "" {
 		t.Fatalf("the send succeeds: %v %+v", err, out)
-	}
-	if waited := time.Since(began); waited > 2*time.Second {
-		t.Errorf("remembering gives up quickly instead of holding the send up: %v", waited)
 	}
 	if _, _, found := lastSent(meID, clock(), false); found {
 		t.Error("while another send holds the lock this one is not remembered: best effort stays best effort")
