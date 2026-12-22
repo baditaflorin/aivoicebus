@@ -25,6 +25,8 @@ bad=$(gofmt -l .)
 go vet ./...
 go test -race -count=1 ./...
 
+scripts/test-mesh-watch.sh
+
 D=$(mktemp -d); trap 'rm -rf "$D"' EXIT
 scripts/build.sh "$(go env GOOS)" "$(go env GOARCH)" "$D/aivoicebus"
 if ! scripts/smoke.sh "$D/aivoicebus" 2>"$D/smoke.err" >"$D/smoke.txt"; then

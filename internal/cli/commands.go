@@ -366,6 +366,7 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 	fmt.Fprintln(sentOut, "sent", out.ID, "thread", out.Thread)
 	repeat := out.ID != plan.Msg.ID // the node already held these very words from this sender (store dupWindow)
 	if repeat {
+		config.NoteFriction(identity.Me(), "cli:"+name, "resent", out.ID)
 		ago := "moments"
 		if d := time.Since(out.At).Round(time.Second); d >= time.Second {
 			ago = d.String()
@@ -471,6 +472,7 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 				return fmt.Errorf("moving the task on to %s: %w", next, err)
 			}
 			fmt.Fprintf(s.Err, "%s: took %s back and gave it to %s as %s\n", why, old, view.Name(next, msg.MaxIdentity), cur.ID)
+			config.NoteFriction(me, "cli:"+name, "moved-on", old)
 			if nextWhy != "" {
 				mv.why = nextWhy
 				fmt.Fprintf(s.Err, "  %s: %s\n", view.Name(next, msg.MaxIdentity), nextWhy)
@@ -495,10 +497,12 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 			}
 			progress := claimProgress(s)
 			got, err := waitFor(c, me, tasks.Filter{Thread: cur.Thread, Progress: func(m msg.Message) {
-				if takenBy == "" {
-					takenBy, takenAt = m.From, m.At
+				if !msg.SaysNobodyTook(m) { // a decline or a node's "still untaken" takes nothing: the task can still move on
+					if takenBy == "" {
+						takenBy, takenAt = m.From, m.At
+					}
+					lastWordAt, lastHeard = m.At, time.Now()
 				}
-				lastWordAt, lastHeard = m.At, time.Now()
 				progress(m)
 			}}, window, 3*time.Second)
 			if err == nil {
@@ -526,6 +530,9 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 				fmt.Fprintf(s.Err, "no answer in %s; later: aivoicebus wait --thread %s\n", waitReply.String(), cur.Thread)
 				if *asJSON {
 					_ = writeJSON(s.Out, result(cur, nil, "timeout"))
+				}
+				if exp, ok := cur.ExpiresAt(); ok && cur.Kind == msg.KindTask && takenBy == "" && time.Now().After(exp) {
+					return outbox.Tag("task-expired-waiting", exitError{exitTimeout}) // for `aivoicebus retro`
 				}
 				return exitError{exitTimeout}
 			}

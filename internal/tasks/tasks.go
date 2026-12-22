@@ -39,9 +39,9 @@ func Find(c *client.Client, id string) (msg.Message, []msg.Message, error) {
 			case m.Kind != msg.KindTask:
 				return msg.Message{}, nil, outbox.Usagef("%s is not a task (it is a %s); answer it with: aivoicebus reply --re %s", id, KindWord(m.Kind), id)
 			case m.Retracted != nil: // a withdrawn task is nobody's to take
-				return msg.Message{}, nil, fmt.Errorf("task %s was withdrawn by its sender, so nothing was claimed: ask the sender for a fresh one if the work is still wanted", id)
+				return msg.Message{}, nil, outbox.Tag("task-withdrawn", fmt.Errorf("task %s was withdrawn by its sender, so nothing was claimed: ask the sender for a fresh one if the work is still wanted", id))
 			case m.Exp != nil && time.Now().After(*m.Exp):
-				return msg.Message{}, nil, fmt.Errorf("task %s expired at %s, so nothing was claimed: ask the sender for a fresh one if the work is still wanted", id, m.Exp.Local().Format("15:04"))
+				return msg.Message{}, nil, outbox.Tag("task-expired", fmt.Errorf("task %s expired at %s, so nothing was claimed: ask the sender for a fresh one if the work is still wanted", id, m.Exp.Local().Format("15:04")))
 			}
 			return m, ms, nil
 		}
@@ -249,6 +249,9 @@ func Wait(ctx context.Context, c *client.Client, me string, f Filter, d, every t
 			if person && msg.PersonOnly(m) {
 				tell = f.Person(m) || tell
 				continue
+			}
+			if f.Thread != "" && f.Progress == nil && msg.IsLapse(m) {
+				continue // the node saying nobody took it is no reply: it stays unread for the inbox
 			}
 			if (m.Kind == msg.KindClaim || m.Kind == msg.KindProgress) && f.Progress != nil && (f.Stop == nil || !f.Stop(m)) {
 				f.Progress(m)

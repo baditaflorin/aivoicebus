@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/baditaflorin/aivoicebus/internal/config"
 	"github.com/baditaflorin/aivoicebus/internal/identity"
 	"github.com/baditaflorin/aivoicebus/internal/msg"
 	"github.com/baditaflorin/aivoicebus/internal/outbox"
@@ -137,6 +138,10 @@ var askTool = tool{
 		var progress strings.Builder
 		claimed := false
 		f := tasks.Filter{Thread: out.Thread, Progress: func(m msg.Message) {
+			if msg.SaysNobodyTook(m) {
+				progressLine(&progress, m)
+				return
+			}
 			claimed = true
 			fmt.Fprintf(&progress, "%s took it: %q\n", view.Name(m.From, msg.MaxIdentity), view.OneLine(m.Body, 120))
 		}}
@@ -154,6 +159,7 @@ var askTool = tool{
 		}
 		if by, _, known := tasks.TakenBy(c, out); !claimed && known && by == "" {
 			if _, err := c.Retract(out.ID, me, false, false); err == nil {
+				config.NoteFriction(me, "mcp:aivoicebus_ask", "nobody-took-it", out.ID)
 				return head + fmt.Sprintf("NOBODY TOOK IT within %ds: took it back. Ask again later or another target.", a.ClaimSeconds), nil
 			}
 		}
