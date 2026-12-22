@@ -8,7 +8,7 @@
 # hook and MCP server) are pointed at them and every behaviour the unit tests only simulate
 # is exercised on real sockets and real processes: replication, a hung node, a lost disk,
 # the per-prompt hook, an MCP session, a backup restore, token rotation, canary rollouts
-# with automatic rollback, and adding a node; then the release tooling: signing from the
+# with automatic rollback, and adding and removing a node; then the release tooling: signing from the
 # binaries' own stamp, the release lock between sessions, and the rollout's watcher.
 #
 #   scripts/lab.sh            # needs Linux (127.0.0.0/8 loopback), Go, curl, bash; run it on a build host
@@ -962,6 +962,11 @@ eventually "restored new unit again expands the preserved On value" 15 retention
 AIVOICEBUS_NODE_LEASE_RETENTION_ARGS='' AIVOICEBUS_BIN="$NEW" deploy/install.sh --apply n1 >/dev/null 2>&1
 ok "explicit empty args return to Off" retention_mode off
 
+section "removing a node, checked while the shared token is still in use"
+rmn() { AIVOICEBUS_HOST=labdeploy AIVOICEBUS_VERIFY_BIN="$NEW" deploy/remove-node.sh "$@" 2>&1; }
+out=$(rmn n5); rc=$?
+[ $rc = 0 ] && has "the dry run reads the shared spaces with the shared token" "and [1-9][0-9]* shared-space record(s)" "$out" || { fail "remove-node dry run exit $rc"; echo "$out" | tail -8; }
+
 # ---- last, because nothing above works afterwards: the shared token goes away for good
 section "the nodes' own token: every node shows its peers the replication token"
 CONFD="$HOME/.config/aivoicebus"
@@ -1060,6 +1065,65 @@ out=$(nt drop-old --apply); rc=$?
 [ $rc = 0 ] && has "drop-old: only the new one is left" "dropped. Every node takes the new replication token only" "$out" || { fail "node-token drop-old exit $rc"; echo "$out" | tail -20; }
 for i in $(seq 1 "$NN"); do [ "$(code "$LAB/node.token" "$(url "$i")/v1/health")" = 401 ] && pass "node $i refuses the old replication token" || fail "node $i still accepts the old replication token"; done
 eventually "every peer link is on the new replication token" 60 links_all 0
+
+# Last, because it shrinks the mesh: n5 leaves the normal way, n4 is left holding a shared file only it
+# has, and n3 dies and is taken out with --gone. The shared token is gone by now, so this machine
+# (labdeploy) asks with its own token, and reads the shared spaces' feed with the replication token.
+section "removing a node: the mirror of adding one"
+# one release everywhere, so that `mesh` has nothing to say that the removal did not cause
+out=$(AIVOICEBUS_BIN="$NEW" deploy/install.sh --apply 2>&1) && pass "every node runs one release again" || { fail "install before the removal"; echo "$out" | tail -15; }
+in_conf() { grep -q "^$1:" "$LAB/nodes.conf"; }
+out=$(rmn n1); [ $? != 0 ] && has "the first node is refused (it keeps the release lock)" "keeps the release lock" "$out" || fail "remove-node took the first node"
+printf 'n1:lab_n1:127.0.0.11\nn2:lab_n2:127.0.0.12\n' >"$LAB/two.conf"
+out=$(AIVOICEBUS_NODES_CONF="$LAB/two.conf" rmn n2); [ $? != 0 ] && has "a removal that would leave one node is refused" "a mesh needs at least 2" "$out" || fail "remove-node left a one-node mesh"
+out=$(rmn n5 --stop); [ $? != 0 ] && has "--stop refuses a node that is still listed" "is still in" "$out" || fail "--stop went ahead on a listed node"
+out=$(rmn n5 --gone); [ $? != 0 ] && has "--gone refuses a node that answers" "it is not gone" "$out" || fail "--gone took a node that answers"
+M=$(AIVOICEBUS_ME=labdeploy/sender AIVOICEBUS_WRITE_QUORUM=1 AIVOICEBUS_URL="$(url 5)" AIVOICEBUS_TOKEN="$(tok)" "$NEW" send --to labdeploy/reader "written on n5 alone, just before it leaves" 2>&1)
+has "a message is written on n5 alone" "^sent " "$M"
+out=$(rmn n5); rc=$?
+[ $rc = 0 ] && has "the dry run passes its checks" "dry run only" "$out" || { fail "remove-node dry run exit $rc"; echo "$out" | tail -8; }
+in_conf n5 && pass "and leaves nodes.conf alone" || fail "the dry run edited nodes.conf"
+out=$(rmn n5 --apply); rc=$?
+[ $rc = 0 ] && pass "remove-node --apply exits 0" || { fail "remove-node exit $rc"; echo "$out" | tail -25; }
+has "it waits until the others hold what n5 holds" "   they do" "$out"
+has "a probe goes through the remaining nodes" "probe: selftest passed" "$out"
+has "aivoicebus mesh finds nothing wrong with them" "aivoicebus mesh: nothing wrong" "$out"
+has "the next steps name the signed node list" "aivoicebus release nodes --conf" "$out"
+in_conf n5 && fail "n5 is still in nodes.conf" || pass "n5 is out of nodes.conf"
+has "a '# removed' line keeps its alias and address" "^# removed [0-9TZ:-]* n5:lab_n5:127.0.0.15$" "$(cat "$LAB/nodes.conf")"
+for i in 1 2 3 4; do grep -q "127.0.0.15" "$LAB/nodes/lab_n$i/etc/aivoicebus/node.env" && fail "node $i still lists n5 as a peer" || pass "node $i no longer lists n5"; done
+has "the message n5 alone took is on node 4" "written on n5 alone" "$(AIVOICEBUS_ME=labdeploy/reader AIVOICEBUS_URL="$(url 4)" AIVOICEBUS_TOKEN="$(tok)" "$NEW" inbox --all 2>&1)"
+ok "n5 keeps running until --stop" curl -fsS "$(url 5)/healthz"
+mkdir -p "$LAB/nodes/lab_n2/srv/aivoicebus-release"
+printf '{"serial":7,"nodes":[{"name":"n1","url":"%s"},{"name":"n5","url":"%s"}]}\n' "$(url 1)" "$(url 5)" >"$LAB/nodes/lab_n2/srv/aivoicebus-release/nodes.json"
+out=$(rmn n5 --stop); [ $? != 0 ] && has "--stop refuses while a published node list names it" "served by n2 (serial 7) still names n5" "$out" || fail "--stop went ahead with n5 still published"
+# the next list is written the way the binary writes one (indented), and retires n5: that is no reason to refuse
+printf '{\n  "serial": 8,\n  "nodes": [\n    {\n      "name": "n1",\n      "url": "%s"\n    }\n  ],\n  "retired": [\n    {\n      "name": "n5",\n      "url": "%s"\n    }\n  ]\n}\n' "$(url 1)" "$(url 5)" >"$LAB/nodes/lab_n2/srv/aivoicebus-release/nodes.json"
+M=$(AIVOICEBUS_ME=labdeploy/sender AIVOICEBUS_WRITE_QUORUM=1 AIVOICEBUS_URL="$(url 5)" AIVOICEBUS_TOKEN="$(tok)" "$NEW" send --to labdeploy/reader "written on n5 alone, after it left" 2>&1)
+out=$(rmn n5 --stop); rc=$?
+[ $rc = 0 ] && has "--stop then passes its checks (a list that retires n5 does not hold it back)" "dry run only" "$out" || { fail "--stop dry run exit $rc"; echo "$out" | tail -8; }
+has "and counts the write n5 took after it left" "note: n5 took [0-9]* record(s) of its own" "$out"
+out=$(rmn n5 --stop --apply); rc=$?
+[ $rc = 0 ] && has "--stop --apply stops it" "no longer answers" "$out" || { fail "--stop --apply exit $rc"; echo "$out" | tail -8; }
+ok "n5 no longer answers" bash -c "! curl -fsS --max-time 2 '$(url 5)/healthz'"
+has "its line is marked stopped" "^# removed [0-9TZ:-]* n5:lab_n5:127.0.0.15 stopped " "$(cat "$LAB/nodes.conf")"
+eventually "aivoicebus mesh finds nothing wrong with the four left" 20 bash -c "AIVOICEBUS_URL='$(url 1),$(url 2),$(url 3),$(url 4)' AIVOICEBUS_TOKEN='$(tok)' '$NEW' mesh"
+out=$(rmn n4 --apply); rc=$?
+[ $rc = 0 ] && has "n4 leaves too" "n4 is out of the mesh" "$out" || { fail "remove-node n4 exit $rc"; echo "$out" | tail -20; }
+M=$(AIVOICEBUS_ME=labdeploy/sender AIVOICEBUS_URL="$(url 4)" AIVOICEBUS_TOKEN="$(tok)" "$NEW" send --to labdeploy/reader --queue "a thread to share in, begun on n4 after it left" 2>&1); LT=$(awk '/^sent /{print $2; exit}' <<<"$M")
+printf 'put on n4 after it left\n' >"$LAB/late.txt"
+has "a shared file is put on n4 alone after it left" "as version" "$(AIVOICEBUS_ME=labdeploy/sender AIVOICEBUS_URL="$(url 4)" AIVOICEBUS_TOKEN="$(tok)" "$NEW" share put "$LT" "$LAB/late.txt" 2>&1)"
+out=$(rmn n4 --stop); [ $? != 0 ] && has "--stop refuses: a shared file goes to one node, and only n4 has it" "no remaining node holds, in thread(s) $LT" "$out" || fail "--stop would lose a shared file"
+ok "and n4 still runs" curl -fsS "$(url 4)/healthz"
+head -c 48 /dev/zero | tr '\0' 'z' >"$LAB/wrong-node.token"
+out=$(AIVOICEBUS_NODE_TOKEN_FILE="$LAB/wrong-node.token" rmn n4 --stop --apply); [ $? != 0 ] && has "--stop refuses when the leaving node's shared spaces cannot be read" "its shared spaces cannot be compared" "$out" || fail "--stop went ahead without reading n4's shared spaces"
+ok "and n4 still runs after that refusal" curl -fsS "$(url 4)/healthz"
+nodectl 3 stop
+out=$(rmn n3 --apply); [ $? != 0 ] && has "a node that does not answer cannot leave the normal way" "If it is dead for good" "$out" || fail "remove-node went ahead without reading n3"
+out=$(rmn n3 --gone --apply); rc=$?
+[ $rc = 0 ] && has "--gone takes a dead node out" "n3 is out of the mesh" "$out" || { fail "--gone exit $rc"; echo "$out" | tail -20; }
+has "and marks it gone" "^# removed [0-9TZ:-]* n3:lab_n3:127.0.0.13 gone$" "$(cat "$LAB/nodes.conf")"
+eventually "aivoicebus mesh finds nothing wrong with the two left" 20 bash -c "AIVOICEBUS_URL='$(url 1),$(url 2)' AIVOICEBUS_TOKEN='$(tok)' '$NEW' mesh"
 
 echo
 if [ "$FAILED" = 0 ]; then echo "lab passed"; else echo "LAB FAILED"; fi
