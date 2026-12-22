@@ -2168,6 +2168,7 @@ only after writing it, and is silent otherwise.
     aivoicebus deliver on [--share 25]      # show them; with a share, to that percentage of sessions (the others stay in shadow)
     aivoicebus deliver off                  # the default: takes the hooks out again
     aivoicebus deliver ... --tools claude   # for one tool only (claude, codex; default: both, when installed)
+    aivoicebus deliver report [--since 7d]  # how late, how often and how far it led agents off, beside the targets
 
 A question to a session that is working used to wait for its next start. Shown at once, every message would
 pull agents off their task. So each has a moment (`internal/hook/moment.go`):
@@ -2189,6 +2190,11 @@ words of a private message are never written there) by one background process a 
 which looks at each session at work every 15 seconds and ends by itself after an hour without one. It only peeks:
 nothing is marked read before a hook showed it, and no task is offered because of it. Any error means silence,
 and the message comes at the next session start.
+
+**The report** reads the hooks' log (`deliver.d/log.jsonl`: ids, times and reasons, no words) and the transcripts of
+the same sessions, times the installed hook, and says what the numbers allow: shadow passes with 30 decisions, a
+hook of at most 20 ms (p95) and a median of at most 2 minutes for urgent messages and answers; a step that shows
+messages also needs at most 10% of deliveries followed by 3 or more bus calls in the next 10 tool calls.
 
 Claude Code: `PostToolUse` and `Stop` entries in `~/.claude/settings.json`. Codex: the same events in
 `~/.codex/hooks.json`, after `aivoicebus trust-codex`. `setup` never adds them; it keeps the ones there current.
