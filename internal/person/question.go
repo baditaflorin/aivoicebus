@@ -1,0 +1,106 @@
+package person
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"strings"
+	"time"
+)
+
+// What an agent's hook and a page say to each other, as the bodies of ordinary messages. Nothing here names an
+// agent product: an adapter turns its agent's question into a Question and an Answer back into what the agent reads.
+
+// PageDefault is the identity a page answers under.
+const PageDefault = "hub/answers"
+
+// The kinds of a Wire body.
+const (
+	WireAsk     = "ask"     // hook to page: Question
+	WireHeld    = "held"    // hook to page: Held, is a hold on (and is this question still kept)?
+	WireSignIn  = "signin"  // page to hook: SignIn, whose hold is on
+	WireAnswer  = "answer"  // page to hook: Answer
+	WireRelease = "release" // page to hook: ask in the app instead
+	WireOutcome = "outcome" // hook to page: Outcome
+)
+
+// Ask is one question with its options, as the page draws it.
+type Ask struct {
+	Question string   `json:"question"`
+	Header   string   `json:"header,omitempty"`
+	Multi    bool     `json:"multi,omitempty"`
+	Options  []Option `json:"options,omitempty"`
+}
+
+// Option is one answer offered.
+type Option struct {
+	Label       string `json:"label"`
+	Description string `json:"description,omitempty"`
+}
+
+// Question is what a session waits for.
+type Question struct {
+	ID      string    `json:"id"`      // random: an answer to an earlier question never fits a later one
+	Machine string    `json:"machine"` // the machine's name on the mesh
+	Session string    `json:"session"` // the agent's full session id
+	Agent   string    `json:"agent"`   // the product, for the page only
+	Title   string    `json:"title,omitempty"`
+	Asked   string    `json:"asked"` // []Ask as JSON: the page signs this very text
+	At      time.Time `json:"at"`
+}
+
+// Held asks the page whether it keeps questions; ID names the question the hook waits with, "" when it only wants to know.
+type Held struct {
+	ID string `json:"id"`
+}
+
+// Outcome is what became of a question.
+type Outcome struct {
+	State string `json:"state"` // delivered, refused or closed
+	Why   string `json:"why,omitempty"`
+}
+
+// The states of an Outcome.
+const (
+	Delivered = "delivered"
+	Refused   = "refused"
+	Closed    = "closed" // the hook waits no more: the agent's own app asks
+)
+
+const wireStart = "[person answer v1 "
+
+// Wire is v as a message body.
+func Wire(kind string, v any) (string, error) {
+	j, err := json.Marshal(v)
+	if err != nil {
+		return "", err
+	}
+	return wireStart + kind + " " + base64.RawURLEncoding.EncodeToString(j) + "]", nil
+}
+
+// WireKind is the kind of a Wire body, "" for any other body.
+func WireKind(body string) string {
+	rest, ok := strings.CutPrefix(body, wireStart)
+	kind, _, two := strings.Cut(rest, " ")
+	if !ok || !two {
+		return ""
+	}
+	return kind
+}
+
+// Unwire reads the value of a Wire body into v.
+func Unwire(body string, v any) error {
+	bad := errors.New("the message is malformed")
+	data, ok := strings.CutSuffix(strings.TrimPrefix(body, wireStart+WireKind(body)+" "), "]")
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(data)
+	if !ok || WireKind(body) == "" || err != nil {
+		return bad
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	if d.Decode(v) != nil || d.More() {
+		return bad
+	}
+	return nil
+}

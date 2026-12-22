@@ -1,0 +1,555 @@
+package hook
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/baditaflorin/aivoicebus/internal/client"
+	"github.com/baditaflorin/aivoicebus/internal/config"
+	"github.com/baditaflorin/aivoicebus/internal/identity"
+	"github.com/baditaflorin/aivoicebus/internal/msg"
+	"github.com/baditaflorin/aivoicebus/internal/person"
+)
+
+// A question an agent asks its person, answered on a web page (docs/passkey-answers.md).
+//
+// AwaitAnswer is the same for every agent product: it offers the question to the page and returns the one valid
+// answer, or nothing, soon, when nobody is signed in there. RunQuestion is the adapter for Claude Code, whose
+// PreToolUse hook may give AskUserQuestion its answers. Whenever it prints nothing, Claude Code asks in its own app.
+
+// Times a question waits; tests shorten them.
+var (
+	QuestionPoll  = time.Second
+	QuestionReply = 5 * time.Second  // for the page to say that it keeps questions
+	QuestionProbe = 15 * time.Second // between looks at whether the page's server is up
+	QuestionStill = 10 * time.Minute // between asking the page whether it still knows the question
+	QuestionLost  = 5 * time.Minute  // without a word from the mesh or the page, and the app asks: longer than a restart
+)
+
+// notFromAPage finds what an answer from a web page must never authorise: deletions, spending, what cannot be undone,
+// wider access. Merges and deploys may be approved from the page. It matches words, so it is a net and not a proof: it errs towards asking in the app, and an agent
+// that words such a question otherwise gets past it.
+var notFromAPage = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:` + strings.Join([]string{
+	`delet`, `remov`, `eras`, `wip(?:e|ing)`, `destroy`, `drop`, `purg`, `truncat`, `overwrit`, `discard`, `prun`, `uninstall`, `rm[^\p{L}]`, `force`, `hard reset`, `reset --hard`,
+	`pay`, `paid`, `buy`, `purchas`, `spend`, `cost`, `pric`, `invoice`, `billing`, `subscri`, `money`, `refund`, `budget`,
+	`irrevers`, `permanent`, `cannot be undone`, `can't be undone`, `publish`, `release`,
+	`access`, `permission`, `grant`, `authori[sz]`, `privileg`, `sudo`, `admin`, `credential`, `password`, `passkey`, `secret`, `token`, `firewall`, `make public`, `expos`, `disabl`, `bypass`,
+	`șterg`, `şterg`, `sterg`, `elimin`, `plăt`, `plat[ae]`, `cumpăr`, `cumpar`, `cheltui`, `ireversibil`, `acces`, `permisiun`, `parol`,
+}, "|") + `)|[$€£]\s?\d|\d\s?[$€£]`)
+
+var (
+	aboutProduction = regexp.MustCompile(`(?i)(?:^|[^\p{L}])production`)
+	mergeOrDeploy   = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:merg(?:e|ing)|deploy)`)
+)
+
+// AskedInTheApp reports whether text, one question with its choices, is about something an answer from a page may not
+// decide. Production alone is such a thing; merging or deploying to production is not.
+func AskedInTheApp(text string) bool {
+	return notFromAPage.MatchString(text) || aboutProduction.MatchString(text) && !mergeOrDeploy.MatchString(text)
+}
+
+// words are all the texts in a JSON value, as a person reads them: in the JSON itself a line break is a backslash and
+// an n, which would hide the word after it.
+func words(raw json.RawMessage) string {
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return ""
+	}
+	var b strings.Builder
+	var walk func(any)
+	walk = func(v any) {
+		switch v := v.(type) {
+		case string:
+			b.WriteString(v + "\n")
+		case []any:
+			for _, x := range v {
+				walk(x)
+			}
+		case map[string]any:
+			for _, x := range v {
+				walk(x)
+			}
+		}
+	}
+	walk(v)
+	return b.String()
+}
+
+var errAtTheComputer = errors.New("this must be answered at the computer: it is about deleting, spending, access or something that cannot be undone") // nextstep: told to the page, which says where to answer
+
+var errIncomplete = errors.New("it does not answer every question") // nextstep: told to the page, not to a user
+
+// NewQuestion is asks as a question of session on this machine.
+func NewQuestion(session, agent, title string, asks []person.Ask) (person.Question, error) {
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return person.Question{}, err
+	}
+	asked, err := json.Marshal(asks)
+	return person.Question{ID: hex.EncodeToString(id[:]), Machine: msg.HostOf(identity.Me()), Session: session, Agent: agent, Title: title,
+		Asked: string(asked), At: time.Now().UTC().Truncate(time.Second)}, err
+}
+
+// mailbox is an inbox of its own for one question: nothing of it reaches the session as a message.
+type mailbox struct {
+	c        *client.Client
+	me, page string
+}
+
+func newMailbox(c *client.Client, page, machine, id string) mailbox {
+	return mailbox{c: c, me: machine + "/question." + id[:12], page: page}
+}
+
+func (b mailbox) tell(re, kind string, v any) error {
+	body, err := person.Wire(kind, v)
+	if err == nil {
+		_, err = b.c.Send(msg.Message{ID: msg.NewID(), From: b.me, To: b.page, Re: re, Prio: msg.PrioFYI, Body: body})
+	}
+	return err
+}
+
+func (b mailbox) read() ([]msg.Message, error) {
+	ms, err := b.c.Peek(b.me)
+	var out []msg.Message
+	for _, m := range ms {
+		_ = b.c.Ack(m.ID, b.me)
+		if m.From == b.page && m.Retracted == nil {
+			out = append(out, m)
+		}
+	}
+	return out, err
+}
+
+// hold is until when m asks this machine to keep its questions, and the page it was signed on.
+func hold(m msg.Message) (until time.Time, page string, err error) {
+	var s person.SignIn
+	if err = person.Unwire(m.Body, &s); err == nil {
+		until, err = person.JudgeHold(s, time.Now())
+	}
+	return until, originOf(s), err
+}
+
+// HoldIsOn asks the page whether the person has it keep questions now. It believes only a hold they signed.
+func HoldIsOn(ctx context.Context, c *client.Client, page, machine string) bool {
+	q, err := NewQuestion("", "", "", nil)
+	if err != nil {
+		return false
+	}
+	b := newMailbox(c, page, machine, q.ID)
+	if b.tell("", person.WireHeld, person.Held{}) != nil {
+		return false
+	}
+	for end := time.Now().Add(QuestionReply); time.Now().Before(end) && ctx.Err() == nil; time.Sleep(QuestionPoll / 2) {
+		ms, _ := b.read()
+		for _, m := range ms {
+			if person.WireKind(m.Body) == person.WireSignIn {
+				_, _, err := hold(m)
+				return err == nil
+			}
+			return false
+		}
+	}
+	return false
+}
+
+// AwaitAnswer offers q to the page and returns the person's answers, one per question. It waits for as long as a hold
+// the person signed is on, signed in or not. ok is false, and the agent's own app must ask, when no hold is on, the
+// person took the question back (here or on the page), the page or the mesh went away, or ctx ended. An answer that
+// is refused is told to the page and changes nothing.
+func AwaitAnswer(ctx context.Context, c *client.Client, page string, q person.Question) (answers []string, ok bool) {
+	b := newMailbox(c, page, q.Machine, q.ID)
+	if len(q.Asked) > msg.MaxBody/2 || keepQuestion(q) != nil {
+		return nil, false
+	}
+	defer func() { _, _ = TakeBack(q.ID) }()
+	if b.tell("", person.WireAsk, q) != nil {
+		return nil, false
+	}
+	defer func() {
+		if !ok {
+			_ = b.tell("", person.WireOutcome, person.Outcome{State: person.Closed})
+		}
+	}()
+	begun := time.Now()
+	until, origin, mesh, up, still := begun.Add(QuestionReply), "", begun, begun, begun
+	probe := time.NewTicker(QuestionProbe)
+	defer probe.Stop()
+	for time.Now().Before(until) && time.Since(mesh) < QuestionLost && time.Since(up) < QuestionLost && questionKept(q.ID) {
+		ms, err := b.read()
+		if err == nil {
+			mesh = time.Now()
+		}
+		for _, m := range ms {
+			switch person.WireKind(m.Body) {
+			case person.WireSignIn:
+				t, o, err := hold(m)
+				if err != nil {
+					_ = b.tell(m.ID, person.WireOutcome, person.Outcome{State: person.Refused, Why: err.Error()})
+					continue
+				}
+				until, origin = t, o // the newest the person signed: it may also be shorter
+			case person.WireRelease:
+				return nil, false
+			case person.WireAnswer:
+				got, name, err := takeAnswer(m.Body, q)
+				out := person.Outcome{State: person.Delivered}
+				if err != nil {
+					out = person.Outcome{State: person.Refused, Why: err.Error()}
+				}
+				config.Audit(b.me, "person answer", strings.TrimSpace(m.ID+" session "+q.Session+" "+name+" "+out.State+" "+out.Why))
+				_ = b.tell(m.ID, person.WireOutcome, out)
+				if err == nil {
+					return got, true
+				}
+			}
+		}
+		if origin != "" && time.Since(still) > QuestionStill { // a page that forgot the question lets it go
+			still = time.Now()
+			_ = b.tell("", person.WireHeld, person.Held{ID: q.ID})
+		}
+		poll := QuestionPoll
+		if time.Since(begun) > time.Minute {
+			poll *= 3
+		}
+		select {
+		case <-ctx.Done():
+			return nil, false
+		case <-probe.C:
+			if origin == "" || pageIsUp(ctx, origin) {
+				up = time.Now()
+			}
+		case <-time.After(poll):
+		}
+	}
+	return nil, false
+}
+
+// The questions that wait here for the page, so that a person at the computer can take one back without the page or the
+// mesh. A question goes on waiting only while it is in this list.
+
+const keptFile = "person-questions.json"
+
+// Kept is a question that waits for the page.
+type Kept struct {
+	Session string    `json:"session"`
+	Title   string    `json:"title"`
+	Ask     string    `json:"ask"`
+	At      time.Time `json:"at"`
+}
+
+func editKept(edit func(map[string]Kept)) error {
+	return config.UpdateSmall(keptFile, func(old string) (string, error) {
+		ks := map[string]Kept{}
+		if old != "" && json.Unmarshal([]byte(old), &ks) != nil {
+			ks = map[string]Kept{}
+		}
+		for id, k := range ks {
+			if time.Since(k.At) > person.HoldTTL+time.Hour {
+				delete(ks, id) // its hook was killed
+			}
+		}
+		edit(ks)
+		b, err := json.Marshal(ks)
+		return string(b), err
+	})
+}
+
+// KeptQuestions are the questions that wait here, by id.
+func KeptQuestions() (map[string]Kept, error) {
+	ks := map[string]Kept{}
+	text, err := config.ReadSmall(config.Dir() + "/" + keptFile)
+	if err != nil || text == "" {
+		return ks, err
+	}
+	return ks, json.Unmarshal([]byte(text), &ks)
+}
+
+func questionKept(id string) bool {
+	ks, err := KeptQuestions()
+	_, ok := ks[id]
+	return ok || err != nil // an unreadable list is no wish of the person's
+}
+
+func keepQuestion(q person.Question) error {
+	var asks []person.Ask
+	k := Kept{Session: q.Session, Title: q.Title, At: q.At}
+	if json.Unmarshal([]byte(q.Asked), &asks) == nil && len(asks) > 0 {
+		r := []rune(asks[0].Question)
+		k.Ask = string(r[:min(len(r), 200)])
+	}
+	return editKept(func(ks map[string]Kept) { ks[q.ID] = k })
+}
+
+// TakeBack hands the questions whose id starts with id to their agents' own apps ("" is all of them), and says how many.
+func TakeBack(id string) (n int, err error) {
+	err = editKept(func(ks map[string]Kept) {
+		for k := range ks {
+			if strings.HasPrefix(k, id) {
+				delete(ks, k)
+				n++
+			}
+		}
+	})
+	return n, err
+}
+
+func takeAnswer(body string, q person.Question) ([]string, string, error) {
+	var a person.Answer
+	if err := person.Unwire(body, &a); err != nil {
+		return nil, "", err
+	}
+	name, err := person.JudgeAnswer(a, q, time.Now())
+	if err != nil {
+		return nil, "", err
+	}
+	var asks []json.RawMessage
+	if json.Unmarshal([]byte(q.Asked), &asks) != nil || len(a.Answers) != len(asks) {
+		return nil, name, errIncomplete
+	}
+	for i, s := range a.Answers {
+		switch {
+		case strings.TrimSpace(s) == "":
+			return nil, name, errIncomplete
+		case AskedInTheApp(words(asks[i]) + s): // "yes, to production" is judged with what was asked
+			return nil, name, errAtTheComputer
+		}
+	}
+	return a.Answers, name, nil
+}
+
+// originOf is the page a sign-in that verified was made on.
+func originOf(s person.SignIn) string {
+	var c struct {
+		Origin string `json:"origin"`
+	}
+	_ = json.Unmarshal(s.ClientData, &c)
+	return c.Origin
+}
+
+// pageIsUp asks the enrolled page's server for its health. Only a server that does not answer, or says it is broken, is down.
+func pageIsUp(ctx context.Context, origin string) bool {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	r, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/health", nil)
+	if err != nil {
+		return false
+	}
+	res, err := http.DefaultClient.Do(r)
+	if err != nil {
+		return false
+	}
+	res.Body.Close()
+	return res.StatusCode < 500
+}
+
+// RunQuestion is `aivoicebus question-hook --tool claude`, a PreToolUse hook on AskUserQuestion and on the desktop app's
+// wrap_up, which ends a turn with a question. It prints a decision about the call, or nothing.
+func RunQuestion(ctx context.Context, args []string, stdin io.Reader, out io.Writer) {
+	var in struct {
+		hookInput
+		Event string          `json:"hook_event_name"`
+		Tool  string          `json:"tool_name"`
+		Input json.RawMessage `json:"tool_input"`
+	}
+	b, err := io.ReadAll(io.LimitReader(stdin, 4<<20))
+	if err != nil || json.Unmarshal(b, &in) != nil || in.Event != "PreToolUse" || in.SessionID == "" || os.Getenv("AIVOICEBUS_OFF") != "" {
+		return
+	}
+	if ks, err := person.Passkeys(); err != nil || len(ks) == 0 {
+		return // no page may answer here
+	}
+	if os.Getenv("AIVOICEBUS_ME") == "" && os.Getenv("AIVOICEBUS_AGENT") == "" {
+		os.Setenv("AIVOICEBUS_AGENT", sessionAgent(toolArg(args), in.SessionID))
+		os.Setenv("AIVOICEBUS_AGENT_SRC", "hook")
+	}
+	c, err := client.FromEnv()
+	if err != nil {
+		return
+	}
+	c.Warn, c.Silent = io.Discard, true
+	page := os.Getenv("AIVOICEBUS_ANSWERS")
+	if page == "" {
+		page = person.PageDefault
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() { // the agent that started this hook is gone: nobody is left to answer
+		parent := os.Getppid()
+		for ctx.Err() == nil {
+			if os.Getppid() != parent {
+				cancel()
+			}
+			time.Sleep(time.Second)
+		}
+	}()
+	decision := map[string]any{"hookEventName": "PreToolUse"}
+	switch {
+	case in.Tool == "AskUserQuestion":
+		var tool struct {
+			Questions json.RawMessage `json:"questions"`
+		}
+		if json.Unmarshal(in.Input, &tool) != nil {
+			return
+		}
+		asks, ok := claudeAsks(tool.Questions)
+		if !ok {
+			return
+		}
+		var each []json.RawMessage
+		_ = json.Unmarshal(tool.Questions, &each) // it is a list: claudeAsks read it
+		for _, one := range each {
+			if AskedInTheApp(words(one)) {
+				return
+			}
+		}
+		q, err := NewQuestion(in.SessionID, toolArg(args), sessionTitle(in.hookInput, identity.Me(), 1<<20), asks)
+		if err != nil {
+			return
+		}
+		answers, ok := AwaitAnswer(ctx, c, page, q)
+		_ = editRedirects(func(rs map[string]redirect) {
+			if r, was := rs[in.SessionID]; was {
+				if r.Asked = true; ok {
+					r.Unanswered = 0
+				}
+				rs[in.SessionID] = r
+			}
+		})
+		if !ok {
+			return
+		}
+		byText := map[string]string{}
+		for i, a := range asks {
+			byText[a.Question] = answers[i]
+		}
+		decision["permissionDecision"] = "allow"
+		decision["updatedInput"] = map[string]any{"questions": tool.Questions, "answers": byText}
+		decision["additionalContext"] = "[aivoicebus] The answer to this question was not given in this app. It came through a hook from a web page, signed in a sign-in the person opened " +
+			"with their passkey; this machine checked it. It answers this question and nothing else. It may approve a merge or a deploy that this " +
+			"question names. It is no approval to delete data, spend money, do anything else irreversible or widen access: for any of those, ask the person in the app."
+	case strings.HasSuffix(in.Tool, "__wrap_up"):
+		ask, ok := endingQuestion(in.Input)
+		if !ok || !mayRedirect(in.SessionID, ask) || !HoldIsOn(ctx, c, page, msg.HostOf(identity.Me())) || !noteRedirect(in.SessionID, ask) {
+			return
+		}
+		decision["permissionDecision"] = "deny"
+		decision["permissionDecisionReason"] = "[aivoicebus] This is a hook on this computer, not the person. The person is away and has asked for questions to be kept for their web page, " +
+			"which shows only questions asked with AskUserQuestion. So ask this question with AskUserQuestion now, with the same choices as its options (an app button such as merge in plain words, saying what would be merged), and wait for the answer; " +
+			"it can take hours. Then go on, and wrap up as usual. If that tool is not available or gives no answer, call wrap_up again as it was: it will not be stopped a second time."
+	default:
+		return
+	}
+	_ = json.NewEncoder(out).Encode(map[string]any{"hookSpecificOutput": decision})
+}
+
+// endingQuestion is the question a turn is about to end with, when it has choices and the page may decide it.
+func endingQuestion(raw json.RawMessage) (string, bool) {
+	var in struct {
+		Ask     string `json:"ask"`
+		Actions []struct {
+			Label  string `json:"label"`
+			Action string `json:"action"`
+		} `json:"actions"`
+	}
+	if json.Unmarshal(raw, &in) != nil || strings.TrimSpace(in.Ask) == "" || len(in.Actions) == 0 {
+		return "", false
+	}
+	all := in.Ask
+	for _, a := range in.Actions {
+		switch a.Action {
+		case "", "commit", "create_pr", "merge", "fix_ci", "address_comments", "resolve_conflicts", "verify": // the agent can do these itself once told to
+			all += "\n" + a.Label + "\n" + a.Action
+		default: // only the app can
+			return "", false
+		}
+	}
+	return in.Ask, !AskedInTheApp(all)
+}
+
+// A redirect sends a session's closing question to the question tool. It cannot loop: the same question is stopped
+// once, another only after the session did use the tool, and three stops without an answer from the page are the end.
+type redirect struct {
+	Ask        string    `json:"ask"` // its hash
+	Asked      bool      `json:"asked"`
+	Unanswered int       `json:"unanswered"`
+	At         time.Time `json:"at"`
+}
+
+const redirectsFile = "person-redirects.json"
+
+func editRedirects(edit func(map[string]redirect)) error {
+	return config.UpdateSmall(redirectsFile, func(old string) (string, error) {
+		rs := map[string]redirect{}
+		if old != "" && json.Unmarshal([]byte(old), &rs) != nil {
+			return "", errors.New("the list cannot be read") // nextstep: never shown, the hook then stops nothing
+		}
+		for s, r := range rs {
+			if time.Since(r.At) > 3*24*time.Hour {
+				delete(rs, s)
+			}
+		}
+		edit(rs)
+		b, err := json.Marshal(rs)
+		return string(b), err
+	})
+}
+
+func askHash(ask string) string {
+	sum := sha256.Sum256([]byte(strings.Join(strings.Fields(ask), " ")))
+	return hex.EncodeToString(sum[:8])
+}
+
+// mayRedirect reports whether session's closing question may be stopped. After 12 hours the count starts anew.
+func mayRedirect(session, ask string) (ok bool) {
+	err := editRedirects(func(rs map[string]redirect) { ok = rs[session].allows(ask) })
+	return ok && err == nil
+}
+
+func (r redirect) allows(ask string) bool {
+	return r.At.IsZero() || r.Ask != askHash(ask) && (r.Asked && r.Unanswered < 3 || time.Since(r.At) > 12*time.Hour)
+}
+
+func noteRedirect(session, ask string) (ok bool) {
+	err := editRedirects(func(rs map[string]redirect) {
+		if ok = rs[session].allows(ask); ok {
+			n := rs[session].Unanswered
+			if time.Since(rs[session].At) > 12*time.Hour {
+				n = 0
+			}
+			rs[session] = redirect{Ask: askHash(ask), Unanswered: n + 1, At: time.Now().UTC()}
+		}
+	})
+	return ok && err == nil // what could not be recorded is not stopped
+}
+
+// claudeAsks reads AskUserQuestion's questions; ok is false for a shape this adapter does not know.
+func claudeAsks(raw json.RawMessage) ([]person.Ask, bool) {
+	var qs []struct {
+		Question string          `json:"question"`
+		Header   string          `json:"header"`
+		Multi    bool            `json:"multiSelect"`
+		Options  []person.Option `json:"options"`
+	}
+	if json.Unmarshal(raw, &qs) != nil || len(qs) == 0 || len(qs) > 4 {
+		return nil, false
+	}
+	var out []person.Ask
+	for _, q := range qs {
+		if strings.TrimSpace(q.Question) == "" || slices.ContainsFunc(out, func(a person.Ask) bool { return a.Question == q.Question }) {
+			return nil, false // the answers are keyed by the question's text
+		}
+		out = append(out, person.Ask{Question: q.Question, Header: q.Header, Multi: q.Multi, Options: q.Options})
+	}
+	return out, true
+}

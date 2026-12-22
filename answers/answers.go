@@ -1,0 +1,390 @@
+// Package answers is the page's half of answering agents from a web page (docs/passkey-answers.md): it takes the
+// questions that wait on the mesh, keeps them for the person and carries the signed answers of their browser back. It is a
+// package of its own, outside internal/, so a dashboard can mount it. It holds no key that could answer: every
+// machine checks each answer itself. Experimental until 1.0: the JSON shapes may change.
+package answers
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/baditaflorin/aivoicebus/internal/client"
+	"github.com/baditaflorin/aivoicebus/internal/msg"
+	"github.com/baditaflorin/aivoicebus/internal/person"
+)
+
+// Options configure New.
+type Options struct {
+	// Nodes are the node URLs, and Token the machine token of the machine Me is on: the page needs no more.
+	Nodes []string
+	Token string
+	// Me is the identity the machines ask (default "hub/answers").
+	Me string
+	// Every is how often the mesh is asked for news (default 1 second).
+	Every time.Duration
+	// Keep is a file for the open questions and the hold, so that both outlast a restart. "" keeps them in memory only.
+	Keep string
+}
+
+// Item is a question as the page sees it.
+type Item struct {
+	person.Question
+	State string    `json:"state"`         // waiting, sent, delivered, refused or closed
+	Why   string    `json:"why,omitempty"` // of a refusal
+	From  string    `json:"from"`          // the hook's inbox
+	Sent  time.Time `json:"sent"`          // when an answer went out
+	Done  time.Time `json:"ended"`         // when it was over
+}
+
+// The states of an Item that are not an Outcome's.
+const (
+	Waiting = "waiting"
+	Sent    = "sent"
+)
+
+const (
+	keepDone = 10 * time.Minute // a finished question stays on the page, so its outcome is seen
+	silent   = 30 * time.Second // an answer nobody confirmed by then can be given again
+	maxItems = 200
+	maxBody  = 64 << 10
+)
+
+// Relay has the open questions and the hold that keeps them here.
+type Relay struct {
+	c       *client.Client
+	me      string
+	every   time.Duration
+	file    string
+	mu      sync.Mutex
+	s       kept
+	saved   string
+	trouble string
+}
+
+// kept is what outlasts a restart. Nothing in it can answer: the temporary keys never leave the browsers.
+type kept struct {
+	Items map[string]*Item `json:"items"`
+	Hold  person.SignIn    `json:"hold"` // the newest sign-in, for its hold
+	// SignIns are the nonces seen and when their hold ends; Ended is true once the person ended the hold. No browser
+	// that still has one of those switches it on again by itself.
+	SignIns map[string]*seen `json:"sign_ins"`
+}
+
+type seen struct {
+	Hold  int64 `json:"hold"`
+	Ended bool  `json:"ended"`
+}
+
+// New is a relay that does nothing until Run.
+func New(o Options) *Relay {
+	if o.Me == "" {
+		o.Me = person.PageDefault
+	}
+	if o.Every <= 0 {
+		o.Every = time.Second
+	}
+	// What the relay sends is unsigned by a machine key: the machines trust only what the person signed inside it.
+	r := &Relay{c: &client.Client{URLs: o.Nodes, Token: o.Token, Warn: io.Discard, NoSign: true, Silent: true}, me: o.Me, every: o.Every, file: o.Keep}
+	if o.Keep != "" {
+		if b, err := os.ReadFile(o.Keep); err == nil && json.Unmarshal(b, &r.s) != nil {
+			log.Printf("answers: the kept questions cannot be read; their agents ask in their own apps")
+			r.s = kept{}
+		}
+	}
+	if r.s.Items == nil {
+		r.s.Items = map[string]*Item{}
+	}
+	if r.s.SignIns == nil {
+		r.s.SignIns = map[string]*seen{}
+	}
+	return r
+}
+
+// save writes what changed. The caller holds the lock.
+func (r *Relay) save() {
+	b, err := json.Marshal(r.s)
+	if err != nil || r.file == "" || string(b) == r.saved {
+		return
+	}
+	tmp := r.file + ".new"
+	if err = os.WriteFile(tmp, b, 0o600); err == nil {
+		err = os.Rename(tmp, r.file)
+	}
+	if err != nil {
+		log.Printf("answers: the open questions are not saved: %v", err)
+		return
+	}
+	r.saved = string(b)
+}
+
+type parcel struct {
+	to, kind string
+	v        any
+}
+
+func (r *Relay) post(ps []parcel) error {
+	var first error
+	for _, p := range ps {
+		body, err := person.Wire(p.kind, p.v)
+		if err == nil {
+			_, err = r.c.Send(msg.Message{ID: msg.NewID(), From: r.me, To: p.to, Prio: msg.PrioFYI, Body: body})
+		}
+		if err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
+}
+
+// Run carries questions and answers until ctx ends. The open questions stay: the next Run goes on with them.
+func (r *Relay) Run(ctx context.Context) {
+	t := time.NewTicker(r.every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			r.turn(time.Now())
+		}
+	}
+}
+
+// letGo ends the hold and hands every open question back to its agent's app. The caller holds the lock.
+func (r *Relay) letGo() []parcel {
+	for _, x := range r.s.SignIns {
+		x.Ended = true
+	}
+	r.s.Hold = person.SignIn{}
+	var out []parcel
+	for _, it := range r.s.Items {
+		if it.Done.IsZero() && it.State != Sent {
+			it.State, it.Done = person.Closed, time.Now()
+			out = append(out, parcel{it.From, person.WireRelease, struct{}{}})
+		}
+	}
+	return out
+}
+
+// held is what a machine is told that asks whether questions are kept here. The caller holds the lock.
+func (r *Relay) held(to string, now time.Time) []parcel {
+	if r.s.Hold.Hold <= now.Unix() {
+		return []parcel{{to, person.WireRelease, struct{}{}}}
+	}
+	return []parcel{{to, person.WireSignIn, r.s.Hold}}
+}
+
+func (r *Relay) turn(now time.Time) {
+	r.mu.Lock()
+	for id, it := range r.s.Items {
+		if it.State == Sent && now.Sub(it.Sent) > silent {
+			it.State, it.Why = person.Refused, "The computer did not confirm it. Try again, or answer it there."
+		}
+		if it.Done.IsZero() && now.Sub(it.At) > person.HoldTTL+time.Hour {
+			it.State, it.Done = person.Closed, now // its machine is gone
+		}
+		if !it.Done.IsZero() && now.Sub(it.Done) > keepDone {
+			delete(r.s.Items, id)
+		}
+	}
+	for n, x := range r.s.SignIns {
+		if x.Hold <= now.Unix() {
+			delete(r.s.SignIns, n)
+		}
+	}
+	r.save()
+	r.mu.Unlock()
+	ms, err := r.c.Peek(r.me)
+	r.mu.Lock()
+	if r.trouble = ""; err != nil {
+		r.trouble = "The message network cannot be reached."
+	}
+	r.mu.Unlock()
+	for _, m := range ms {
+		ps := r.take(m, time.Now()) // saved before it is acknowledged, so a stop in between loses no question
+		_ = r.c.Ack(m.ID, r.me)
+		if err := r.post(ps); err != nil {
+			log.Printf("answers: a reply was not sent: %v", err)
+		}
+	}
+}
+
+// take applies one message from a machine and returns what to answer it.
+func (r *Relay) take(m msg.Message, now time.Time) []parcel {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	defer r.save()
+	switch person.WireKind(m.Body) {
+	case person.WireAsk:
+		var q person.Question
+		var asks []person.Ask
+		if person.Unwire(m.Body, &q) != nil || json.Unmarshal([]byte(q.Asked), &asks) != nil || q.ID == "" || q.Machine != msg.HostOf(m.From) ||
+			now.Sub(q.At) > time.Minute { // stale: it is in the app already
+			return nil
+		}
+		ps := r.held(m.From, now)
+		if ps[0].kind == person.WireSignIn && r.s.Items[q.ID] == nil {
+			if len(r.s.Items) >= maxItems {
+				return []parcel{{m.From, person.WireRelease, struct{}{}}}
+			}
+			r.s.Items[q.ID] = &Item{Question: q, State: Waiting, From: m.From}
+		}
+		return ps
+	case person.WireHeld:
+		var h person.Held
+		if person.Unwire(m.Body, &h) != nil {
+			return nil
+		}
+		if it := r.s.Items[h.ID]; h.ID != "" && (it == nil || !it.Done.IsZero() || it.From != m.From) {
+			return []parcel{{m.From, person.WireRelease, struct{}{}}} // forgotten here: the app asks
+		}
+		return r.held(m.From, now)
+	case person.WireOutcome:
+		var o person.Outcome
+		if person.Unwire(m.Body, &o) != nil {
+			return nil
+		}
+		for _, it := range r.s.Items {
+			if it.From != m.From || it.State == person.Delivered {
+				continue
+			}
+			switch {
+			case o.State == person.Closed && it.State == person.Refused:
+				it.Done = now // keep why
+			case o.State == person.Delivered || o.State == person.Closed:
+				it.State, it.Done = o.State, now
+			default:
+				it.State, it.Why = person.Refused, o.Why
+			}
+		}
+	}
+	return nil
+}
+
+func reply(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func bad(w http.ResponseWriter, code int, why string) {
+	reply(w, code, map[string]string{"error": why})
+}
+
+// Handler serves GET / (the questions), and POST /signin, /unhold, /answer and /release. Whoever mounts it lets only
+// the person's own web session in, and refuses requests from other sites.
+func (r *Relay) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) { r.list(w) })
+	post := func(path string, do func(d *json.Decoder) (ps []parcel, code int, why string)) {
+		mux.HandleFunc("POST "+path, func(w http.ResponseWriter, q *http.Request) {
+			d := json.NewDecoder(http.MaxBytesReader(w, q.Body, maxBody))
+			d.DisallowUnknownFields()
+			ps, code, why := do(d)
+			if why != "" {
+				bad(w, code, why)
+				return
+			}
+			if r.post(ps) != nil {
+				bad(w, http.StatusBadGateway, "The message network cannot be reached. Nothing was sent.")
+				return
+			}
+			r.list(w)
+		})
+	}
+	post("/signin", func(d *json.Decoder) ([]parcel, int, string) {
+		var s person.SignIn
+		now, late := time.Now(), 2*time.Minute
+		if d.Decode(&s) != nil || s.Key == "" || s.Nonce == "" || s.Exp > now.Add(person.SignInTTL+late).Unix() || s.Hold < s.Exp || s.Hold <= now.Unix() || s.Hold > now.Add(person.HoldTTL+late).Unix() {
+			return nil, http.StatusBadRequest, "That is not a sign-in for 20 minutes or less, with questions kept for 8 hours or less."
+		}
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if x := r.s.SignIns[s.Nonce]; x != nil && x.Ended {
+			return nil, http.StatusConflict, "Keeping questions was ended. Sign in again to start it."
+		}
+		if len(r.s.SignIns) >= maxItems {
+			return nil, http.StatusTooManyRequests, "Too many sign-ins in a few hours."
+		}
+		r.s.SignIns[s.Nonce], r.s.Hold = &seen{Hold: s.Hold}, s
+		var ps []parcel
+		for _, it := range r.s.Items { // what waits already now waits for as long as this says
+			if it.Done.IsZero() {
+				ps = append(ps, parcel{it.From, person.WireSignIn, s})
+			}
+		}
+		r.save()
+		return ps, 0, ""
+	})
+	post("/unhold", func(*json.Decoder) ([]parcel, int, string) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		defer r.save()
+		return r.letGo(), 0, ""
+	})
+	post("/release", func(d *json.Decoder) ([]parcel, int, string) {
+		var b struct {
+			ID string `json:"id"`
+		}
+		_ = d.Decode(&b)
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		it := r.s.Items[b.ID]
+		if it == nil || !it.Done.IsZero() {
+			return nil, http.StatusConflict, "That question no longer waits here."
+		}
+		it.State, it.Done = person.Closed, time.Now()
+		r.save()
+		return []parcel{{it.From, person.WireRelease, struct{}{}}}, 0, ""
+	})
+	post("/answer", func(d *json.Decoder) ([]parcel, int, string) {
+		var a person.Answer
+		if d.Decode(&a) != nil {
+			return nil, http.StatusBadRequest, "That is not a signed answer."
+		}
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		it := r.s.Items[a.Question]
+		if it == nil || !it.Done.IsZero() || it.State == Sent {
+			return nil, http.StatusConflict, "That question no longer waits here."
+		}
+		it.State, it.Why, it.Sent = Sent, "", time.Now()
+		r.save()
+		return []parcel{{it.From, person.WireAnswer, a}}, 0, ""
+	})
+	return mux
+}
+
+func (r *Relay) list(w http.ResponseWriter) {
+	type item struct { // without the hook's inbox and the relay's own times
+		person.Question
+		State string `json:"state"`
+		Why   string `json:"why,omitempty"`
+		Over  bool   `json:"over"` // it no longer waits
+	}
+	now := time.Now()
+	r.mu.Lock()
+	out := struct {
+		Questions []item `json:"questions"`
+		Until     int64  `json:"held_until"` // unix seconds; 0: questions are not kept here
+		Now       int64  `json:"now"`
+		Trouble   string `json:"trouble,omitempty"`
+	}{Questions: []item{}, Now: now.UnixMilli(), Trouble: r.trouble}
+	if r.s.Hold.Hold > now.Unix() {
+		out.Until = r.s.Hold.Hold
+	}
+	for _, it := range r.s.Items {
+		out.Questions = append(out.Questions, item{it.Question, it.State, it.Why, !it.Done.IsZero()})
+	}
+	r.mu.Unlock()
+	sort.Slice(out.Questions, func(i, j int) bool { return out.Questions[i].At.Before(out.Questions[j].At) })
+	reply(w, http.StatusOK, out)
+}

@@ -37,8 +37,8 @@ var allowed = map[string][]string{
 	"client":     {"config", "msg", "person", "sound", "view"}, // view: a node's words reach callers only as safe lines; sound: the person's trackpad taps for a send, an arrival (by what it is, in its sender's pitch) and a retraction
 	"server":     {"client", "config", "msg", "release", "secrets", "sharestore", "store", "version"},
 	"wants":      {"identity", "msg", "release", "version"},
-	"needs":      {"client", "msg", "release", "view"},                                                                                    // client: the look at the person's inbox; view: every word of a peer's reaches a list only as a safe line
-	"hook":       {"client", "config", "discovery", "identity", "msg", "needs", "outbox", "release", "tasks", "version", "view", "wants"}, // tasks: telling the person about a task nobody took
+	"needs":      {"client", "msg", "release", "view"},                                                                                              // client: the look at the person's inbox; view: every word of a peer's reaches a list only as a safe line
+	"hook":       {"client", "config", "discovery", "identity", "msg", "needs", "outbox", "person", "release", "tasks", "version", "view", "wants"}, // person: judging an answer the person signed with a passkey; tasks: telling the person about a task nobody took
 	"agentcfg":   {"assets", "config", "version"},
 	"listen":     {"client", "config", "msg", "sound", "view"}, // client: Peek, and the record of taps every session shares; sound: the tap; view: a node's words only as safe lines
 	"discovery":  {"client", "config", "release"},
@@ -86,26 +86,31 @@ func TestPackageDependenciesPointOneWay(t *testing.T) {
 	}
 }
 
-// viewerAllowed is what the public viewer package (outside internal/, so a dashboard can import it)
-// may use: the read side only, never the CLI, the hooks or the server.
-var viewerAllowed = []string{"client", "msg", "needs", "store", "view"}
+// publicAllowed is what each public package (outside internal/, so a dashboard can import it) may use: the viewer the
+// read side only, the answers relay the wire and what the person signs, never the CLI, the hooks or the server.
+var publicAllowed = map[string][]string{
+	"viewer":  {"client", "msg", "needs", "store", "view"},
+	"answers": {"client", "msg", "person"},
+}
 
-func TestTheViewerDependsOnTheReadSideOnly(t *testing.T) {
-	files, _ := filepath.Glob(filepath.Join("viewer", "*.go"))
-	if len(files) == 0 {
-		t.Fatal("no viewer package")
-	}
-	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") {
-			continue
+func TestThePublicPackagesDependOnLittle(t *testing.T) {
+	for pkg, may := range publicAllowed {
+		files, _ := filepath.Glob(filepath.Join(pkg, "*.go"))
+		if len(files) == 0 {
+			t.Fatalf("no %s package", pkg)
 		}
-		af, err := parser.ParseFile(token.NewFileSet(), f, nil, parser.ImportsOnly)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, imp := range af.Imports {
-			if dep, ok := strings.CutPrefix(strings.Trim(imp.Path.Value, `"`), internalPrefix); ok && !slices.Contains(viewerAllowed, dep) {
-				t.Errorf("%s imports internal/%s; the viewer may only import %v", f, dep, viewerAllowed)
+		for _, f := range files {
+			if strings.HasSuffix(f, "_test.go") {
+				continue
+			}
+			af, err := parser.ParseFile(token.NewFileSet(), f, nil, parser.ImportsOnly)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, imp := range af.Imports {
+				if dep, ok := strings.CutPrefix(strings.Trim(imp.Path.Value, `"`), internalPrefix); ok && !slices.Contains(may, dep) {
+					t.Errorf("%s imports internal/%s; %s may only import %v", f, dep, pkg, may)
+				}
 			}
 		}
 	}
