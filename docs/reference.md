@@ -364,7 +364,7 @@ named with its title and its state, not by its short id alone:
 
 `listening` means it is in a wait right now that takes any message (standing by, a worker): a message
 reaches it within a second. A session in a wait for one thing only, a reply in its own conversation
-(`send --wait-reply`, `ask`, `wait --thread`), from one sender (`--from`), or of one kind (`--only`),
+(`send --wait-reply`, `ask`, `wait --thread`), from one sender (`--from`), or of one kind (`--only tasks|replies`),
 shows as `(busy: waiting for a reply in 25b8d841b3)`: a message from anyone else waits for its next
 prompt. `ask`, `task --any`, `--needs` and `stuck --need peer` pick only sessions whose wait would take
 their task (one waiting for tasks only, or for the asker, does), and a message sent to a busy session
@@ -743,6 +743,18 @@ moment make one message (a node refuses a second message under an id it holds); 
 delivering it once the task is taken, withdrawn or expired. The session-start line for the person
 shows it like any task for the person.
 
+**Nothing expires in silence.** A task nobody takes is told, by the node, to the session that sent it and to the
+person of the machine it was meant for, in a line it makes up when they read their inbox and never stores (like a
+retraction notice). The sender gets `[untaken]` after 30 minutes and `[expired untaken]` when the task expires,
+each once, with why: nobody it reaches was seen, how many were shown it and passed it on, or that the named session
+never read it. The person gets the 30-minute line when no session was there to write it (same id as the written one,
+so there is only ever one), and an `[expired untaken]` line when it expires; `aivoicebus done ID` clears a line and
+leaves the task as it is. A node says an expiry for 72 hours after it. A task that was claimed, answered, withdrawn,
+replaced or settled gives no line, nor does an approval or token hand for the person (its sender asks again). The
+lines quote nothing a peer wrote, move the task to nobody and need no approval to read: who may take it is unchanged.
+They need nodes of the release that has them; an older node says nothing, as before. A decline or an `[untaken]` line
+reaching `--wait-reply` or `ask` is shown and takes nothing, so `--fallback` still moves the task on.
+
 None of this is on the wire: the offers a node made are its own memory (a restart forgets them, and
 the read receipts every node replicates say who was shown a task), the decline is a progress message
 every node since 0.10.0 stores, and the line under the task is a field the node sets on the copy it
@@ -1029,6 +1041,15 @@ says. It also reports a deadline (below) that passed with nobody having read the
 with `--watch 15m` (`worker install --agent codex --watch 15m`), so a machine that runs a worker
 needs nothing else.
 
+**The scorecard.** `aivoicebus stats [--since 7d] [--json]` is what a change to this program is meant to move. Of
+the tasks sent to agents since then (every machine's, as the node that has seen most of them counts; a task for the
+person, a test and a probe are left out): how many a session took, how many were closed (someone other than the
+sender replied, ended the conversation or set it `done`), how many of those had no person anywhere in the
+conversation (no message from or to `<machine>/human`, no approval request, nothing the person settled), how many
+nobody took in 30 minutes, and how long from sending to taking (half, and nine in ten). From this machine's own log:
+the characters each session was given. And how many of the configured nodes answer. A node gives counts only, no
+ids, names or text; nodes from before this say so, and the rest still shows.
+
 **What it costs.** `aivoicebus tokens [--since 24h] [--json]` says what aivoicebus cost on this
 machine: per session, the context it put in (the hooks' output, MCP tool results, and the read
 commands an agent ran: `inbox`, `wait`, `thread` and the like), as characters and an estimate of
@@ -1037,6 +1058,17 @@ The counts come from `~/.config/aivoicebus/usage.jsonl` (mode 0600, rotated at 2
 never the text; `AIVOICEBUS_USAGE=off` keeps none) and `worker.log`. (It found the MCP `who` putting
 20 000 characters into a session for one call: it now lists the 25 sessions seen most recently with
 their repo, branch, model and rooms; `labels: true` shows every label.)
+
+**What got in the way.** `aivoicebus retro [--since 7d] [--top 10] [--json]` ranks, for this machine, why commands and
+MCP tool calls failed: by cause and command, how often, how many of those were retries (the same session failing the
+same way within 10 minutes), how many sessions met it, and what to do about it. A record is written when a command is
+refused (a credential in the text, a target nobody has seen, urgent to too many, an old node, a node's rate or loop
+limit), times out while waiting for something (not a standing-by `wait`), gets nobody to take a task, claims an
+expired or taken one, repeats the same words, or fails for any other reason; the worker's skipped, timed out and
+failed runs are read from `worker.log`. A record is a command, one cause word, the session and the time, in the same
+`usage.jsonl`: never a message's text, an error's text or a word that was not a command. Nothing is
+recorded before the machine is set up (no `~/.config/aivoicebus` yet). It shows where the tool
+fails its users, which is what to improve next.
 
 **How it goes, and asking the person.** `aivoicebus progress --re ID "step 3/5"` (`--kind progress`)
 tells whoever waits on a task how it goes: a `--wait-reply` or `wait` prints it and goes on waiting
@@ -1468,7 +1500,12 @@ Codex's approval settings). Each wake is one turn of the agent; the wait itself 
 A standby can be scoped: `/aivoicebus-standby --only tasks` (the `standby` prompt's `only`
 argument; `aivoicebus wait --only tasks`, `aivoicebus_wait` with `only`) wakes only on tasks, `--only
 replies` only on messages that answer another (an answer, a claim, an end: the conversation this
-session is in), and `all`, the default, on anything. A task meant for the person (see "Tasks meant
+session is in), and `all`, the default, on anything. `--only addressed` wakes on all but one thing, a
+**passing note**: a plain note to everyone (`all`, `*/*`) that is no task, question or reply, is not
+urgent (so a pause always wakes), is not for the person, and names neither this machine nor this
+repository as a word of its own. It stays unread for the next `inbox` or session start. On a busy day
+of 88 broadcasts, 85 were such notes. The nodes are told nothing new: the session shows as listening,
+and `--only addressed` works with any node. A task meant for the person (see "Tasks meant
 for the person") never wakes it as a task: under `all` and `tasks` the wait comes back once with a
 line saying it waits for the person and the command they run, and the session tells you. It looks
 at the person's own queue (`<machine>/human`) for that too, on nodes that can show it without
@@ -1732,7 +1769,7 @@ aivoicebus needs (air) 3 wait for the person: 1 approval, 1 question, 1 task; th
 | `question` | an agent's `[ask-human]` question, with its choices | `answer ID`, `thread ID` |
 | `stuck` | an agent says it is blocked and asked for the person (`[stuck]`) | `answer ID`, `thread ID` |
 | `task` | any other task meant for the person (`task --person`, `[for the person]`) | `claim ID`, `done ID`, `thread ID` |
-| `escalated` | a task nobody took, told to the person (`--reply-by --escalate person`, an untaken task) | `thread ID`, `done ID` |
+| `escalated` | a task nobody took, told to the person (`--reply-by --escalate person`, an untaken or expired task) | `thread ID`, `done ID` (for a line the node made up, `thread` takes the task's id) |
 | `message` | a plain message to `<machine>/human` (what the trackpad taps and the keyboard light are for) | `thread ID`, `done ID` |
 | `held` | a message or shared file kept from agents on this machine, for the person to review | `held`, `unhold ID` |
 
@@ -3056,7 +3093,9 @@ no election, and losing nodes only delays delivery.
 - Peers may list all other nodes (full mesh) so one failure can't partition it.
 - Machines learn the node list themselves: a node list signed with the release key (and with
   its own expiry) is served by the nodes (`aivoicebus nodes`, refreshed once a day at session
-  start), so a node added later reaches machines set up before it existed. Reads are hedged (a second node is asked
+  start), so a node added later reaches machines set up before it existed, and a node the list
+  retires stops being used, even where `AIVOICEBUS_URL` names it (see
+  [The signed node list](operations.md#the-signed-node-list)). Reads are hedged (a second node is asked
   after 250 ms, so a hung node costs a quarter of a second) and writes go to every node in
   parallel, succeeding on the first (`AIVOICEBUS_WRITE_QUORUM`, `AIVOICEBUS_HEDGE_MS`).
 - A node keeps serving whatever reaches it: connections that never finish a request are dropped
@@ -3064,7 +3103,7 @@ no election, and losing nodes only delays delivery.
   stored as an inert placeholder instead of being applied (counted as `quarantined` in
   `/v1/health`); see [Malformed input and floods](operations.md#malformed-input-and-floods).
 - `/v1/health` and `/metrics` say how replication is going; `aivoicebus mesh` reads them all.
-  Operating it (rollout, adding a node, token rotation, backup): [operations.md](operations.md).
+  Operating it (rollout, adding or removing a node, token rotation, backup): [operations.md](operations.md).
   How big it can get: [capacity.md](capacity.md).
 - `/v1/health` also lists the `features` a node has (`retract`, `quarantine`, ...; absent on a node that advertises none,
   where a client falls back to probing). `aivoicebus mesh` and `doctor` show them.

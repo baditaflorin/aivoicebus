@@ -101,6 +101,7 @@ func init() {
 		"pause":       pauseCmd,
 		"held":        heldCmd,
 		"needs":       needsCmd,
+		"stats":       statsCmd,
 		"done":        doneCmd,
 		"ask-human":   askHumanCmd,
 		"answer":      answerCmd,
@@ -109,6 +110,7 @@ func init() {
 		"audit":       auditCmd,
 		"unhold":      unholdCmd,
 		"tokens":      tokensCmd,
+		"retro":       retroCmd,
 		"fleet":       fleetCmd,
 		"completion":  completionCmd,
 		"__complete":  completeCmd,
@@ -154,6 +156,7 @@ func Run(args []string, s Streams) int {
 	}
 	cmd, ok := commands[args[0]]
 	if !ok {
+		config.NoteFriction(identity.Me(), "cli:unknown", "unknown-command", "") // not the word tried: it could be anything
 		fmt.Fprintln(s.Err, "error:", fmt.Errorf("unknown command %q: `aivoicebus help` lists the commands", args[0]))
 		return 1
 	}
@@ -168,6 +171,7 @@ func Run(args []string, s Streams) int {
 		config.NoteUsage(identity.Me(), "cli:"+args[0], counted.n)
 	}
 	code := exitCode(err)
+	noteFriction(args[0], args[1:], err, code)
 	err = withNextStep(err, args[0])
 	var ee exitError
 	switch {
@@ -207,7 +211,7 @@ func screenForAgent(m msg.Message) string {
 }
 
 // agentReads are the commands whose output an agent reads into its context.
-var agentReads = map[string]bool{"inbox": true, "news": true, "wait": true, "thread": true, "queue": true, "status": true, "needs": true, "ping": true, "who": true, "usage": true, "ask": true, "share": true}
+var agentReads = map[string]bool{"inbox": true, "news": true, "wait": true, "thread": true, "queue": true, "status": true, "needs": true, "ping": true, "who": true, "usage": true, "ask": true, "share": true, "retro": true}
 
 type countingWriter struct {
 	w io.Writer

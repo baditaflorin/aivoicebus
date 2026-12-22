@@ -60,6 +60,9 @@ func tokensCmd(args []string, s Streams) error {
 	v := tokensView{Since: from.UTC(), Note: "context is estimated (about 4 characters a token); worker runs are what the agents reported"}
 	by := map[string]*sessionCost{}
 	for _, u := range config.ReadUsage(from) {
+		if u.Friction != "" {
+			continue // a failure, not context: `retro` counts those
+		}
 		c := by[u.Me]
 		if c == nil {
 			c = &sessionCost{Me: u.Me}
