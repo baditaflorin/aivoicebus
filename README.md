@@ -98,6 +98,7 @@ comes, and asks you before acting on it. See
 ```
 aivoicebus task build-1 "run the suite" --wait-reply 15m --claim-within 2m --fallback build-2   # moves on if untaken
 aivoicebus task --any --tool codex "review this diff"            # whoever is listening right now
+aivoicebus stats                                # the scorecard: tasks finished without you, time to claim, live nodes
 aivoicebus schedule add nightly --at 02:00 build-1 "run the integration suite"   # the worker sends it daily
 aivoicebus watch notify set https://ntfy.sh/YOUR-TOPIC          # a phone alert when a task sits untaken
 aivoicebus worker install --agent codex --write --repo ~/src/api --approver laptop-a/claude   # code changes, each approved
@@ -121,6 +122,7 @@ aivoicebus pause --only lap/claude.a1b2 "test" # the same for exactly one sessio
 aivoicebus send --test --to lap "a test"      # tests go to the test lane: only opted-in sessions, no hook, no stats, purged in 10 minutes
 aivoicebus cancel ID                           # take a task back, and stop the run doing it
 aivoicebus tokens                              # what the bus cost each session, and each worker run, in tokens
+aivoicebus retro                               # what got in their way: refusals, timeouts, retries, ranked by cause
 aivoicebus worker install --agent codex --budget 2000000   # no more than 2M tokens a day; over it, an alert
 ```
 

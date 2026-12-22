@@ -93,6 +93,21 @@ func waitingForPerson(c *client.Client, me string, w io.Writer) ([]string, error
 	return ids, nil
 }
 
+// lapseLine finds id among the lines a node made up for this machine's person about tasks nobody
+// took (msg.IsLapse), and says which task it is about.
+func lapseLine(c *client.Client, me, id string) (task string, ok bool) {
+	ms, err := c.Peek(msg.HumanOf(me))
+	if err != nil {
+		return "", false
+	}
+	for _, m := range ms {
+		if m.ID == id && msg.IsLapse(m) {
+			return m.Re, true
+		}
+	}
+	return "", false
+}
+
 // settleOne settles message id for the machine of me, and tells its sender.
 func settleOne(c *client.Client, me, id, why string, s Streams) error {
 	ms, err := c.Thread(id)
@@ -106,6 +121,13 @@ func settleOne(c *client.Client, me, id, why string, s Streams) error {
 		}
 	}
 	if m.ID == "" {
+		if about, ok := lapseLine(c, me, id); ok { // a node's own line about a task nobody took: not a stored message
+			if err := c.Ack(id, msg.HumanOf(me)); err != nil {
+				return err
+			}
+			fmt.Fprintf(s.Out, "cleared the line about task %s; the task itself is unchanged (`aivoicebus thread %s` reads it)\n", about, about)
+			return nil
+		}
 		return outbox.NotFoundf("message %s was not found on the nodes: check the id with `aivoicebus queue` or `aivoicebus inbox --all`", id)
 	}
 	if msg.MustAnswer(m) {

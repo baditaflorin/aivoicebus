@@ -83,6 +83,8 @@ func PersonStep(m Message) string {
 		return "aivoicebus approve " + m.ID + "  (or: aivoicebus deny " + m.ID + ")"
 	case strings.HasPrefix(line, strings.TrimSpace(AskPrefix)):
 		return "aivoicebus answer " + m.ID
+	case IsLapse(m): // the node's own line: the task it is about is read under its own id
+		return "read it: aivoicebus thread " + m.Re + " | not needed: aivoicebus done " + m.ID
 	case m.Kind == KindTask:
 		return "already done or not needed: aivoicebus done " + m.ID + " | to do it: aivoicebus claim " + m.ID
 	}

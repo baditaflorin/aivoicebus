@@ -17,6 +17,7 @@ import (
 	"github.com/baditaflorin/aivoicebus/internal/client"
 	"github.com/baditaflorin/aivoicebus/internal/config"
 	"github.com/baditaflorin/aivoicebus/internal/identity"
+	"github.com/baditaflorin/aivoicebus/internal/outbox"
 )
 
 // Protocol versions this server can speak; it answers with the client's if known,
@@ -195,6 +196,7 @@ func (s *Server) dispatch(req request) (any, *rpcError) {
 		text, err := s.call(tool, p.Arguments)
 		config.NoteUsage(identity.Me(), "mcp:"+p.Name, len(text)) // what the tool put into the agent's context
 		if err != nil {
+			config.NoteFriction(identity.Me(), "mcp:"+p.Name, outbox.CauseOf(err), "") // for `aivoicebus retro`
 			s.logf("%s: %v", p.Name, err)
 			return toolResult(err.Error(), true), nil
 		}

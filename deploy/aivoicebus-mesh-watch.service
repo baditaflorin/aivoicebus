@@ -1,0 +1,11 @@
+[Unit]
+Description=aivoicebus mesh watch: tell the person when nodes stop answering
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# MESH_WATCH_NODES, MESH_WATCH_ALERT and, where needed, MESH_WATCH_PROXY (see mesh-watch.sh).
+EnvironmentFile=/etc/default/aivoicebus-mesh-watch
+ExecStart=/usr/local/bin/aivoicebus-mesh-watch
+StateDirectory=aivoicebus-mesh-watch
