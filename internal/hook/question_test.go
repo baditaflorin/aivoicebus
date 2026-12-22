@@ -125,7 +125,7 @@ func TestAnAnswerFromThePageAnswersTheQuestion(t *testing.T) {
 	if h := got.H; h.Event != "PreToolUse" || h.Decision != "allow" || h.Input.Answers["Blue or green?"] != "Green" || string(h.Input.Questions) != colours {
 		t.Fatal(out)
 	}
-	if !strings.Contains(got.H.Context, "not given in this app") || !strings.Contains(got.H.Context, "no approval to delete") {
+	if !strings.Contains(got.H.Context, "not given in this app") || !strings.Contains(got.H.Context, "no approval to delete") || !strings.Contains(got.H.Context, "may approve a merge or a deploy") {
 		t.Fatal("the session must be told where the answer came from:", got.H.Context)
 	}
 	if o := l.outcome(t); o.State != person.Delivered {
@@ -223,6 +223,10 @@ func TestWhatIsNotOfferedToThePage(t *testing.T) {
 		call(strings.Replace(colours, "Blue or green?", "Delete the old table?", 1)),
 		call(strings.Replace(colours, "calm", "costs $5 a month", 1)),
 		call(strings.Replace(colours, "Blue or green?", "Ștergem tabelul?", 1)),
+		call(strings.Replace(colours, "Blue or green?", `Go on?\nDelete the old table`, 1)), // a line break in JSON hides no word
+		call(strings.Replace(colours, "Blue or green?", "Deploy and delete the old data?", 1)),
+		call(strings.Replace(colours, "Blue or green?", "Change the production settings?", 1)),
+		call(`[{"question":"Deploy it?"},{"question":"Restart production?"}]`), // each question for itself
 		call(`[]`), call(`[{"question":"A?"},{"question":"A?"}]`), call(`{}`),
 		strings.Replace(call(colours), "AskUserQuestion", "Bash", 1),
 		strings.Replace(call(colours), "PreToolUse", "PostToolUse", 1), "", "{",
@@ -233,7 +237,7 @@ func TestWhatIsNotOfferedToThePage(t *testing.T) {
 			t.Errorf("%s: %q %v", in, out.String(), ms)
 		}
 	}
-	for _, ok := range []string{"Which colour for the header?", "Card layout or list layout?", "What is the root cause?", "Keep the border?"} {
+	for _, ok := range []string{"Which colour for the header?", "Card layout or list layout?", "What is the root cause?", "Keep the border?", "Merge pull request 12?", "Deploy version 3 to production?", "Mergem și facem deploy în production?"} {
 		if AskedInTheApp(ok) {
 			t.Errorf("%q can be asked on the page", ok)
 		}
@@ -365,9 +369,10 @@ func TestClosingQuestionsThatAreLeftAlone(t *testing.T) {
 	}{
 		"no hold":             {wrapUp("Cards or list?", ""), "none"},
 		"a stranger's hold":   {wrapUp("Cards or list?", ""), "stranger"},
-		"about a merge":       {wrapUp("Merge it?", ""), "person"},
+		"about a release":     {wrapUp("Release it?", ""), "person"},
+		"merge and delete":    {wrapUp("Merge it and delete the branch?", ""), "person"},
 		"a button about cost": {wrapUp("Which one?", `,{"label":"Buy it"}`), "person"},
-		"a button of the app": {wrapUp("Which one?", `,{"action":"commit"}`), "person"},
+		"a button of the app": {wrapUp("Which one?", `,{"action":"archive"}`), "person"},
 		"no question":         {wrapUp("", ""), "person"},
 		"another tool":        {strings.Replace(wrapUp("Cards or list?", ""), "wrap_up", "update_plan", 1), "person"},
 	} {
@@ -385,5 +390,30 @@ func TestClosingQuestionsThatAreLeftAlone(t *testing.T) {
 				t.Fatal(out)
 			}
 		})
+	}
+}
+
+func TestAMergeAndADeployCanBeApprovedFromThePage(t *testing.T) {
+	l := newQuestionLab(t)
+	done := l.ask(t, t.Context(), `[{"question":"Merge pull request 12 and deploy it?","options":[{"label":"Merge and deploy"},{"label":"Not yet"}]}]`)
+	b := l.key.SignInFor(t, 20*time.Minute, nil)
+	l.say(t, person.PageDefault, person.WireSignIn, b.SignIn)
+	l.say(t, person.PageDefault, person.WireAnswer, b.Answer(t, l.q, nil, "Yes, and delete the old data"))
+	if o := l.outcome(t); o.State != person.Refused || !strings.Contains(o.Why, "answered at the computer") {
+		t.Fatal(o)
+	}
+	l.say(t, person.PageDefault, person.WireAnswer, b.Answer(t, l.q, nil, "Yes, to production"))
+	if out := done(); !strings.Contains(out, `:"Yes, to production"`) {
+		t.Fatal(out)
+	}
+}
+
+func TestTheAppsOwnMergeButtonReachesTheQuestionToolDuringAHold(t *testing.T) {
+	for _, action := range []string{"merge", "commit"} {
+		l := newQuestionLab(t)
+		l.page(t, l.key)
+		if out := hookOn(t, wrapUp("What next?", `,{"action":"`+action+`"}`)); !strings.Contains(out, `"permissionDecision":"deny"`) {
+			t.Fatal(action, out)
+		}
 	}
 }

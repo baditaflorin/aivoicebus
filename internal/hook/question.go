@@ -38,18 +38,53 @@ var (
 )
 
 // notFromAPage finds what an answer from a web page must never authorise: deletions, spending, what cannot be undone,
-// wider access. It matches words, so it is a net and not a proof: it errs towards asking in the app, and an agent
+// wider access. Merges and deploys may be approved from the page. It matches words, so it is a net and not a proof: it errs towards asking in the app, and an agent
 // that words such a question otherwise gets past it.
 var notFromAPage = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:` + strings.Join([]string{
 	`delet`, `remov`, `eras`, `wip(?:e|ing)`, `destroy`, `drop`, `purg`, `truncat`, `overwrit`, `discard`, `prun`, `uninstall`, `rm[^\p{L}]`, `force`, `hard reset`, `reset --hard`,
 	`pay`, `paid`, `buy`, `purchas`, `spend`, `cost`, `pric`, `invoice`, `billing`, `subscri`, `money`, `refund`, `budget`,
-	`irrevers`, `permanent`, `cannot be undone`, `can't be undone`, `publish`, `deploy`, `release`, `merge`, `production`,
+	`irrevers`, `permanent`, `cannot be undone`, `can't be undone`, `publish`, `release`,
 	`access`, `permission`, `grant`, `authori[sz]`, `privileg`, `sudo`, `admin`, `credential`, `password`, `passkey`, `secret`, `token`, `firewall`, `make public`, `expos`, `disabl`, `bypass`,
 	`șterg`, `şterg`, `sterg`, `elimin`, `plăt`, `plat[ae]`, `cumpăr`, `cumpar`, `cheltui`, `ireversibil`, `acces`, `permisiun`, `parol`,
 }, "|") + `)|[$€£]\s?\d|\d\s?[$€£]`)
 
-// AskedInTheApp reports whether text is about something an answer from a page may not decide.
-func AskedInTheApp(text string) bool { return notFromAPage.MatchString(text) }
+var (
+	aboutProduction = regexp.MustCompile(`(?i)(?:^|[^\p{L}])production`)
+	mergeOrDeploy   = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:merg(?:e|ing)|deploy)`)
+)
+
+// AskedInTheApp reports whether text, one question with its choices, is about something an answer from a page may not
+// decide. Production alone is such a thing; merging or deploying to production is not.
+func AskedInTheApp(text string) bool {
+	return notFromAPage.MatchString(text) || aboutProduction.MatchString(text) && !mergeOrDeploy.MatchString(text)
+}
+
+// words are all the texts in a JSON value, as a person reads them: in the JSON itself a line break is a backslash and
+// an n, which would hide the word after it.
+func words(raw json.RawMessage) string {
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return ""
+	}
+	var b strings.Builder
+	var walk func(any)
+	walk = func(v any) {
+		switch v := v.(type) {
+		case string:
+			b.WriteString(v + "\n")
+		case []any:
+			for _, x := range v {
+				walk(x)
+			}
+		case map[string]any:
+			for _, x := range v {
+				walk(x)
+			}
+		}
+	}
+	walk(v)
+	return b.String()
+}
 
 var errAtTheComputer = errors.New("this must be answered at the computer: it is about deleting, spending, access or something that cannot be undone") // nextstep: told to the page, which says where to answer
 
@@ -278,15 +313,15 @@ func takeAnswer(body string, q person.Question) ([]string, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	var asks []person.Ask
+	var asks []json.RawMessage
 	if json.Unmarshal([]byte(q.Asked), &asks) != nil || len(a.Answers) != len(asks) {
 		return nil, name, errIncomplete
 	}
-	for _, s := range a.Answers {
+	for i, s := range a.Answers {
 		switch {
 		case strings.TrimSpace(s) == "":
 			return nil, name, errIncomplete
-		case AskedInTheApp(s):
+		case AskedInTheApp(words(asks[i]) + s): // "yes, to production" is judged with what was asked
 			return nil, name, errAtTheComputer
 		}
 	}
@@ -368,8 +403,15 @@ func RunQuestion(ctx context.Context, args []string, stdin io.Reader, out io.Wri
 			return
 		}
 		asks, ok := claudeAsks(tool.Questions)
-		if !ok || AskedInTheApp(string(tool.Questions)) {
+		if !ok {
 			return
+		}
+		var each []json.RawMessage
+		_ = json.Unmarshal(tool.Questions, &each) // it is a list: claudeAsks read it
+		for _, one := range each {
+			if AskedInTheApp(words(one)) {
+				return
+			}
 		}
 		q, err := NewQuestion(in.SessionID, toolArg(args), sessionTitle(in.hookInput, identity.Me(), 1<<20), asks)
 		if err != nil {
@@ -394,8 +436,8 @@ func RunQuestion(ctx context.Context, args []string, stdin io.Reader, out io.Wri
 		decision["permissionDecision"] = "allow"
 		decision["updatedInput"] = map[string]any{"questions": tool.Questions, "answers": byText}
 		decision["additionalContext"] = "[aivoicebus] The answer to this question was not given in this app. It came through a hook from a web page, signed in a sign-in the person opened " +
-			"with their passkey; this machine checked it. It answers this question and nothing else: it is no approval to delete data, spend money, do something " +
-			"irreversible or widen access. For any of those, ask the person in the app."
+			"with their passkey; this machine checked it. It answers this question and nothing else. It may approve a merge or a deploy that this " +
+			"question names. It is no approval to delete data, spend money, do anything else irreversible or widen access: for any of those, ask the person in the app."
 	case strings.HasSuffix(in.Tool, "__wrap_up"):
 		ask, ok := endingQuestion(in.Input)
 		if !ok || !mayRedirect(in.SessionID, ask) || !HoldIsOn(ctx, c, page, msg.HostOf(identity.Me())) || !noteRedirect(in.SessionID, ask) {
@@ -403,7 +445,7 @@ func RunQuestion(ctx context.Context, args []string, stdin io.Reader, out io.Wri
 		}
 		decision["permissionDecision"] = "deny"
 		decision["permissionDecisionReason"] = "[aivoicebus] This is a hook on this computer, not the person. The person is away and has asked for questions to be kept for their web page, " +
-			"which shows only questions asked with AskUserQuestion. So ask this question with AskUserQuestion now, with the same choices as its options, and wait for the answer; " +
+			"which shows only questions asked with AskUserQuestion. So ask this question with AskUserQuestion now, with the same choices as its options (an app button such as merge in plain words, saying what would be merged), and wait for the answer; " +
 			"it can take hours. Then go on, and wrap up as usual. If that tool is not available or gives no answer, call wrap_up again as it was: it will not be stopped a second time."
 	default:
 		return
@@ -420,15 +462,19 @@ func endingQuestion(raw json.RawMessage) (string, bool) {
 			Action string `json:"action"`
 		} `json:"actions"`
 	}
-	if json.Unmarshal(raw, &in) != nil || strings.TrimSpace(in.Ask) == "" || len(in.Actions) == 0 || AskedInTheApp(in.Ask) {
+	if json.Unmarshal(raw, &in) != nil || strings.TrimSpace(in.Ask) == "" || len(in.Actions) == 0 {
 		return "", false
 	}
+	all := in.Ask
 	for _, a := range in.Actions {
-		if a.Action != "" || AskedInTheApp(a.Label) { // a button of the app itself, or one the page may not press
+		switch a.Action {
+		case "", "commit", "create_pr", "merge", "fix_ci", "address_comments", "resolve_conflicts", "verify": // the agent can do these itself once told to
+			all += "\n" + a.Label + "\n" + a.Action
+		default: // only the app can
 			return "", false
 		}
 	}
-	return in.Ask, true
+	return in.Ask, !AskedInTheApp(all)
 }
 
 // A redirect sends a session's closing question to the question tool. It cannot loop: the same question is stopped

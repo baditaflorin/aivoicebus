@@ -33,7 +33,8 @@ A refused answer is told to the page with its reason, and the question stays ope
 
 ## What these answers may not decide, and how far that is enforced
 
-An answer from the page must never authorise deleting data, spending money, something irreversible, or wider access. The agent sees an
+An answer from the page may approve a merge or a deploy that its question names, also to production: whoever takes over the page while a
+sign-in lasts can approve one too. It must never authorise deleting data, spending money, anything else irreversible, or wider access. The agent sees an
 ordinary answer to its question, so this is not enforced by the signature. Two things stand in its way, and neither is a proof:
 
 - The hook keeps a question in the agent's app when its words, options or descriptions sound like one of these (`notFromAPage` in
@@ -67,8 +68,9 @@ aivoicebus person questions take [ID]    # all of them, or one: the app asks wit
 An agent in Claude's desktop app often ends its turn with a question in the app's `wrap_up` tool. Nothing waits then, so no page can answer it.
 **Only while a hold is on**, the same hook stops such a call and gives the reason: ask it with `AskUserQuestion` first. The text says that
 it comes from a hook and not from the person. It cannot loop: one question is stopped once, another only after the session did use the question
-tool, and after three stops without an answer from the page the session is left alone for 12 hours. Questions the page may not decide, and
-buttons of the app itself (commit, merge), are not stopped. A question written only in the closing message is not seen by this.
+tool, and after three stops without an answer from the page the session is left alone for 12 hours. A question with the app's own
+button for a merge, a commit or a pull request is stopped too: the agent asks it in words and does it itself when told to, under its own
+permission rules. Questions the page may not decide, and buttons only the app can carry out (archive, new session), are not stopped. A question written only in the closing message is not seen by this.
 
 ## The parts
 
