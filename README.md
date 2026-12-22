@@ -296,7 +296,7 @@ aivoicebus send --to all "hello from alpha"
 ```
 warning: only 1 node(s) took the write        # normal with a single node
 sent 0f68f51f8c thread 0f68f51f8c
-  no matching session seen in the last 24h; it waits for one to start; expires in 3d unless --ttl says otherwise
+  no matching session seen in the last 24h; it waits for one to start; expires in 1d unless --ttl says otherwise
 undo: aivoicebus retract 0f68f51f8c
 ```
 

@@ -424,8 +424,8 @@
   "expires_at": ""
  },
  {
-  "name": "everyone-ask-three-days",
-  "why": "a bulletin without a ttl lives 72 hours",
+  "name": "everyone-ask-one-day",
+  "why": "a bulletin without a ttl lives 24 hours, whatever its priority",
   "msg": {
    "id": "0123456789",
    "from": "a/b",
@@ -434,9 +434,9 @@
    "at": "2026-10-14T09:00:00Z",
    "to": "all"
   },
-  "now": "2026-10-17T09:00:01Z",
+  "now": "2026-10-15T09:00:01Z",
   "expired": true,
-  "expires_at": "2026-10-17T09:00:00Z"
+  "expires_at": "2026-10-15T09:00:00Z"
  },
  {
   "name": "everyone-ask-not-yet",
@@ -449,9 +449,9 @@
    "at": "2026-10-14T09:00:00Z",
    "to": "all"
   },
-  "now": "2026-10-17T09:00:00Z",
+  "now": "2026-10-15T09:00:00Z",
   "expired": false,
-  "expires_at": "2026-10-17T09:00:00Z"
+  "expires_at": "2026-10-15T09:00:00Z"
  },
  {
   "name": "everyone-fyi-one-day",
@@ -470,7 +470,7 @@
   "expires_at": "2026-10-15T09:00:00Z"
  },
  {
-  "name": "a-selector-urgent-three-days",
+  "name": "a-selector-urgent-one-day",
   "why": "urgent is not fyi",
   "msg": {
    "id": "0123456789",
@@ -483,7 +483,7 @@
   },
   "now": "2026-10-14T10:00:00Z",
   "expired": false,
-  "expires_at": "2026-10-17T09:00:00Z"
+  "expires_at": "2026-10-15T09:00:00Z"
  },
  {
   "name": "a-tool-is-a-bulletin",
@@ -498,7 +498,7 @@
   },
   "now": "2026-10-18T00:00:00Z",
   "expired": true,
-  "expires_at": "2026-10-17T09:00:00Z"
+  "expires_at": "2026-10-15T09:00:00Z"
  },
  {
   "name": "a-whole-host-is-a-bulletin",
@@ -513,7 +513,7 @@
   },
   "now": "2026-10-14T10:00:00Z",
   "expired": false,
-  "expires_at": "2026-10-17T09:00:00Z"
+  "expires_at": "2026-10-15T09:00:00Z"
  },
  {
   "name": "an-explicit-exp-wins",
@@ -546,6 +546,52 @@
   "now": "2026-10-20T00:00:00Z",
   "expired": false,
   "expires_at": "2026-11-01T00:00:00Z"
+ },
+ {
+  "name": "a-task-three-days",
+  "why": "a task is offered for 72 hours",
+  "msg": {
+   "id": "0123456789",
+   "from": "a/b",
+   "thread": "0123456789",
+   "body": "x",
+   "at": "2026-10-14T09:00:00Z",
+   "to": "laptop",
+   "kind": "task"
+  },
+  "now": "2026-10-17T09:00:01Z",
+  "expired": true,
+  "expires_at": "2026-10-17T09:00:00Z"
+ },
+ {
+  "name": "a-person-message-three-days",
+  "why": "what waits for a person waits 72 hours",
+  "msg": {
+   "id": "0123456789",
+   "from": "a/b",
+   "thread": "0123456789",
+   "body": "x",
+   "at": "2026-10-14T09:00:00Z",
+   "to": "laptop/human"
+  },
+  "now": "2026-10-17T09:00:00Z",
+  "expired": false,
+  "expires_at": "2026-10-17T09:00:00Z"
+ },
+ {
+  "name": "a-resume-seven-days",
+  "why": "a resume outlasts the longest pause",
+  "msg": {
+   "id": "0123456789",
+   "from": "a/b",
+   "thread": "0123456789",
+   "body": "[aivoicebus resume]",
+   "at": "2026-10-14T09:00:00Z",
+   "to": "all"
+  },
+  "now": "2026-10-20T09:00:00Z",
+  "expired": false,
+  "expires_at": "2026-10-21T09:00:00Z"
  }
  ],
  "roster": [

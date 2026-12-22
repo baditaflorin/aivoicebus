@@ -167,10 +167,12 @@ func (m Message) Priority() string {
 	return m.Prio
 }
 
-// How long a bulletin stays deliverable when its sender set no TTL.
+// How long a bulletin stays deliverable when its sender set no TTL. A notice is
+// read by every session that starts while it lives, so it lives a day; only what
+// somebody still has to act on waits longer.
 const (
-	LifeFYI   = 24 * time.Hour // news the reader can ignore
-	LifeOther = 72 * time.Hour // anything that asks or alarms
+	LifeNotice  = 24 * time.Hour // a note, question or alarm to sessions, whatever its priority
+	LifeWaiting = 72 * time.Hour // a task, and what waits for a person
 )
 
 // IsBulletin reports whether address to can reach more than one session over
@@ -207,13 +209,17 @@ func IsBroadcast(to string) bool {
 	return host == "*" // */tool
 }
 
-// DefaultLife is how long a bulletin of priority prio stays deliverable when its
-// sender gave no TTL: a day for fyi, three days otherwise.
-func DefaultLife(prio string) time.Duration {
-	if prio == PrioFYI {
-		return LifeFYI
+// DefaultLife is how long bulletin m stays deliverable when its sender gave no
+// TTL: a day, or three for a task and for a person. A resume lasts as long as the
+// longest pause: one that ran out first would bring the pause it lifted back.
+func (m Message) DefaultLife() time.Duration {
+	switch {
+	case IsResume(m.Body):
+		return MaxPause
+	case m.Kind == KindTask || IsHuman(m.To):
+		return LifeWaiting
 	}
-	return LifeOther
+	return LifeNotice
 }
 
 // ExpiresAt is when the message stops being delivered, and false if it never
@@ -226,7 +232,7 @@ func (m Message) ExpiresAt() (time.Time, bool) {
 	if m.At.IsZero() || !IsBulletin(m.To) {
 		return time.Time{}, false
 	}
-	return m.At.Add(DefaultLife(m.Priority())), true
+	return m.At.Add(m.DefaultLife()), true
 }
 
 // Expired reports whether the message has passed its expiry at time now.

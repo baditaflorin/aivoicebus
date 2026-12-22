@@ -543,7 +543,7 @@ func Prepare(c *client.Client, r Request, warn io.Writer) (Plan, error) {
 		p.Notes = append(p.Notes, "no matching session seen in the last "+window+"; it waits for one to start")
 	}
 	if m.TTL == 0 && msg.IsBulletin(to) {
-		p.Expiry = msg.DefaultLife(m.Priority())
+		p.Expiry = m.DefaultLife()
 		p.Notes = append(p.Notes, "expires in "+SpanText(p.Expiry)+" unless --ttl says otherwise")
 	}
 	if p.Lowered {

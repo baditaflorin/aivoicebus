@@ -330,13 +330,13 @@ func TestBulletinsGoStaleButMessagesToOneSessionWait(t *testing.T) {
 	if got := bodies("x/claude.s1"); got != "news|please look|for you alone" {
 		t.Fatalf("fresh: %q", got)
 	}
-	clock = clock.Add(25 * time.Hour)
-	if got := bodies("x/claude.s2"); got != "please look" { // a session that starts a day later
-		t.Fatalf("after 25h a new session gets no fyi news: %q", got)
+	clock = clock.Add(23 * time.Hour)
+	if got := bodies("x/claude.s2"); got != "news|please look" { // a session that starts the same day
+		t.Fatalf("after 23h a new session still gets both bulletins: %q", got)
 	}
-	clock = clock.Add(48 * time.Hour) // 73h
+	clock = clock.Add(2 * time.Hour) // 25h
 	if got := bodies("x/claude.s3"); got != "" {
-		t.Fatalf("after 3 days a new session gets no old bulletin: %q", got)
+		t.Fatalf("after a day a new session gets no old bulletin: %q", got)
 	}
 	if got := bodies("x/claude.s1"); got != "for you alone" {
 		t.Fatalf("a message to one session waits for it: %q", got)
