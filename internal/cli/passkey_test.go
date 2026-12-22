@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -55,12 +56,18 @@ func TestAMacWithAFingerprintKeyAsksForTheFingerToEnrolAPasskey(t *testing.T) {
 	mesh(t)
 	calledBy(t, false)
 	mac := withFinger(t, "mac")
+	if err := os.WriteFile(person.KeyPath(), []byte("blob"), 0o600); err != nil { // this Mac has made its key
+		t.Fatal(err)
+	}
 	k := persontest.New(t)
 	raw, _ := k.Public()
 	mac.Err = errNoTerminal
 	typeAnswers(t, person.Fingerprint(raw), person.Fingerprint(raw))
 	if code, _, _ := run(t, "", "person", "passkey", "trust", "phone", k.B64(), persontest.Origin); code == 0 {
 		t.Fatal("enrolled without the finger")
+	}
+	if ks, _ := person.Passkeys(); len(ks) != 0 {
+		t.Fatal(ks)
 	}
 	mac.Err = nil
 	if code, _, e := run(t, "", "person", "passkey", "trust", "phone", k.B64(), persontest.Origin); code != 0 {
