@@ -94,7 +94,9 @@ file by hand, which still gets nothing `update` would not install.
   guessed offline from a copied file. A key file made by an older release is plain base64: it still signs, with
   a warning, `aivoicebus doctor` warns of it, and `aivoicebus release seal-key` seals it in place.
   `release keygen --no-passphrase` writes the plain format on purpose (a fork's CI, a test). Any one of the
-  built-in keys is enough to sign a release every machine installs, so every one of them should be sealed.
+  built-in keys is enough to sign a release every machine installs, so seal every one of them, except where the
+  owner has chosen that a machine releases unattended (docs/releasing.md, "Unattended releases"): on that machine any
+  process running as the key's user, an agent included, can sign, and so can anyone who copies the file.
 - The worker's sandbox denies a run all of `~/.config/aivoicebus` (every token, key and trust file there, the
   signing key included, and files a later release adds), the file a link there points to, and a token file the
   environment names; only `run.d` can be read. See "The worker" in docs/reference.md.

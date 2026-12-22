@@ -17,8 +17,8 @@ fail=0
 bash4='declare -A|typeset -A|mapfile|readarray|\$\{[A-Za-z_0-9]+(\^\^|,,|\^|,)[}]|\|&|&>>|coproc|local -n|declare -n|\[\[ -v |\$\{!?[A-Za-z_0-9]+@[UuLlQEPAa]\}'
 # (scripts/compat.sh is deliberately not in this list: it is Linux-only, runs on a build host and
 # uses mapfile and associative arrays; it refuses to start anywhere else. compat-record.sh and
-# release.sh, which a Mac runs, are in it.)
-b3files=$(find deploy scripts/release.sh scripts/compat-record.sh scripts/build.sh scripts/e2e-update.sh scripts/smoke.sh -type f -name '*.sh' | sort)
+# release.sh and ship.sh, which a Mac runs, are in it.)
+b3files=$(find deploy scripts/release.sh scripts/ship.sh scripts/compat-record.sh scripts/build.sh scripts/e2e-update.sh scripts/smoke.sh -type f -name '*.sh' | sort)
 # shellcheck disable=SC2086 # the names have no spaces
 if hits=$(grep -nE "$bash4" $b3files | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#'); then
   echo "$hits" >&2; echo "lint: bash 4 constructs in scripts that must run on bash 3.2 (see scripts/lint.sh section 0)" >&2; fail=1

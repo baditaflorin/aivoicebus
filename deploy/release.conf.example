@@ -1,0 +1,7 @@
+# Settings of scripts/ship.sh. Copy to deploy/release.conf (git-ignored).
+# The ssh alias (a Host entry in ~/.ssh/config) of the Linux machine with docker that builds
+# releases and runs the mixed-version gates.
+BUILD_HOST=build-host
+# The node upgraded first and watched, and for how long. Default: the first of nodes.conf, 30 s.
+# CANARY=node1
+# SOAK=60

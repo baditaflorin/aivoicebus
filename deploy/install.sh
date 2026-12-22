@@ -4,6 +4,7 @@
 #   ./deploy/install.sh                  # print the plan, touch nothing
 #   ./deploy/install.sh --apply          # install on every reachable node, one at a time
 #   ./deploy/install.sh --apply node-a     # only that node
+#   ./deploy/install.sh --apply --binary-only [node]   # the binary alone: see below
 #
 # Needs: network access (nodes must reach each other and you must reach them on tcp:7777),
 # and the shared token at
@@ -23,6 +24,12 @@
 # AIVOICEBUS_NODE_OBSERVER=0 removes the observer token from the nodes installed.
 # A node where aivoicebus.service does not run while something else answers on its address (another
 # unit, a container, a socket proxy) is left alone and reported; upgrade that one by hand.
+# --binary-only replaces the binary and restarts the service, and nothing else: the unit, node.env
+# and the token files stay as they are, so it needs no token on this machine and works from one that
+# holds only its own machine token. It is for a release that changes neither deploy/aivoicebus.service
+# nor serve's flags. It upgrades a node only where the unit is running and starts that very binary.
+# A node whose line in nodes.conf has options (unit=, bin=, health=) is upgraded ONLY this way, under
+# that unit and at that path; every other mode reports it and leaves it alone.
 # Adding a node: put its line in deploy/nodes.conf, install it (--apply <node>), then refresh the
 # others' peer lists WITHOUT touching their binary or rollback copy: --apply --peers-only.
 # A re-install of the same binary no longer overwrites aivoicebus.prev (only a changed binary does).
@@ -43,7 +50,7 @@
 # has run (it leaves ~/.config/aivoicebus/shared-token-retired), the nodes get NO shared token:
 # their file is the replication token and the machine tokens, and ~/.config/aivoicebus/token here
 # is this machine's own machine token, used only to check on the nodes.
-# A node that cannot be reached is skipped with a message and the script ends with status 3, so a
+# A node that cannot be reached, or is left alone, is named and the script ends with status 3, so a
 # caller (rotate-token.sh, machine-token.sh) never mistakes "skipped" for "done".
 # Idempotent: re-running upgrades the binary/unit and restarts one node at a time,
 # waiting for /healthz before moving on, so the mesh never loses more than one node.
@@ -115,12 +122,13 @@ retention_config() {
   ssh "$1" 'bash -s -- check-env /etc/aivoicebus/node.env' <deploy/lease-retention.sh
 }
 
-APPLY=0; ONLY=""; PEERS_ONLY=0; TOKENS_ONLY=0
+APPLY=0; ONLY=""; PEERS_ONLY=0; TOKENS_ONLY=0; BINARY_ONLY=0
 for a in "$@"; do
   case "$a" in
     --apply) APPLY=1 ;;
     --peers-only) PEERS_ONLY=1 ;;
     --tokens-only) PEERS_ONLY=1; TOKENS_ONLY=1 ;;
+    --binary-only) BINARY_ONLY=1 ;;
     --gen-token)
       [ -e "$TOKEN_FILE" ] && { echo "token already exists at $TOKEN_FILE; not overwriting"; exit 0; }
       mkdir -p "$(dirname "$TOKEN_FILE")"; gen_token "$TOKEN_FILE"
@@ -129,20 +137,26 @@ for a in "$@"; do
       [ -e "$OBSERVER_FILE" ] && { echo "observer token already exists at $OBSERVER_FILE; not overwriting"; exit 0; }
       mkdir -p "$(dirname "$OBSERVER_FILE")"; gen_token "$OBSERVER_FILE"
       echo "observer token written to $OBSERVER_FILE (mode 600, not printed)"; exit 0 ;;
-    -*) echo "usage: $0 [--gen-token] [--gen-observer-token] [--apply] [--peers-only | --tokens-only] [node]" >&2; exit 2 ;;
+    -*) echo "usage: $0 [--gen-token] [--gen-observer-token] [--apply] [--peers-only | --tokens-only | --binary-only] [node]" >&2; exit 2 ;;
     *) ONLY="$a" ;;
   esac
 done
 REQSIG="${AIVOICEBUS_NODE_REQUIRE_SIGNED:-}"
 case "$REQSIG" in "" | 0 | 1) ;; *) echo "AIVOICEBUS_NODE_REQUIRE_SIGNED is 1 (refuse unsigned messages), 0 (take them again) or unset (keep what each node has)" >&2; exit 2 ;; esac
-[ -s "$TOKEN_FILE" ] || { echo "no token at $TOKEN_FILE; run: $0 --gen-token" >&2; exit 1; }
-[ "$(wc -c < "$TOKEN_FILE")" -ge 24 ] || { echo "token shorter than 24 chars" >&2; exit 1; }
-check_tokens
+if [ "$BINARY_ONLY" = 1 ]; then
+  [ "$PEERS_ONLY" = 0 ] || { echo "--binary-only goes with neither --peers-only nor --tokens-only" >&2; exit 2; }
+  # it writes no settings and no token, so a request to change one is refused, not ignored
+  [ -z "$REQSIG${AIVOICEBUS_NODE_OBSERVER:-}$RETENTION_SET" ] || { echo "--binary-only leaves node.env, the unit and the token files alone: unset AIVOICEBUS_NODE_REQUIRE_SIGNED, AIVOICEBUS_NODE_OBSERVER and AIVOICEBUS_NODE_LEASE_RETENTION_ARGS" >&2; exit 2; }
+else
+  [ -s "$TOKEN_FILE" ] || { echo "no token at $TOKEN_FILE; run: $0 --gen-token" >&2; exit 1; }
+  [ "$(wc -c < "$TOKEN_FILE")" -ge 24 ] || { echo "token shorter than 24 chars" >&2; exit 1; }
+  check_tokens
+fi
 
 OBSERVER="${AIVOICEBUS_NODE_OBSERVER:-}"
 case "$OBSERVER" in "" | 0) ;; *) echo "AIVOICEBUS_NODE_OBSERVER is 0 (remove the observer token from the nodes) or unset (install this machine's, or keep what each node has)" >&2; exit 2 ;; esac
 OBS=0
-if [ "$OBSERVER" != 0 ] && [ -s "$OBSERVER_FILE" ]; then
+if [ "$BINARY_ONLY" = 0 ] && [ "$OBSERVER" != 0 ] && [ -s "$OBSERVER_FILE" ]; then
   [ "$(wc -c < "$OBSERVER_FILE")" -ge 24 ] || { echo "observer token shorter than 24 chars" >&2; exit 1; }
   cmp -s "$OBSERVER_FILE" "$TOKEN_FILE" && { echo "the observer token must differ from the shared token" >&2; exit 1; }
   OBS=1
@@ -156,6 +170,9 @@ peers_for() { # all nodes except $1
 }
 
 BIN=""
+if [ "$BINARY_ONLY" = 1 ]; then
+  echo "binary-only: the binary is replaced and the service restarted; unit, node.env and token files are left alone"
+fi
 if [ "$TOKENS_ONLY" = 1 ]; then
   echo "tokens-only: token files and the service are refreshed; binary, unit, observer setup and rollback copy are left alone"
 elif [ "$PEERS_ONLY" = 1 ]; then
@@ -174,19 +191,66 @@ fi
 
 # Refuse malformed retained values on every currently reachable selected target
 # before staging any node's credential or unit. Recheck each node before its writes.
-if [ "$APPLY" = 1 ]; then
+if [ "$APPLY" = 1 ] && [ "$BINARY_ONLY" = 0 ]; then
   for n in "${NODES[@]}"; do IFS=: read -r name alias _ <<<"$n"
     [ -z "$ONLY" ] || [ "$ONLY" = "$name" ] || continue
-    if ssh_ok "$alias"; then retention_config "$alias" >/dev/null; fi
+    if ! node_custom "$name" && ssh_ok "$alias"; then retention_config "$alias" >/dev/null; fi
   done
 fi
 
 SKIPPED=()
 FOREIGN=()
+
+# upgrade_binary <name> <alias> <ip>: --binary-only for one node.
+upgrade_binary() {
+  local name="$1" alias="$2" ip="$3" unit bin health state exec
+  unit=$(node_opt "$name" unit aivoicebus)
+  bin=$(node_opt "$name" bin /usr/local/bin/aivoicebus)
+  health=$(node_opt "$name" health "$ip:$PORT")
+  if [ "$APPLY" = 0 ]; then
+    echo "   would: put the binary at $bin (old one kept as $bin.prev when it differs), restart $unit, wait for http://$health/healthz"
+    return 0
+  fi
+  if ! ssh_ok "$alias"; then
+    echo "   UNREACHABLE, skipping (re-run later with: $0 --apply --binary-only $name)"; SKIPPED+=("$name"); return 0
+  fi
+  # Replacing a file upgrades a node only when its unit is running and starts that very file.
+  state=$(ssh -n "$alias" "systemctl is-active $unit 2>/dev/null; true" 2>/dev/null || true)
+  case "$state" in
+    active | activating | reloading) ;;
+    *) echo "   $name: $unit does not run there. Nothing was changed on it." >&2; FOREIGN+=("$name"); return 0 ;;
+  esac
+  exec=$(ssh -n "$alias" "systemctl show $unit -p ExecStart --value 2>/dev/null; true" 2>/dev/null || true)
+  case "$exec" in
+    *"path=$bin ;"*) ;;
+    *) echo "   $name: $unit does not start $bin (bin= on its line in nodes.conf names the binary). Nothing was changed on it." >&2; FOREIGN+=("$name"); return 0 ;;
+  esac
+  scp -q "$BIN" "$alias:$bin.new"
+  ssh -n "$alias" "set -e
+    chmod 755 $bin.new
+    if ! cmp -s $bin.new $bin; then cp -p $bin $bin.prev; fi
+    mv -f $bin.new $bin
+    systemctl restart $unit
+    $(node_up_cmd "${health%:*}" "${health##*:}" "${AIVOICEBUS_HEALTH_WAIT:-40}" "$unit")
+    if up; then echo '   healthy'; $bin version 2>&1 | sed 's/^/   /'; exit 0; fi
+    echo '   NOT healthy; last log lines:'; journalctl -u $unit -n 15 --no-pager
+    exit 1"
+}
+
 for n in "${NODES[@]}"; do IFS=: read -r name alias ip <<<"$n"
   [ -z "$ONLY" ] || [ "$ONLY" = "$name" ] || continue
+  if [ "$BINARY_ONLY" = 1 ]; then
+    echo; echo "== $name ($alias, $ip:$PORT)"
+    upgrade_binary "$name" "$alias" "$ip"
+    continue
+  fi
   peers=$(peers_for "$name")
   echo; echo "== $name ($alias, $ip:$PORT) peers: $peers"
+  if node_custom "$name"; then
+    echo "   $name is run its own way (options on its line in nodes.conf): only --binary-only upgrades it. Nothing was changed on it." >&2
+    [ "$APPLY" = 0 ] || FOREIGN+=("$name")
+    continue
+  fi
   if [ "$APPLY" = 0 ]; then
     [ "$TOKENS_ONLY" = 0 ] || echo "   would: write the token file ($(node_tokens | grep -c .) token(s)) to /etc/aivoicebus/token (600)"
     [ "$PEERS_ONLY" = 0 ] || echo "   would: rewrite node.env with these peers and restart the service (binary and rollback copy untouched)"

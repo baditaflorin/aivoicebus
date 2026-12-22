@@ -287,6 +287,10 @@ Agents test the mesh with real messages; the lane is where those messages go ins
 
 ## Releasing and rolling out
 
+    scripts/ship.sh <commit>                                 # the whole release, dry run; --apply does it
+
+or step by step (releasing.md, which also has `--binary-only` and options in `nodes.conf`):
+
     scripts/release.sh build && scripts/release.sh sign      # see releasing.md
     deploy/rollout.sh dist/release                           # the plan
     deploy/rollout.sh dist/release --apply                   # canary, soak, the rest

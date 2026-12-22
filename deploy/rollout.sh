@@ -5,7 +5,13 @@
 #   deploy/rollout.sh dist/release                    # plan only
 #   deploy/rollout.sh dist/release --apply            # canary node, soak, then the rest
 #   deploy/rollout.sh dist/release --apply --canary node-b --soak 60
-#   deploy/rollout.sh dist/release --apply --skip node-c   # leave a node as it is (one run another way)
+#   deploy/rollout.sh dist/release --apply --skip node-c   # leave a node as it is
+#   deploy/rollout.sh dist/release --apply --binary-only   # replace the binaries alone
+#
+# --binary-only installs with deploy/install.sh --binary-only: unit, node.env and token files stay as
+# they are (and so does a rollback), so it works from a machine that holds only its own machine
+# token. Use it for a release that changes neither deploy/aivoicebus.service nor serve's flags. A
+# node whose line in nodes.conf has options (unit=, bin=, health=) is always upgraded this way.
 #
 # Run it from a checkout of the RELEASE commit (git worktree add --detach <dir> <commit>), not
 # from main: the deploy scripts on main may have moved on since the release was cut.
@@ -41,10 +47,10 @@ cd "$(dirname "$0")/.."
 PORT="${AIVOICEBUS_PORT:-7777}"   # AIVOICEBUS_PORT: a node port other than 7777 (one already taken on the hosts)
 . deploy/ops.sh
 TOKEN_FILE="${AIVOICEBUS_TOKEN_FILE:-$HOME/.config/aivoicebus/token}"
-usage() { echo "usage: $0 <release dir> [--apply] [--canary NODE] [--soak SECONDS] [--expect VERSION] [--skip NODE]... [--unsigned] [--force-lock]" >&2; exit 2; }
+usage() { echo "usage: $0 <release dir> [--apply] [--canary NODE] [--soak SECONDS] [--expect VERSION] [--skip NODE]... [--unsigned] [--force-lock] [--binary-only]" >&2; exit 2; }
 [ $# -ge 1 ] || usage
 SRC="$1"; shift
-APPLY=0; CANARY=""; SOAK=30; EXPECT=""; UNSIGNED=0; FORCE_LOCK=""; SKIP=""
+APPLY=0; CANARY=""; SOAK=30; EXPECT=""; UNSIGNED=0; FORCE_LOCK=""; SKIP=""; BINARY_ONLY=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --apply) APPLY=1 ;;
@@ -54,6 +60,7 @@ while [ $# -gt 0 ]; do
     --unsigned) UNSIGNED=1 ;;
     --skip) SKIP="$SKIP ${2:?--skip needs a node name} "; shift ;;
     --force-lock) FORCE_LOCK=1 ;;
+    --binary-only) BINARY_ONLY=1 ;;
     *) usage ;;
   esac
   shift
@@ -90,11 +97,15 @@ KEPT=(); LEFT=""
 for n in "${ORDER[@]}"; do if skipped "${n%%:*}"; then LEFT="$LEFT ${n%%:*}"; else KEPT+=("$n"); fi; done
 [ ${#KEPT[@]} -gt 0 ] || { echo "every node is skipped: nothing to roll out" >&2; exit 1; }
 ORDER=("${KEPT[@]}")
+# binary_only <name>: whether that node gets the binary alone (asked for, or run its own way).
+binary_only() { [ "$BINARY_ONLY" = 1 ] || node_custom "$1"; }
+
 echo "rollout of release $EXPECT to ${#ORDER[@]} node(s): $(for n in "${ORDER[@]}"; do printf '%s ' "${n%%:*}"; done)"
 for s in $LEFT; do echo "  $s: left as it is (--skip)"; done
 if [ "$APPLY" = 0 ]; then
   for i in "${!ORDER[@]}"; do
-    echo "  $((i + 1)). ${ORDER[$i]%%:*}: install, verify version $EXPECT and peer links$([ "$i" = 0 ] && echo ", soak ${SOAK}s and check for restarts"); roll back and stop on any failure"
+    how=install; ! binary_only "${ORDER[$i]%%:*}" || how="install the binary only (unit, node.env and tokens left alone)"
+    echo "  $((i + 1)). ${ORDER[$i]%%:*}: $how, verify version $EXPECT and peer links$([ "$i" = 0 ] && echo ", soak ${SOAK}s and check for restarts"); roll back and stop on any failure"
   done
   echo "dry run only (re-run with --apply)"; exit 0
 fi
@@ -132,8 +143,11 @@ deploy/watch.sh --pid $$ --expect "$EXPECT" --trip "$WSTATE/trip" --state "$WSTA
 WPID=$!
 
 remote() { ssh -n -o BatchMode=yes "$1" "$2"; }
-restarts() { remote "$1" 'systemctl show aivoicebus -p NRestarts --value 2>/dev/null || echo 0' 2>/dev/null | tr -dc '0-9'; }
-binsum() { remote "$1" 'sha256sum /usr/local/bin/aivoicebus 2>/dev/null | cut -d" " -f1' 2>/dev/null | tr -dc 'a-f0-9'; }
+# a node run its own way has its own unit and binary path (nodes.conf)
+unit_of() { node_opt "$1" unit aivoicebus; }
+bin_of() { node_opt "$1" bin /usr/local/bin/aivoicebus; }
+restarts() { remote "$2" "systemctl show $(unit_of "$1") -p NRestarts --value 2>/dev/null || echo 0" 2>/dev/null | tr -dc '0-9'; }  # <name> <alias>
+binsum() { remote "$2" "sha256sum $(bin_of "$1") 2>/dev/null | cut -d' ' -f1" 2>/dev/null | tr -dc 'a-f0-9'; }  # <name> <alias>
 version_now() { http_get "$TOKEN_FILE" "http://$1:$PORT/v1/health" | grep -o '"version":"[^"]*"' | head -1 | cut -d'"' -f4; }
 
 # q_ok <name> <ip>: the node holds no quarantined record it did not hold before.
@@ -152,10 +166,11 @@ q_ok() {
 # by this run, yet it is the one that just failed, so it goes back to aivoicebus.prev, and if there is
 # no different previous binary the rollout says so loudly instead of leaving it quietly on the bad one.
 rollback() {
-  local name="$1" alias="$2" ip="$3" before="$4" force="${5:-0}" now prev
-  now=$(binsum "$alias" || true)
+  local name="$1" alias="$2" ip="$3" before="$4" force="${5:-0}" now prev unit bin health units=""
+  unit=$(unit_of "$name"); bin=$(bin_of "$name"); health=$(node_opt "$name" health "$ip:$PORT")
+  now=$(binsum "$name" "$alias" || true)
   if [ "$force" = 1 ]; then
-    prev=$(remote "$alias" 'sha256sum /usr/local/bin/aivoicebus.prev 2>/dev/null | cut -d" " -f1' 2>/dev/null | tr -dc 'a-f0-9' || true)
+    prev=$(remote "$alias" "sha256sum $bin.prev 2>/dev/null | cut -d' ' -f1" 2>/dev/null | tr -dc 'a-f0-9' || true)
     if [ -z "$prev" ] || [ "$prev" = "$now" ]; then
       echo "   CANNOT ROLL BACK $name: it already ran release $EXPECT when this run began and has no different previous binary (aivoicebus.prev is $([ -z "$prev" ] && echo missing || echo identical)); it is STILL ON release $EXPECT: put a good binary on it by hand" >&2
       return 1
@@ -164,15 +179,18 @@ rollback() {
     echo "   $name still runs the binary it had before; nothing to roll back (look at why it failed)"; return 0
   fi
   echo "   ROLLING BACK $name to the previous binary"
-  if remote "$alias" "$(node_up_cmd "$ip" "$PORT" 40)"'
-      test -x /usr/local/bin/aivoicebus.prev &&
-      install -m 755 /usr/local/bin/aivoicebus.prev /usr/local/bin/aivoicebus &&
-      { [ ! -e /etc/systemd/system/aivoicebus.service.prev ] || { install -m 644 /etc/systemd/system/aivoicebus.service.prev /etc/systemd/system/aivoicebus.service && systemctl daemon-reload; }; } &&
-      systemctl restart aivoicebus &&
-      up'; then
+  # the unit goes back with the binary only where this rollout may have written it: a binary-only
+  # install left it alone, and an older aivoicebus.service.prev must not come back over it
+  binary_only "$name" || units='{ [ ! -e /etc/systemd/system/aivoicebus.service.prev ] || { install -m 644 /etc/systemd/system/aivoicebus.service.prev /etc/systemd/system/aivoicebus.service && systemctl daemon-reload; }; } &&'
+  if remote "$alias" "$(node_up_cmd "${health%:*}" "${health##*:}" 40 "$unit")
+      test -x $bin.prev &&
+      install -m 755 $bin.prev $bin &&
+      $units
+      systemctl restart $unit &&
+      up"; then
     echo "   rolled back and healthy"
   else
-    echo "   ROLLBACK FAILED on $name: log in and look (journalctl -u aivoicebus); aivoicebus.prev may be missing" >&2; return 1
+    echo "   ROLLBACK FAILED on $name: log in and look (journalctl -u $unit); $bin.prev may be missing" >&2; return 1
   fi
 }
 
@@ -209,7 +227,7 @@ for n in "${ORDER[@]}"; do IFS=: read -r name alias ip <<<"$n"
   watched   # a trip now is about the node before this one: it is the one rolled back
   CUR_N="$name"; CUR_A="$alias"; CUR_I="$ip"; CUR_F=0
   echo; echo "== $name"
-  CUR_S=$(binsum "$alias" || true)
+  CUR_S=$(binsum "$name" "$alias" || true)
   snap_base "$name" "$ip"
   if [ "$(version_now "$ip" || true)" = "$EXPECT" ] && verify_node "$ip" "$TOKEN_FILE" "$EXPECT" 2>/dev/null; then
     echo "   already on $EXPECT with its peers connected: not installed again"
@@ -218,7 +236,8 @@ for n in "${ORDER[@]}"; do IFS=: read -r name alias ip <<<"$n"
     [ "$first" = 1 ] || continue
     CUR_F=1
   else
-    if ! deploy/install.sh --apply "$name"; then stop_at "install failed on $name"; fi
+    only=""; ! binary_only "$name" || only=--binary-only
+    if ! deploy/install.sh --apply ${only:+"$only"} "$name"; then stop_at "install failed on $name"; fi
     watched
     if ! verify_node "$ip" "$TOKEN_FILE" "$EXPECT"; then stop_at "verification failed on $name"; fi
     if ! q_ok "$name" "$ip"; then stop_at "$name is not to be trusted with the release"; fi
@@ -226,10 +245,10 @@ for n in "${ORDER[@]}"; do IFS=: read -r name alias ip <<<"$n"
   fi
   watched
   if [ "$first" = 1 ]; then
-    baseline=$(restarts "$alias" || echo 0)   # after the install: a restart resets the counter
+    baseline=$(restarts "$name" "$alias" || echo 0)   # after the install: a restart resets the counter
     echo "   soaking ${SOAK}s on the canary..."
     for _ in $(seq 1 "$SOAK"); do sleep 1; watched; done
-    after=$(restarts "$alias" || echo 0)
+    after=$(restarts "$name" "$alias" || echo 0)
     if ! verify_node "$ip" "$TOKEN_FILE" "$EXPECT" || ! q_ok "$name" "$ip" || [ "${after:-0}" -gt "${baseline:-0}" ]; then
       echo "   the canary restarted ${baseline:-0} -> ${after:-0} time(s) or went unhealthy during the soak" >&2
       rollback_cur; echo "rollout stopped at the canary; no other node was touched" >&2; exit 1
@@ -245,4 +264,4 @@ if ! last=$(deploy/watch.sh --once --expect "$EXPECT" --state "$WSTATE" 2>&1); t
   stop_at "the watcher stopped the rollout after the last node: ${last##*TRIP: }"
 fi
 echo; if [ -n "$LEFT" ]; then echo "left as they are (--skip):$LEFT"; fi
-echo "done: every node${LEFT:+ but those} runs release $EXPECT. Previous binaries are kept as aivoicebus.prev (roll one back by hand if needed)."
+echo "done: every node${LEFT:+ but those} runs release $EXPECT. Previous binaries are kept beside them as <binary>.prev (roll one back by hand if needed)."

@@ -124,9 +124,59 @@ without it, give a reason: `AIVOICEBUS_SKIP_COMPAT="<at least 10 characters>" sc
 (`0` or `false` are not reasons). It warns loudly, writes `OVERRIDES` into the release dir, and `github`
 puts the waiver at the top of the release notes.
 
+## One command: scripts/ship.sh
+
+    scripts/ship.sh <commit>              # dry run: checks what it can without changing anything, prints the plan
+    scripts/ship.sh <commit> --apply      # the release
+
+`<commit>` is the merge commit that bumps `VERSION`. Run it on the machine that signs, which also
+needs ssh to the build host and to every node, `gh` logged in, and a token the nodes accept. It
+stops at the first step that fails and says which; run the same command again and it goes on from
+there, without building, signing, rehearsing or publishing twice.
+
+| Step | What it does |
+|---|---|
+| preflight | only reads: the commit is merged and bumps `VERSION`, `docs/release-notes-<version>.md` is in it, `scripts/compat-releases.txt` lists the previous release, the build host and every node answer, no other release lock is held, the unit is the one the nodes have |
+| build | `scripts/release-prepare.sh` of that commit on the build host: two byte-identical builds (`reproduce.sh`) and the mixed-version gate with lease retention off and on; the result is copied back and its hashes and records checked |
+| compare | the names of `serve`'s flags against the oldest release a node runs: a change stops the run (the units may need to change) until you pass `--full-install` |
+| sign | `release.sh sign`; a release already published is not signed again |
+| rehearse | `e2e-update.sh` with the previous release as the older client (run it on an Apple Silicon Mac: its tampering cases are written for that binary) |
+| github | `release.sh github`, with the commit's release notes (`--notes FILE` for others) |
+| publish | `deploy/publish-release.sh --apply` |
+| rollout | `deploy/rollout.sh --apply`: canary, soak, rollback, the release lock; binary-only unless `--full-install` |
+| verify | every node runs the release with its peers up and serves its manifest, and `aivoicebus mesh` finds nothing wrong |
+
+Config is two git-ignored files: `deploy/release.conf` (`BUILD_HOST=<ssh alias>`, optionally
+`CANARY=` and `SOAK=`; copy `deploy/release.conf.example`) and `deploy/nodes.conf`. The build host
+needs git, docker, curl and flock. `--canary`, `--soak` and `--skip` are passed to the rollout. A
+skipped node is not upgraded and not checked, and then `aivoicebus mesh` does not fail the run;
+`publish-release.sh` still wants every node, so `--skip` is for a node that answers but must not be
+upgraded. The files of a run are in `~/aivoicebus-release/ship-<version>-<commit>/`.
+
+It waives no gate and forces no token: with `AIVOICEBUS_SKIP_COMPAT`, `AIVOICEBUS_FORCE_TOKEN` or
+`AIVOICEBUS_ALLOW_QUARANTINED` set it refuses to start, and such a release is made by hand with the
+steps below. So is a release cut before this script was in the tree.
+
+## Unattended releases
+
+A release can be signed and shipped with nobody at a terminal, by an agent's session or a scheduled
+job: `scripts/ship.sh <commit> --apply`. That is a supported mode, and it needs one thing: a signing
+key on that machine that is **not sealed** with a passphrase (`aivoicebus release keygen
+--no-passphrase`, then add its public half as any signer's, below; a sealed key stays sealed, so a
+machine changes by getting a new key). `release sign`, `e2e-update.sh` and `release nodes` then run
+without asking, each with the warning that names `seal-key`, and `aivoicebus doctor` keeps its
+`signing key` warning. With a sealed key `ship.sh` needs a person, who types the passphrase for the
+signature and again for each of the rehearsal's four.
+
+What that trades away: every process running as that user can sign a release that every machine
+accepts, and an agent talked into it by a message is such a process. So choose it on purpose, for a
+machine whose user account you trust that far, keep the file mode 600 on an encrypted disk, keep it
+out of backups and synced folders others can read, and if in doubt retire the key (below). Which
+machine holds what kind of key is the owner's business and is not written in this repository.
+
 ## Cutting a release
 
-The build and the signing keys are on different machines on purpose. Other sessions (people and
+The steps `ship.sh` runs, for doing them by hand. The build and the signing keys are on different machines on purpose. Other sessions (people and
 agents) merge to `main` while a release is in flight, so every step after the build works from
 the release itself, never from what `main` or your checkout says now.
 
@@ -146,11 +196,12 @@ the release itself, never from what `main` or your checkout says now.
    A preparation failure stops before building and reports the archived commit to inspect.
    Copy `dist/release` to a signing machine: any machine `aivoicebus who --has release-key` lists
    (see [Signers](#signers)). To have an agent there prepare it, `aivoicebus task --needs
-   release-key,repo:baditaflorin/aivoicebus "..."` picks a live session on one of them; the signing
-   itself needs the person, who types the key's passphrase.
+   release-key,repo:baditaflorin/aivoicebus "..."` picks a live session on one of them; with a
+   sealed key the signing itself needs the person, who types the passphrase (see
+   [Unattended releases](#unattended-releases) for a key that is not sealed).
 3. **Signing machine:** `scripts/release.sh sign dist/release` packs, signs, verifies and writes
-   `SHA256SUMS`. Run it in a terminal: `release pack` asks for the signing key's passphrase once, on
-   `/dev/tty` (so it works with output piped or redirected, and fails with "needs a person at a
+   `SHA256SUMS`. With a sealed key, run it in a terminal: `release pack` asks for the passphrase once,
+   on `/dev/tty` (so it works with output piped or redirected, and fails with "needs a person at a
    terminal" where there is none: cron, CI, an agent's tool call). It takes the release number and the commit **from the binaries**: it runs the one
    built for this machine (`aivoicebus version`) and checks every other binary carries the same
    release and commit. It never reads the checkout's `VERSION` for the manifest (it only notes a
@@ -200,13 +251,29 @@ the release itself, never from what `main` or your checkout says now.
    or a node that accepted the observer token stops accepting it; a watcher that dies stops the
    rollout too. A node that fails any check is
    rolled back to `/usr/local/bin/aivoicebus.prev` and the rollout stops, so the nodes after it are
-   never touched. By hand it is
+   never touched.
+
+   **Binary-only.** A full install rewrites each node's unit, `node.env` and token file from this
+   machine, and refuses on a machine whose own token is a machine token (that would hand the node's
+   shared token the wrong value). `deploy/rollout.sh dist/release --apply --binary-only` (or
+   `install.sh --apply --binary-only [NODE]`) puts the binary in place and restarts the unit, and
+   writes nothing else: the same canary, soak and rollback, and no token needed beyond the one the
+   checks use. Use it for a release that changes neither `deploy/aivoicebus.service` nor `serve`'s
+   flags. It is not a way to change settings (`AIVOICEBUS_NODE_*` are refused with it).
+
+   **A node run its own way** (another unit name or binary path, health served on another address)
+   says so at the end of its line in `deploy/nodes.conf`, any of:
+   `name:alias:ip unit=NAME bin=/PATH health=IPv4:PORT`. Such a node is only ever upgraded
+   binary-only, also by a full rollout, and only if its unit starts that binary; no script writes its
+   unit, settings or tokens. A node list with such a line is read by `aivoicebus release nodes` only in releases after 0.25.0.
+
+   By hand it is
    `AIVOICEBUS_BIN=dist/release/aivoicebus-linux-amd64 deploy/install.sh --apply build`, then
    check `aivoicebus mesh`; to roll one back by hand:
    `ssh <node> 'install -m 755 /usr/local/bin/aivoicebus.prev /usr/local/bin/aivoicebus &&
    systemctl restart aivoicebus'` (`install`, not `cp`: a running binary cannot be written
    over). Then `deploy/publish-release.sh dist/release --apply` (dry run without
-   `--apply`) puts the release on the nodes.
+   `--apply`) puts the release on the nodes; it exits 3 and names any node it could not reach.
 6. Check from any machine: `aivoicebus update --check`. Remove the worktree. Nothing
    needs sending to the machines: each one's session start tells its person once a
    day while it is behind, and the ones with `update --auto on` install it by themselves
@@ -221,9 +288,10 @@ release since 0.1.0 uses), and a client accepts it when **any one** of its built
 any signing machine can sign a release on its own, and losing or retiring one machine does not stop
 releases. The private keys never leave their machines, never go in the repo, on a node or in a message.
 
-Since any one key is enough, each one is kept **sealed with a passphrase** (see
-[The key file](#the-key-file-sealed-with-a-passphrase)): a file any process running as you can read
-must not be all it takes to sign a release every machine installs.
+Since any one key is enough, keep each one **sealed with a passphrase** (see
+[The key file](#the-key-file-sealed-with-a-passphrase)) unless that machine is meant to release on
+its own ([Unattended releases](#unattended-releases)): a file any process running as you can read
+is then all it takes to sign a release every machine installs.
 
 `aivoicebus trust-key list` shows the signers this binary trusts, `aivoicebus release verify --dir DIR`
 says which one signed a release, and `aivoicebus who --has release-key` lists the machines that hold a
@@ -288,8 +356,8 @@ synced folder, another disk). If such a copy may exist where others can read it,
 leaked and retire it.
 
 `aivoicebus release keygen --no-passphrase` writes the plain format on purpose and says so. It is for
-a fork whose CI signs with no person there, and for tests (`scripts/lab.sh`, the rogue key of
-`scripts/e2e-update.sh`): never for a key that is built into official binaries.
+a signer that releases unattended ([above](#unattended-releases)), official or a fork's, and for
+tests (`scripts/lab.sh`, the rogue key of `scripts/e2e-update.sh`).
 
 Then, to add it:
 

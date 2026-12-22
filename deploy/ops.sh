@@ -21,13 +21,13 @@ all_reachable() {
   [ -z "$bad" ] || { echo "cannot reach:$bad. Nothing was changed. Bring them back (or take them out of deploy/nodes.conf on purpose) and run this again." >&2; return 1; }
 }
 
-# node_up_cmd <ip> <port> <tries>: shell for a node, defining up(), which ends 0 once aivoicebus serves on <ip>:<port>.
+# node_up_cmd <ip> <port> <tries> [unit]: shell for a node, defining up(), which ends 0 once aivoicebus serves on <ip>:<port>.
 # It asks /healthz as the node. A firewall on the node may drop a connection to its own address (it arrives on lo, not on
 # the interface a rule allows): then every request from the node times out without ever connecting while the node serves
 # everyone else. After three of those, an active unit with that socket listening counts; the caller's own checks from this
 # machine are what show that it answers.
 node_up_cmd() {
-  local ip="$1" port="$2" tries="$3" sock=""
+  local ip="$1" port="$2" tries="$3" unit="${4:-aivoicebus}" sock=""
   if [[ "$ip" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then # as /proc/net/tcp writes it
     sock=$(printf '%02X%02X%02X%02X:%04X' "${BASH_REMATCH[4]}" "${BASH_REMATCH[3]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[1]}" "$port")
   fi
@@ -38,8 +38,8 @@ up() {
     rc=0; tc=\$(curl -fsS --connect-timeout 2 --max-time 3 -o /dev/null -w '%{time_connect}' http://$ip:$port/healthz 2>/dev/null) || rc=\$?
     [ \$rc != 0 ] || return 0
     case "\$rc:\$tc" in 28:0.000000) t=\$((t + 1)) ;; *) t=0 ;; esac
-    if [ \$t -ge 3 ] && [ -n '$sock' ] && systemctl is-active aivoicebus >/dev/null 2>&1 && grep -q ' $sock 00000000:0000 0A ' /proc/net/tcp; then
-      echo '   (this node cannot reach its own address: taken as up because aivoicebus.service is active and listening)'
+    if [ \$t -ge 3 ] && [ -n '$sock' ] && systemctl is-active $unit >/dev/null 2>&1 && grep -q ' $sock 00000000:0000 0A ' /proc/net/tcp; then
+      echo '   (this node cannot reach its own address: taken as up because $unit.service is active and listening)'
       return 0
     fi
     sleep 1
