@@ -453,6 +453,8 @@ func claimProgress(s Streams) func(msg.Message) {
 	return func(m msg.Message) {
 		said, body := "took it", m.Body
 		switch {
+		case msg.IsDecline(m):
+			said, body = "passed it on", msg.DeclineNote(m)
 		case m.Kind == msg.KindProgress && msg.IsStuck(body):
 			said, body = "is STUCK", strings.TrimPrefix(body, msg.StuckPrefix) // help them, or take the task back
 		case m.Kind == msg.KindProgress:

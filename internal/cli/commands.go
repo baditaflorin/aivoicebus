@@ -495,10 +495,12 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 			}
 			progress := claimProgress(s)
 			got, err := waitFor(c, me, tasks.Filter{Thread: cur.Thread, Progress: func(m msg.Message) {
-				if takenBy == "" {
-					takenBy, takenAt = m.From, m.At
+				if !msg.SaysNobodyTook(m) { // a decline or a node's "still untaken" takes nothing: the task can still move on
+					if takenBy == "" {
+						takenBy, takenAt = m.From, m.At
+					}
+					lastWordAt, lastHeard = m.At, time.Now()
 				}
-				lastWordAt, lastHeard = m.At, time.Now()
 				progress(m)
 			}}, window, 3*time.Second)
 			if err == nil {
