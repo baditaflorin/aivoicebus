@@ -366,6 +366,7 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 	fmt.Fprintln(sentOut, "sent", out.ID, "thread", out.Thread)
 	repeat := out.ID != plan.Msg.ID // the node already held these very words from this sender (store dupWindow)
 	if repeat {
+		config.NoteFriction(identity.Me(), "cli:"+name, "resent", out.ID)
 		ago := "moments"
 		if d := time.Since(out.At).Round(time.Second); d >= time.Second {
 			ago = d.String()
@@ -471,6 +472,7 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 				return fmt.Errorf("moving the task on to %s: %w", next, err)
 			}
 			fmt.Fprintf(s.Err, "%s: took %s back and gave it to %s as %s\n", why, old, view.Name(next, msg.MaxIdentity), cur.ID)
+			config.NoteFriction(me, "cli:"+name, "moved-on", old)
 			if nextWhy != "" {
 				mv.why = nextWhy
 				fmt.Fprintf(s.Err, "  %s: %s\n", view.Name(next, msg.MaxIdentity), nextWhy)
@@ -528,6 +530,9 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 				fmt.Fprintf(s.Err, "no answer in %s; later: aivoicebus wait --thread %s\n", waitReply.String(), cur.Thread)
 				if *asJSON {
 					_ = writeJSON(s.Out, result(cur, nil, "timeout"))
+				}
+				if exp, ok := cur.ExpiresAt(); ok && cur.Kind == msg.KindTask && takenBy == "" && time.Now().After(exp) {
+					return outbox.Tag("task-expired-waiting", exitError{exitTimeout}) // for `aivoicebus retro`
 				}
 				return exitError{exitTimeout}
 			}

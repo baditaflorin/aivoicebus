@@ -69,6 +69,7 @@ var helpTopics = []struct{ name, summary string }{
 	{"forward", "wake an agent that cannot run hooks (Grok Bot) by POSTing its new messages and tasks to a webhook: `forward --webhook` (`ensure` keeps it running, `status`, `stop`); payloads are untrusted-labelled, braked and sent once"},
 	{"run", "run a named command on your other machines, without a model: `run laptop-b,laptop-c -- brightness 1`; each machine opts in with `worker install --run` and lists its commands in run.d/"},
 	{"tokens", "what aivoicebus cost on this machine: context it put into each session (estimated) and the worker's runs (reported tokens)"},
+	{"retro", "what got in the way of the sessions here: refusals, timeouts, expired tasks and retries, ranked by cause (no message text is kept); --since 7d, --top, --json"},
 	{"audit", "what was approved, run, stopped, released or allowed on this machine; --verify checks the chain and signatures"},
 	{"ask-human", "ask this machine's person a question and wait: they answer on the phone (choice buttons) or with `aivoicebus answer`"},
 	{"needs", "everything that waits for the person, oldest first: age, machine, sender, kind, a safe one-line subject and the exact command to type (printed, never run); --all-machines, --within, --count, --check, --json"},
