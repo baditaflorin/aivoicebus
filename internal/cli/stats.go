@@ -15,7 +15,7 @@ import (
 	"github.com/baditaflorin/aivoicebus/internal/view"
 )
 
-// The scorecard: how much the bus puts into each session here, how often tasks are finished without
+// The scorecard: how much the bus prints for each session here, how often tasks are finished without
 // the person, how long a task waits to be taken, and how many nodes answer. The numbers a change to
 // this program is meant to move.
 
@@ -126,8 +126,8 @@ func printStats(s Streams, v statsView, now time.Time) {
 	}
 	reads := "none recorded"
 	if n := len(v.Sessions); n > 0 {
-		reads = fmt.Sprintf("%d sessions here, median %d, most %d (`aivoicebus tokens` lists them)", n, v.CharsMedian, v.Sessions[0].Chars)
+		reads = fmt.Sprintf("%d sessions here, median %d, most %d (`aivoicebus tokens`: what reached them)", n, v.CharsMedian, v.Sessions[0].Chars)
 	}
-	row("characters read per session", reads)
+	row("characters printed per session", reads)
 	row("live nodes", fmt.Sprintf("%d of %d", v.NodesLive, v.Nodes))
 }

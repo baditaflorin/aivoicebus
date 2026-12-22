@@ -1047,17 +1047,26 @@ person, a test and a probe are left out): how many a session took, how many were
 sender replied, ended the conversation or set it `done`), how many of those had no person anywhere in the
 conversation (no message from or to `<machine>/human`, no approval request, nothing the person settled), how many
 nobody took in 30 minutes, and how long from sending to taking (half, and nine in ten). From this machine's own log:
-the characters each session was given. And how many of the configured nodes answer. A node gives counts only, no
+the characters printed for each session. And how many of the configured nodes answer. A node gives counts only, no
 ids, names or text; nodes from before this say so, and the rest still shows.
 
-**What it costs.** `aivoicebus tokens [--since 24h] [--json]` says what aivoicebus cost on this
-machine: per session, the context it put in (the hooks' output, MCP tool results, and the read
-commands an agent ran: `inbox`, `wait`, `thread` and the like), as characters and an estimate of
-about 4 characters a token; and the worker's runs, with the tokens (and cost) the agents reported.
-The counts come from `~/.config/aivoicebus/usage.jsonl` (mode 0600, rotated at 2 MiB; counts only,
-never the text; `AIVOICEBUS_USAGE=off` keeps none) and `worker.log`. (It found the MCP `who` putting
-20 000 characters into a session for one call: it now lists the 25 sessions seen most recently with
-their repo, branch, model and rooms; `labels: true` shows every label.)
+**What it costs.** `aivoicebus tokens [--since 24h] [--top 10] [--json]` says what aivoicebus cost on this
+machine. With prompt caching the text is the small part: every request reads the session's whole context again, and
+one that comes after more than an hour writes it again. So for each Claude Code session it reads the transcript
+(`~/.claude/projects`, or under `CLAUDE_CONFIG_DIR`; a message to the API is one request, whatever it holds) and counts:
+
+- the requests that did nothing but run aivoicebus, and the tokens they read from the cache. A bus command joined to
+  other work costs no request, and is counted apart;
+- the characters that reached the model: what the bus's hooks added, and what came back from commands that ran it. A
+  command that ran something else too is counted whole, so that number is a ceiling, with the certain part next to it;
+- how often a background `wait` woke the session, and how many of those came after more than an hour.
+
+It prints counts, never a word of a transcript, and keeps nothing. Subagents' own transcripts are not read. A session
+with no transcript here (another tool, a file since deleted) is listed under "printed, not measured": the characters
+its commands, hooks and MCP tools printed, from `~/.config/aivoicebus/usage.jsonl` (mode 0600, rotated at 2 MiB; counts
+only; `AIVOICEBUS_USAGE=off` keeps none), which may be far more than the agent saw: `inbox --all | grep x` prints the
+whole inbox. Tokens of text are an estimate, about 4 characters each. The worker's runs come from `worker.log`, with
+the tokens (and cost) the agents reported.
 
 **What got in the way.** `aivoicebus retro [--since 7d] [--top 10] [--json]` ranks, for this machine, why commands and
 MCP tool calls failed: by cause and command, how often, how many of those were retries (the same session failing the
