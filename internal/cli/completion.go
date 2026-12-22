@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/baditaflorin/aivoicebus/internal/assets"
 	"github.com/baditaflorin/aivoicebus/internal/outbox"
 )
 
@@ -27,6 +28,7 @@ var completionSubs = map[string][]string{
 	"trust-key": {"add", "list", "rm"},
 	"release":   {"keygen", "seal-key", "pubkey", "pack", "verify", "nodes"},
 	"share":     {"put", "get", "ls", "notes", "add"},
+	"usage":     assets.UsageTopics(),
 }
 
 // completionSubSubs are the words after a subcommand, where there are fixed ones.

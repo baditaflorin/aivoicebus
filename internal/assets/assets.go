@@ -25,7 +25,7 @@ func StandbyClaude() string { return standbyClaude }
 // StandbyMCP is the MCP server's "standby" prompt, for any client that lists prompts (Codex, Gemini, ...).
 func StandbyMCP() string { return standbyMCP }
 
-// Usage is the full how-to, printed by `aivoicebus usage --full`.
+// Usage is the full how-to, printed by `aivoicebus usage --full`; UsageTopic is one section of it.
 func Usage() string { return usage }
 
 // UsageCard is the short card `aivoicebus usage` prints: what an agent needs to send safely, and
