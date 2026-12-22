@@ -390,8 +390,10 @@ ago_iso() { # SECONDS: that long ago in UTC, by GNU date or BSD date
   date -u -d "@$s" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$s" +%Y-%m-%dT%H:%M:%SZ
 }
 (umask 077; mkdir -p "$T/quiet")
+# One timestamp for the sessions seen "just now": equal times are listed by name, two date calls can straddle a second.
+just=$(ago_iso 1)
 printf '{"lap/claude.q1":{"at":"%s","labels":{"repo":"quiet"},"labels_at":"%s"},"air/codex.q2":{"at":"%s","labels":{"repo":"quiet"}},"lap/claude.q3":{"at":"%s","labels":{"repo":"other"}},"air/claude.q3":{"at":"%s"},"lap/claude.q4":{"at":"%s"}}' \
-  "$(ago_iso 7200)" "$(ago_iso 7200)" "$(ago_iso 18000)" "$(ago_iso 1)" "$(ago_iso 1)" "$(ago_iso 1)" >"$T/quiet/presence.json"
+  "$(ago_iso 7200)" "$(ago_iso 7200)" "$(ago_iso 18000)" "$just" "$just" "$just" >"$T/quiet/presence.json"
 smoke_start_node quiet "$T/quiet" "$T/serve2.log"
 PID2=$SMOKE_PID; PORT2=$SMOKE_PORT; SMOKE_PID=""
 MAIN_URL=$AIVOICEBUS_URL
