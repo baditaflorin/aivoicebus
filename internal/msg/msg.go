@@ -29,9 +29,6 @@ const HeaderClient = "X-Aivoicebus-Client"
 // the release it runs, so peers and `aivoicebus mesh` can spot version skew.
 const HeaderVersion = "X-Aivoicebus-Version"
 
-// PersonByPasskey is Message.PersonBy for an answer the person signed with a passkey.
-const PersonByPasskey = "passkey"
-
 // Message is one entry on the board. Bodies are untrusted data.
 type Message struct {
 	ID     string    `json:"id"`
@@ -102,9 +99,6 @@ type Message struct {
 	// client only and never part of the wire format (json "-"), so no node can put either on a message.
 	Person    string `json:"-"`
 	PersonBad string `json:"-"`
-	// PersonBy is how Person was verified: "" for the fingerprint mark, PersonByPasskey for an answer signed
-	// with a passkey on a web page. Set by the reading client only, like Person.
-	PersonBy string `json:"-"`
 
 	// Inherited is, on a message in a session's inbox that was written to another session (the one it
 	// replaces), that session's identity: set by the client that read it (never a field of the wire

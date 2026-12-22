@@ -1,6 +1,7 @@
 package persontest
 
 import (
+	"crypto/ecdsa"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -27,41 +28,62 @@ type Assertion struct {
 func (s *Signer) EnrolPasskey(t testing.TB, name string) {
 	t.Helper()
 	k, err := person.CheckPasskey(name, s.B64(), Origin)
+	if err == nil {
+		err = person.TrustPasskey(k)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := person.TrustPasskey(k); err != nil {
-		t.Fatal(err)
-	}
 }
 
-// NewAnswer is an answer to w that is good for an hour.
-func NewAnswer(w person.Waiting, machine, text string) person.Answer {
+// Nonce is a fresh one.
+func Nonce() string {
 	var n [32]byte
 	_, _ = rand.Read(n[:])
-	return person.Answer{Nonce: base64.RawURLEncoding.EncodeToString(n[:]), Machine: machine, Session: w.Session, Turn: w.Turn,
-		Question: w.Question, Exp: time.Now().Add(time.Hour).Unix(), Text: text}
+	return base64.RawURLEncoding.EncodeToString(n[:])
 }
 
-// AnswerBody signs a as a browser on Origin does; edit, when given, changes the assertion before it is signed.
-func (s *Signer) AnswerBody(t testing.TB, a person.Answer, edit func(*Assertion)) string {
+// Browser is a signed-in page: a temporary key and the passkey's word for it.
+type Browser struct {
+	Key    *Signer
+	SignIn person.SignIn
+}
+
+// SignInFor signs a new browser in with the passkey s for ttl; edit, when given, changes the assertion first.
+func (s *Signer) SignInFor(t testing.TB, ttl time.Duration, edit func(*Assertion)) Browser {
 	t.Helper()
+	b := Browser{Key: New(t)}
+	in := person.SignIn{Nonce: Nonce(), Key: b.Key.B64(), Exp: time.Now().Add(ttl).Unix()}
 	u, _ := url.Parse(Origin)
-	as := Assertion{Type: "webauthn.get", Origin: Origin, RPID: u.Hostname(), Flags: 0x05, Challenge: a.Challenge()}
+	as := Assertion{Type: "webauthn.get", Origin: Origin, RPID: u.Hostname(), Flags: 0x05, Challenge: in.Challenge()}
 	if edit != nil {
 		edit(&as)
 	}
-	cd, _ := json.Marshal(map[string]any{"type": as.Type, "challenge": base64.RawURLEncoding.EncodeToString(as.Challenge), "origin": as.Origin, "crossOrigin": as.CrossOrigin})
-	rp, sum := sha256.Sum256([]byte(as.RPID)), sha256.Sum256(cd)
-	ad := append(rp[:], as.Flags, 0, 0, 0, 0)
-	sig, err := s.Sign("passkey", append(append([]byte(nil), ad...), sum[:]...))
+	in.ClientData, _ = json.Marshal(map[string]any{"type": as.Type, "challenge": base64.RawURLEncoding.EncodeToString(as.Challenge), "origin": as.Origin, "crossOrigin": as.CrossOrigin})
+	rp, sum := sha256.Sum256([]byte(as.RPID)), sha256.Sum256(in.ClientData)
+	in.AuthData = append(rp[:], as.Flags, 0, 0, 0, 0)
+	sig, err := s.Sign("passkey", append(append([]byte(nil), in.AuthData...), sum[:]...))
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, _ := s.Public()
-	body, err := person.AnswerBody(a, person.KeyID(raw), cd, ad, sig)
+	in.Sig = sig
+	b.SignIn = in
+	return b
+}
+
+// Answer is the browser's signed answer to q, good for a minute; edit, when given, changes it before it is signed.
+func (b Browser) Answer(t testing.TB, q person.Question, edit func(*person.Answer), answers ...string) person.Answer {
+	t.Helper()
+	a := person.Answer{Nonce: Nonce(), Machine: q.Machine, Session: q.Session, Question: q.ID, Asked: q.Asked,
+		Exp: time.Now().Add(time.Minute).Unix(), Answers: answers, SignIn: b.SignIn}
+	if edit != nil {
+		edit(&a)
+	}
+	sum := sha256.Sum256(a.SignedBytes())
+	r, s, err := ecdsa.Sign(rand.Reader, b.Key.Key, sum[:])
 	if err != nil {
 		t.Fatal(err)
 	}
-	return body
+	a.Sig = append(r.FillBytes(make([]byte, 32)), s.FillBytes(make([]byte, 32))...)
+	return a
 }

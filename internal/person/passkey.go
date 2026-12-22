@@ -2,166 +2,154 @@ package person
 
 import (
 	"bytes"
+	"crypto/ecdsa"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/baditaflorin/aivoicebus/internal/config"
-	"github.com/baditaflorin/aivoicebus/internal/msg"
 )
 
-// An answer the person gave on a web page, signed with a passkey (WebAuthn: Touch ID, Face ID).
+// Answers the person gives on a web page, in two steps. One touch of a passkey (WebAuthn: Touch ID, Face ID)
+// signs a SignIn: a key the browser just made, good for SignInTTL at most. That key, which never leaves the
+// browser, signs each Answer. An answer carries its sign-in, so this machine checks both and takes nobody's word.
 //
-// It is weaker than the fingerprint mark of person.go in one way that no check here can mend: the browser's
-// dialog does not show the text, so the page decides what the person believes they sign. It is therefore good
-// for one thing only, the answer to the question it names, in the turn that asked it, and is never judged by
-// Judge or shown by an ordinary inbox: only the session it is for takes it (hook.RunAnswer), once.
-//
-// It travels as the last line of the body, `[person v2 DATA]`, DATA being base64url JSON (answerMark).
+// It proves less than the fingerprint mark of person.go: the browser's dialog does not show the answers, so for
+// the length of a sign-in the page itself is trusted. An answer is therefore good only for the question it names,
+// and is never judged by Judge or shown as a message from the person.
 
 const (
-	answerDomain = "aivoicebus-person-v2 answer\n"
-	answerStart  = "[person v2 "
-	// AnswerMarkMax is the longest a v2 mark line can be.
-	AnswerMarkMax = 8 << 10
-	// AnswerTTL is the longest an answer may be good for: one that claims more is refused, so the list of
-	// used nonces stays short.
-	AnswerTTL = 12 * time.Hour
+	signInDomain = "aivoicebus-person signin v1\n"
+	answerDomain = "aivoicebus-person answer v1\n"
+	// SignInTTL is the longest one touch may last.
+	SignInTTL = 20 * time.Minute
 
 	usedFile    = "person-answers-used"
 	clockLeeway = 2 * time.Minute
 )
 
-// Answer is everything the passkey signs. Machine, Session, Turn and Question say what it answers.
-type Answer struct {
-	Nonce    string `json:"nonce"`
-	Machine  string `json:"machine"`
-	Session  string `json:"session"` // the full session id
-	Turn     string `json:"turn"`
-	Question string `json:"question"` // as the page showed it
-	Exp      int64  `json:"exp"`      // unix seconds
-	Text     string `json:"-"`        // the answer: the body above the mark line
-}
-
-// answerMark is DATA: the signed fields but the text, and the browser's assertion.
-type answerMark struct {
-	Answer
-	KID        string `json:"kid"`
+// SignIn is a passkey's word that Key may answer for the person until Exp.
+type SignIn struct {
+	Nonce      string `json:"nonce"`
+	Key        string `json:"key"` // the browser's temporary P-256 key, as ParsePublic reads it
+	Exp        int64  `json:"exp"` // unix seconds
 	ClientData []byte `json:"client_data"`
 	AuthData   []byte `json:"auth_data"`
 	Sig        []byte `json:"sig"`
 }
 
-// Challenge is what the page hands the browser to sign: the SHA-256 of the fields, each preceded by its
-// length in bytes, so no two different answers read the same.
-func (a Answer) Challenge() []byte {
+// Answer is what the temporary key signs. Question is the id this machine drew for the question, and Asked the
+// questions exactly as they were sent to the page, so words changed on the way do not verify.
+type Answer struct {
+	Nonce    string   `json:"nonce"`
+	Machine  string   `json:"machine"`
+	Session  string   `json:"session"`
+	Question string   `json:"question"`
+	Asked    string   `json:"-"` // known here: not sent back
+	Exp      int64    `json:"exp"`
+	Answers  []string `json:"answers"` // one per question, in their order
+	Sig      []byte   `json:"sig"`     // r and s, 32 bytes each, as WebCrypto writes them
+	SignIn   SignIn   `json:"signin"`
+}
+
+// signed is the fields, each preceded by its length in bytes, so no two different lists read the same.
+func signed(domain string, fields ...string) []byte {
 	var b bytes.Buffer
-	b.WriteString(answerDomain)
-	for _, f := range []string{a.Nonce, a.Machine, a.Session, a.Turn, a.Question, strconv.FormatInt(a.Exp, 10), a.Text} {
+	b.WriteString(domain)
+	for _, f := range fields {
 		b.WriteString(strconv.Itoa(len(f)) + "\n" + f + "\n")
 	}
-	sum := sha256.Sum256(b.Bytes())
+	return b.Bytes()
+}
+
+// Challenge is what the page hands the passkey to sign.
+func (s SignIn) Challenge() []byte {
+	sum := sha256.Sum256(signed(signInDomain, s.Nonce, s.Key, strconv.FormatInt(s.Exp, 10)))
 	return sum[:]
 }
 
-// AnswerBody is the body that carries a with its assertion.
-func AnswerBody(a Answer, kid string, clientData, authData, sig []byte) (string, error) {
-	j, err := json.Marshal(answerMark{Answer: a, KID: kid, ClientData: clientData, AuthData: authData, Sig: sig})
-	if err != nil {
-		return "", err
-	}
-	line := answerStart + base64.RawURLEncoding.EncodeToString(j) + "]"
-	if len(line) > AnswerMarkMax {
-		return "", errors.New("the question is too long for a signed answer: shorten it")
-	}
-	return Attach(a.Text, line), nil
+// SignedBytes is what the temporary key signs.
+func (a Answer) SignedBytes() []byte {
+	return signed(answerDomain, append([]string{a.Nonce, a.Machine, a.Session, a.Question, a.Asked, strconv.FormatInt(a.Exp, 10)}, a.Answers...)...)
 }
 
-// splitAnswer separates a body into the answer's text and its mark line, as Split does for a v1 mark.
-func splitAnswer(body string) (text, line string, ok bool) {
-	i := strings.LastIndex(body, "\n")
-	if i < 0 || !strings.HasPrefix(body[i+1:], answerStart) {
-		return body, "", false
+// JudgeSignIn checks s against the passkeys enrolled on this machine and returns the name of the one that signed it.
+func JudgeSignIn(s SignIn, now time.Time) (string, error) {
+	if !validNonce(s.Nonce) {
+		return "", errors.New("the sign-in is malformed")
 	}
-	return body[:i], body[i+1:], true
-}
-
-// IsAnswer reports whether body ends in what looks like a passkey answer's mark.
-func IsAnswer(body string) bool { _, _, ok := splitAnswer(body); return ok }
-
-// Waiting is what this machine knows of the session that waits: its own record, never a peer's word.
-type Waiting struct{ Me, Session, Turn, Question string }
-
-// JudgeAnswer checks m as an answer for w and, when everything holds, uses up its nonce, so a second call
-// with the same answer refuses it. It returns the answer and the enrolled passkey's name.
-func JudgeAnswer(m msg.Message, w Waiting, now time.Time) (Answer, string, error) {
-	fail := func(why string) (Answer, string, error) { return Answer{}, "", errors.New(why) }
-	text, line, ok := splitAnswer(m.Body)
-	if !ok || strings.TrimSpace(text) == "" {
-		return fail("it carries no passkey mark")
-	}
-	if len(line) > AnswerMarkMax || !strings.HasSuffix(line, "]") {
-		return fail("the mark is malformed")
-	}
-	raw, err := base64.RawURLEncoding.Strict().DecodeString(strings.TrimSuffix(strings.TrimPrefix(line, answerStart), "]"))
-	if err != nil {
-		return fail("the mark is malformed")
-	}
-	var a answerMark
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
-	if d.Decode(&a) != nil || d.More() || !validNonce(a.Nonce) {
-		return fail("the mark is malformed")
-	}
-	a.Text = text
-	if m.Retracted != nil || m.Verified != msg.VerifiedSigned {
-		return fail("the message itself is not signed by a machine this one knows")
+	if _, _, err := ParsePublic(s.Key); err != nil {
+		return "", errors.New("the sign-in is malformed")
 	}
 	keys, err := Passkeys()
 	if err != nil {
-		return fail("this machine's list of passkeys cannot be read")
+		return "", errors.New("this machine's list of passkeys cannot be read")
 	}
-	var key *Passkey
-	for i := range keys {
-		if keys[i].ID == a.KID {
-			key = &keys[i]
+	why := errors.New("no passkey is enrolled on this machine")
+	for _, k := range keys { // a page does not know which name its passkey has here, and there are few
+		if why = verifyAssertion(k, s.Challenge(), s.ClientData, s.AuthData, s.Sig); why == nil {
+			switch exp := time.Unix(s.Exp, 0); {
+			case !now.Before(exp):
+				return "", errors.New("the sign-in has expired")
+			case exp.Sub(now) > SignInTTL+clockLeeway:
+				return "", fmt.Errorf("the sign-in claims to last longer than %s", SignInTTL)
+			}
+			return k.Name, nil
 		}
 	}
-	if key == nil {
-		return fail("its passkey is not one the person enrolled on this machine")
+	return "", why
+}
+
+// JudgeAnswer checks a as the answer to want: this machine's own record of what it asked, never a peer's word.
+// When everything holds it uses up the nonce, so a second call refuses the same answer.
+func JudgeAnswer(a Answer, want Question, now time.Time) (string, error) {
+	name, err := JudgeSignIn(a.SignIn, now)
+	if err != nil {
+		return "", err
 	}
-	if err := verifyAssertion(*key, a.Challenge(), a.ClientData, a.AuthData, a.Sig); err != nil {
-		return fail(err.Error())
+	pub, _, err := ParsePublic(a.SignIn.Key)
+	if err != nil {
+		return "", err
 	}
-	// From here on the person signed these words; what is left is whether they were meant for this turn.
-	exp := time.Unix(a.Exp, 0)
-	switch {
-	case m.To != w.Me || a.Machine != msg.HostOf(w.Me):
-		return fail("it was signed for another machine or session")
-	case w.Session == "" || a.Session != w.Session:
-		return fail("it was signed for another session")
-	case w.Turn == "" || a.Turn != w.Turn:
-		return fail("the session has moved on since that question")
-	case a.Question != w.Question:
-		return fail("the question it answers is not the one this session asked")
+	a.Asked = want.Asked
+	switch exp := time.Unix(a.Exp, 0); {
+	case !validNonce(a.Nonce):
+		return "", errors.New("the answer is malformed")
+	case a.Machine != want.Machine:
+		return "", errors.New("it was signed for another machine")
+	case a.Session != want.Session:
+		return "", errors.New("it was signed for another session")
+	case a.Question != want.ID:
+		return "", errors.New("it was signed for another question")
+	case !verifyRaw(pub, a.SignedBytes(), a.Sig):
+		return "", errors.New("the signature does not fit this question and answer")
 	case !now.Before(exp):
-		return fail("it has expired")
-	case exp.Sub(now) > AnswerTTL+clockLeeway:
-		return fail("it claims to be good for longer than an answer may be")
+		return "", errors.New("it has expired")
+	case a.Exp > a.SignIn.Exp:
+		return "", errors.New("it claims to outlast its sign-in")
 	}
 	switch fresh, err := useNonce(a.Nonce, a.Exp, now); {
 	case err != nil:
-		return fail("this machine cannot record that it was used: " + err.Error())
+		return "", errors.New("this machine cannot record that it was used: " + err.Error())
 	case !fresh:
-		return fail("it was used already")
+		return "", errors.New("it was used already")
 	}
-	return a.Answer, key.Name, nil
+	return name, nil
+}
+
+func verifyRaw(pub *ecdsa.PublicKey, payload, sig []byte) bool {
+	if len(sig) != 64 {
+		return false
+	}
+	sum := sha256.Sum256(payload)
+	return ecdsa.Verify(pub, sum[:], new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:]))
 }
 
 func validNonce(s string) bool {
@@ -179,7 +167,7 @@ func verifyAssertion(k Passkey, challenge, clientData, authData, sig []byte) err
 		CrossOrigin bool   `json:"crossOrigin"`
 	}
 	if json.Unmarshal(clientData, &c) != nil {
-		return errors.New("the browser's part of the mark is malformed")
+		return errors.New("the browser's part of the sign-in is malformed")
 	}
 	pub, _, err := ParsePublic(k.Public)
 	if err != nil {
@@ -196,7 +184,7 @@ func verifyAssertion(k Passkey, challenge, clientData, authData, sig []byte) err
 	case c.Type != "webauthn.get":
 		return errors.New("it is not a signature the person was asked for")
 	case c.Challenge != base64.RawURLEncoding.EncodeToString(challenge):
-		return errors.New("the answer or what it is for was changed after it was signed")
+		return errors.New("the sign-in was changed after it was signed")
 	case c.Origin != k.Origin || c.CrossOrigin:
 		return errors.New("it was signed on another page than the enrolled one")
 	case len(authData) < 37 || !bytes.Equal(authData[:32], rpHash[:]):
@@ -245,7 +233,7 @@ func useNonce(nonce string, exp int64, now time.Time) (fresh bool, err error) {
 		}
 		text := keep.String() + strconv.FormatInt(exp, 10) + " " + nonce + "\n"
 		if len(text) > config.MaxSmallFile {
-			return "", fmt.Errorf("too many answers in %s", AnswerTTL)
+			return "", fmt.Errorf("too many answers in %s", SignInTTL)
 		}
 		return text, nil
 	})

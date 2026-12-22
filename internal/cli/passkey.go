@@ -15,16 +15,12 @@ import (
 	"github.com/baditaflorin/aivoicebus/internal/person"
 )
 
-// answerHookCmd waits, as an agent's hook, for the person's signed answer (hook.RunAnswer). The answer goes to
-// stderr with exit code 2: that is what wakes Claude Code.
-func answerHookCmd(args []string, s Streams) error {
+// questionHookCmd offers an agent's question to the person's web page, as the agent's hook (hook.RunQuestion).
+func questionHookCmd(args []string, s Streams) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
-	if s.In == nil {
-		return nil
-	}
-	if code := hook.RunAnswer(ctx, args, s.In, s.Err); code != 0 {
-		return exitError{code}
+	if s.In != nil {
+		hook.RunQuestion(ctx, args, s.In, s.Out)
 	}
 	return nil
 }
@@ -80,7 +76,7 @@ func personPasskey(args []string, s Streams) error {
 		return err
 	}
 	fp := formatFP(k.ID)
-	fmt.Fprintf(s.Out, "enrol passkey %s\nfrom page     %s\nfingerprint   %s\nFrom now on an answer signed with it on that page reaches the session it is for as yours. Its dialog does not show the\ntext you sign, so this trusts the page to show you the truth.\n", k.Name, k.Origin, fp)
+	fmt.Fprintf(s.Out, "enrol passkey %s\nfrom page     %s\nfingerprint   %s\nFrom now on one touch of it on that page lets the page answer the questions of your sessions here for up to 20 minutes.\nIts dialog does not show those answers, so this trusts the page to send what you chose.\n", k.Name, k.Origin, fp)
 	got, err := askLine(s, "Type the fingerprint the page shows: ")
 	switch {
 	case errors.Is(err, errNoTerminal):

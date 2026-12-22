@@ -1,57 +1,88 @@
-# Answers signed with a passkey (proof, not a released feature)
+# Answering an agent's question from a web page
 
-A person who answers an agent session from a web page, on any computer or phone, signs the answer with a passkey (Touch ID,
-Face ID). The machine that runs the session checks it, with no trust in the page's server, and hands it to the session.
-
-This is a proof on one session. The page is `scripts/passkeyproof`, a test tool on localhost.
+An agent asks its person a question with options. The person, on any computer or phone, touches a passkey (Touch ID, Face ID) once and
+then answers from a web page for up to 20 minutes. The machine that runs the agent checks every answer itself and gives it to the agent
+as the answer to that question. Nothing is typed or pasted in the agent's app.
 
 ## What is signed
 
-The body is the answer and a last line `[person v2 DATA]`. The passkey signs the SHA-256 of these fields, each with its length:
-a nonce, the machine, the full session id, the turn's id, the question as shown, the expiry (at most 12 hours) and the answer's
-exact text. `[person v1 ...]`, the fingerprint mark of `aivoicebus say`, is unchanged ([person-mark.md](person-mark.md)).
+1. **The sign-in.** The browser makes a temporary P-256 key it cannot export. The passkey signs, in one touch, that key's public half, a
+   nonce and an expiry at most 20 minutes away (`person.SignIn`).
+2. **Each answer.** The temporary key signs a nonce, the machine, the full session id, the question's random id, the questions exactly as
+   the machine sent them, an expiry no later than the sign-in's, and the answers (`person.Answer`). The answer carries the sign-in.
 
-A machine takes an answer only when all of this holds, checked against its own records:
+The page's server passes both on. It holds neither key, so it can lose or delay an answer, but not make, change or reuse one. A machine takes
+an answer only when all of this holds against its own records:
 
-- the message is signed by a machine it knows, and the assertion by a passkey the person enrolled here, on the enrolled page;
-- the browser says the person's finger, face or passcode was checked;
-- machine, session, turn and question are those of a session that waits here now, and the answer has not expired;
-- its nonce was never used here, and nobody has typed in the session since.
+- the sign-in is by a passkey the person enrolled on this machine, on the enrolled page, with finger, face or passcode checked;
+- the answer is by that sign-in's key, for this machine, this session and the question that waits now, with the words it asked;
+- neither has expired, and the nonce was never used here.
 
-The session then reads `[FROM THE PERSON: verified by passkey, NAME]`. A refused answer is reported to the page and never shown to
-the session. An ordinary read (`inbox`, `thread`) never judges a passkey answer: it shows the raw line and no tag.
+A refused answer is told to the page with its reason, and the question stays open. `[person v1 ...]`, the fingerprint mark of
+`aivoicebus say`, is something else and unchanged ([person-mark.md](person-mark.md)).
 
 ## What it does not prove
 
-- **What the person saw.** The browser's dialog does not show the text. A page that was taken over can show one answer and have
-  another signed; it needs a touch for each. The dialog of `aivoicebus say` shows the start of the text, so it proves more.
-- **That the enrolled key is the person's**, if the page was taken over before it was enrolled: the key is copied from the page.
-- **That one device made it.** A passkey can be synced between the person's devices, by the account that syncs it.
+- **What the person saw.** The passkey's dialog shows no answer. Whoever takes over the page while a sign-in lasts can answer questions
+  as the person, without another touch, until it ends. (A dialog per answer would not show the words either.)
+- **That the enrolled key is the person's**, if the page was taken over before enrolment: the key is copied from the page.
+- **That one device made it.** A passkey can be synced between devices by the account that syncs it.
 
-So agents should treat it as the person's answer to the question it names, and as nothing more: not as approval to delete data,
-spend money, do what cannot be undone, or widen access. Whether agents treat it as the person at all is for the person to write in
-their own instructions to them.
+## What these answers may not decide, and how far that is enforced
 
-## How it reaches the agent
+An answer from the page must never authorise deleting data, spending money, something irreversible, or wider access. The agent sees an
+ordinary answer to its question, so this is not enforced by the signature. Two things stand in its way, and neither is a proof:
 
-`hook.AwaitAnswer` is the same for every agent: the one valid answer to a session's last question. An adapter delivers it. For Claude Code
-`aivoicebus answer-hook --tool claude` is a `Stop` hook with `asyncRewake` and a `UserPromptSubmit` hook:
+- The hook keeps a question in the agent's app when its words, options or descriptions sound like one of these (`notFromAPage` in
+  `internal/hook/question.go`, English and Romanian), and refuses an answer from the page that does. It matches words: a question that hides
+  what it is about ("Shall I go on?") gets through, and a harmless one is sometimes kept in the app.
+- With every answer the agent is told that it came from the page and does not authorise any of these. An agent can ignore that.
 
-```json
-{"hooks": {
-  "Stop": [{"hooks": [{"type": "command", "command": "aivoicebus answer-hook --tool claude", "asyncRewake": true, "timeout": 43200}]}],
-  "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "aivoicebus answer-hook --tool claude", "timeout": 5}]}]}}
-```
+The agent's own permission prompts are untouched: no answer from here approves one.
 
-It waits in the background, prints the answer and exits 2, which wakes an idle session. Claude Code presents that text as a system
-reminder, not as the user's own message, and the text says itself that it was not typed in the chat. `setup` does not install the hook.
+## When the app asks instead
 
-## Enrolling
+The hook prints nothing, and the agent asks in its own app, when:
 
-Typed by the person, in their own terminal; it is refused in an agent's session and asks for the key's fingerprint:
+- no passkey is enrolled on the machine, or the mesh cannot be reached: at once;
+- nobody is signed in on the page: after 5 seconds;
+- the person signs out, hands the question back, or the sign-in ends;
+- the page has been closed for 3 minutes, or its server or the mesh has been silent for 45 seconds;
+- in any case after an hour.
+
+While the page holds a question, the app at the computer shows the tool as running. To answer there, hand the question back on the page.
+
+## The parts
+
+| Part | Where | Depends on the agent |
+|---|---|---|
+| what is signed, and the checks | `internal/person` | no |
+| waiting for the one valid answer | `hook.AwaitAnswer` | no |
+| the page's relay, for a dashboard to mount | `answers` | no |
+| Claude Code's question tool | `hook.RunQuestion` | yes |
+
+Another agent needs an adapter like `RunQuestion`: it turns that agent's question into `person.Ask` values and hands the answers back in the
+agent's own way. None but Claude Code's is written or tested.
+
+## Setting it up
+
+The page's server runs the `answers` relay under its own machine name (default identity `hub/answers`; `AIVOICEBUS_ANSWERS` names another)
+with that machine's own [machine token](operations.md). On each machine that runs agents the person enrols the page's passkey, in their own
+terminal. The command is refused in an agent's session and asks for the key's fingerprint:
 
 ```sh
 aivoicebus person passkey trust NAME PUBLIC-KEY PAGE    # PAGE: https://host
 aivoicebus person passkey list
 aivoicebus person passkey untrust NAME
 ```
+
+and Claude Code gets this hook (`setup` does not install it). It is Claude Code's documented way to give `AskUserQuestion` its answers
+([hooks](https://code.claude.com/docs/en/hooks)):
+
+```json
+{"hooks": {"PreToolUse": [{"matcher": "AskUserQuestion",
+  "hooks": [{"type": "command", "command": "aivoicebus question-hook --tool claude", "timeout": 3900}]}]}}
+```
+
+An earlier try woke an idle session with a signed text (`Stop` hook, `asyncRewake`). It was delivered, but the sessions did not take it as the
+person's answer, because Claude Code marks such text as not user input. It was removed.

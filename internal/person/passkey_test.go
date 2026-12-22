@@ -1,198 +1,157 @@
 package person_test
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/baditaflorin/aivoicebus/internal/msg"
 	"github.com/baditaflorin/aivoicebus/internal/person"
 	"github.com/baditaflorin/aivoicebus/internal/person/persontest"
 )
 
-var waits = person.Waiting{Me: "air/claude.a1b2", Session: "a1b2c3d4-0000-4000-8000-000000000001", Turn: "t1", Question: "Delete sample.txt?"}
-
-func answerMsg(body string) msg.Message {
-	return msg.Message{ID: "m1", From: "hub/web", To: waits.Me, Body: body, Verified: msg.VerifiedSigned}
+func asked() person.Question {
+	return person.Question{ID: "0123456789abcdef", Machine: "air", Session: "session-1", Agent: "claude", Asked: `[{"question":"Blue or green?"}]`, At: time.Now()}
 }
 
-func refused(t *testing.T, m msg.Message, w person.Waiting, at time.Time, want string) {
+func enrolled(t *testing.T) *persontest.Signer {
 	t.Helper()
-	a, name, err := person.JudgeAnswer(m, w, at)
-	if err == nil || name != "" || a.Text != "" {
-		t.Fatalf("accepted as %q: %+v", name, a)
+	t.Setenv("HOME", t.TempDir())
+	k := persontest.New(t)
+	k.EnrolPasskey(t, "test-key")
+	return k
+}
+
+func TestASignedAnswerIsTakenOnce(t *testing.T) {
+	q := asked()
+	a := enrolled(t).SignInFor(t, 20*time.Minute, nil).Answer(t, q, nil, "green")
+	if name, err := person.JudgeAnswer(a, q, time.Now()); err != nil || name != "test-key" {
+		t.Fatal(name, err)
 	}
-	if !strings.Contains(err.Error(), want) {
-		t.Fatalf("refused for another reason: %v (want %q)", err, want)
+	if _, err := person.JudgeAnswer(a, q, time.Now()); err == nil || !strings.Contains(err.Error(), "used already") {
+		t.Fatalf("a replay: %v", err)
 	}
 }
 
-func TestAnAnswerIsTakenOnce(t *testing.T) {
-	home(t)
-	s := persontest.New(t)
-	s.EnrolPasskey(t, "florin-phone")
-	m := answerMsg(s.AnswerBody(t, persontest.NewAnswer(waits, "air", "Yes, delete it.\nThen stop."), nil))
-	a, name, err := person.JudgeAnswer(m, waits, time.Now())
-	if err != nil || name != "florin-phone" || a.Text != "Yes, delete it.\nThen stop." {
-		t.Fatalf("%q %+v %v", name, a, err)
+func TestOneSignInAnswersSeveralQuestions(t *testing.T) {
+	b := enrolled(t).SignInFor(t, 20*time.Minute, nil)
+	for _, id := range []string{"one", "two", "three"} {
+		q := asked()
+		q.ID = id
+		if _, err := person.JudgeAnswer(b.Answer(t, q, nil, "green"), q, time.Now()); err != nil {
+			t.Fatal(id, err)
+		}
 	}
-	refused(t, m, waits, time.Now(), "used already")
-	m.ID = "m2" // the same answer in a new message is still the same answer
-	refused(t, m, waits, time.Now(), "used already")
 }
 
-func TestOneAnswerReadManyTimesAtOnceIsTakenOnce(t *testing.T) {
-	home(t)
-	s := persontest.New(t)
-	s.EnrolPasskey(t, "k")
-	m := answerMsg(s.AnswerBody(t, persontest.NewAnswer(waits, "air", "yes"), nil))
-	var taken atomic.Int32
-	var wg sync.WaitGroup
-	for range 12 {
-		wg.Go(func() {
-			if _, _, err := person.JudgeAnswer(m, waits, time.Now()); err == nil {
-				taken.Add(1)
+func TestAnAnswerForSomethingElseIsRefused(t *testing.T) {
+	b := enrolled(t).SignInFor(t, 20*time.Minute, nil)
+	for name, c := range map[string]struct {
+		edit func(*person.Answer)
+		want string
+	}{
+		"another machine":   {func(a *person.Answer) { a.Machine = "pro" }, "another machine"},
+		"another session":   {func(a *person.Answer) { a.Session = "session-2" }, "another session"},
+		"another question":  {func(a *person.Answer) { a.Question = "ffff" }, "another question"},
+		"other words shown": {func(a *person.Answer) { a.Asked = `[{"question":"Red or green?"}]` }, "does not fit"},
+		"expired":           {func(a *person.Answer) { a.Exp = time.Now().Add(-time.Second).Unix() }, "has expired"},
+		"outlasts sign-in":  {func(a *person.Answer) { a.Exp = a.SignIn.Exp + 1 }, "outlast"},
+		"no nonce":          {func(a *person.Answer) { a.Nonce = "" }, "malformed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := person.JudgeAnswer(b.Answer(t, asked(), c.edit, "green"), asked(), time.Now()); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatal(err)
 			}
 		})
-	}
-	wg.Wait()
-	if taken.Load() != 1 {
-		t.Fatalf("taken %d times", taken.Load())
 	}
 }
 
 func TestAForgedAnswerIsRefused(t *testing.T) {
-	home(t)
-	s, other := persontest.New(t), persontest.New(t)
-	s.EnrolPasskey(t, "k")
-	fresh := func() person.Answer { return persontest.NewAnswer(waits, "air", "no") }
+	k := enrolled(t)
+	b, thief := k.SignInFor(t, 20*time.Minute, nil), persontest.New(t)
+	q := asked()
+	for name, make := range map[string]func() person.Answer{
+		"changed after signing": func() person.Answer { a := b.Answer(t, q, nil, "green"); a.Answers = []string{"blue"}; return a },
+		"split differently":     func() person.Answer { a := b.Answer(t, q, nil, "a", "b"); a.Answers = []string{"a1\nb"}; return a },
+		"a key of its own":      func() person.Answer { return thief.SignInFor(t, 20*time.Minute, nil).Answer(t, q, nil, "green") },
+		"a borrowed sign-in": func() person.Answer {
+			return persontest.Browser{Key: thief, SignIn: b.SignIn}.Answer(t, q, nil, "green")
+		},
+		"a swapped key": func() person.Answer {
+			s := b.SignIn
+			s.Key = thief.B64()
+			return persontest.Browser{Key: thief, SignIn: s}.Answer(t, q, nil, "green")
+		},
+		"no signature": func() person.Answer { a := b.Answer(t, q, nil, "green"); a.Sig = nil; return a },
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := person.JudgeAnswer(make(), q, time.Now()); err == nil {
+				t.Fatal("accepted")
+			}
+		})
+	}
+	if _, err := person.JudgeAnswer(b.Answer(t, q, nil, "green"), q, time.Now()); err != nil {
+		t.Fatal("the real one still counts:", err)
+	}
+}
 
-	refused(t, answerMsg(other.AnswerBody(t, fresh(), nil)), waits, time.Now(), "not one the person enrolled")
-	// another key's signature under the enrolled key's id
-	raw, _ := s.Public()
-	oraw, _ := other.Public()
-	a := fresh()
-	good := s.AnswerBody(t, a, nil)
-	swapped := &persontest.Signer{Key: other.Key}
-	forged := strings.Replace(decode(t, swapped.AnswerBody(t, a, nil)), person.KeyID(oraw), person.KeyID(raw), 1)
-	refused(t, answerMsg(a.Text+"\n"+encode(forged)), waits, time.Now(), "does not verify")
-	// changed words
-	refused(t, answerMsg("yes"+strings.TrimPrefix(good, "no")), waits, time.Now(), "changed after it was signed")
-
+func TestASignInIsShortAndFromTheEnrolledPage(t *testing.T) {
+	k := enrolled(t)
 	for name, c := range map[string]struct {
+		ttl  time.Duration
 		edit func(*persontest.Assertion)
 		want string
 	}{
-		"another page":    {func(x *persontest.Assertion) { x.Origin = "https://evil.example" }, "another page"},
-		"in a frame":      {func(x *persontest.Assertion) { x.CrossOrigin = true }, "another page"},
-		"another site":    {func(x *persontest.Assertion) { x.RPID = "evil.example" }, "another site"},
-		"no finger":       {func(x *persontest.Assertion) { x.Flags = 0x01 }, "without the person"},
-		"nobody there":    {func(x *persontest.Assertion) { x.Flags = 0x04 }, "without the person"},
-		"a registration":  {func(x *persontest.Assertion) { x.Type = "webauthn.create" }, "not a signature"},
-		"a login's nonce": {func(x *persontest.Assertion) { x.Challenge = []byte("a sign-in to the same site") }, "changed after"},
+		"twenty minutes": {20 * time.Minute, nil, ""},
+		"too long":       {time.Hour, nil, "longer than"},
+		"over":           {-time.Second, nil, "has expired"},
+		"another page":   {time.Minute, func(a *persontest.Assertion) { a.Origin = "https://evil.example" }, "another page"},
+		"another site":   {time.Minute, func(a *persontest.Assertion) { a.RPID = "evil.example" }, "another site"},
+		"in a frame":     {time.Minute, func(a *persontest.Assertion) { a.CrossOrigin = true }, "another page"},
+		"no finger":      {time.Minute, func(a *persontest.Assertion) { a.Flags = 1 }, "without the person"},
+		"an enrolment":   {time.Minute, func(a *persontest.Assertion) { a.Type = "webauthn.create" }, "not a signature"},
+		"something else": {time.Minute, func(a *persontest.Assertion) { a.Challenge = []byte("x") }, "was changed"},
 	} {
-		t.Run(name, func(t *testing.T) { refused(t, answerMsg(s.AnswerBody(t, fresh(), c.edit)), waits, time.Now(), c.want) })
-	}
-	m := answerMsg(good)
-	m.Verified = msg.VerifiedUnsigned
-	refused(t, m, waits, time.Now(), "not signed by a machine")
-}
-
-// Each field is changed inside the mark after signing: none may pass.
-func TestChangingAnySignedFieldBreaksTheSignature(t *testing.T) {
-	home(t)
-	s := persontest.New(t)
-	s.EnrolPasskey(t, "k")
-	a := persontest.NewAnswer(waits, "air", "yes")
-	j := decode(t, s.AnswerBody(t, a, nil))
-	for old, new := range map[string]string{
-		`"turn":"t1"`: `"turn":"t2"`, `"machine":"air"`: `"machine":"lap"`, a.Session: strings.Replace(a.Session, "1", "2", 1),
-		"Delete sample.txt?": "Deploy prod?", a.Nonce: strings.Repeat("A", 43),
-	} {
-		if !strings.Contains(j, old) {
-			t.Fatalf("%s is not in %s", old, j)
-		}
-		refused(t, answerMsg("yes\n"+encode(strings.Replace(j, old, new, 1))), waits, time.Now(), "changed after it was signed")
-	}
-}
-
-func TestAMisdirectedAnswerIsRefusedAndNotUsedUp(t *testing.T) {
-	home(t)
-	s := persontest.New(t)
-	s.EnrolPasskey(t, "k")
-	m := answerMsg(s.AnswerBody(t, persontest.NewAnswer(waits, "air", "yes"), nil))
-	for want, edit := range map[string]func(w *person.Waiting){
-		"another session":            func(w *person.Waiting) { w.Session = "a1b2ffff-0000-4000-8000-000000000002" }, // same short name
-		"another machine or session": func(w *person.Waiting) { w.Me = "air/claude.ffff" },
-		"moved on":                   func(w *person.Waiting) { w.Turn = "t2" },
-		"not the one this session":   func(w *person.Waiting) { w.Question = "Deploy prod?" },
-	} {
-		w := waits
-		edit(&w)
-		refused(t, m, w, time.Now(), want)
-	}
-	moved := waits
-	moved.Me = "lap/claude.a1b2"
-	mm := m
-	mm.To = moved.Me // a node or the hub readdresses it to another machine
-	refused(t, mm, moved, time.Now(), "another machine")
-	if _, _, err := person.JudgeAnswer(m, waits, time.Now()); err != nil {
-		t.Fatalf("a refusal elsewhere must not use the answer up: %v", err)
-	}
-}
-
-func TestAnExpiredOrOverlongAnswerIsRefused(t *testing.T) {
-	home(t)
-	s := persontest.New(t)
-	s.EnrolPasskey(t, "k")
-	a := persontest.NewAnswer(waits, "air", "yes")
-	m := answerMsg(s.AnswerBody(t, a, nil))
-	refused(t, m, waits, time.Unix(a.Exp, 0), "expired")
-	a.Exp = time.Now().Add(48 * time.Hour).Unix()
-	refused(t, answerMsg(s.AnswerBody(t, a, nil)), waits, time.Now(), "longer")
-}
-
-func TestAPasskeyIsNeverAFingerprintKeyNorTheOtherWayRound(t *testing.T) {
-	home(t)
-	s := persontest.New(t)
-	s.EnrolPasskey(t, "k")
-	if ks, _ := person.Trusted(); len(ks) != 0 {
-		t.Fatalf("a passkey is among the fingerprint keys: %+v", ks)
-	}
-	m := answerMsg(s.AnswerBody(t, persontest.NewAnswer(waits, "air", "yes"), nil))
-	if v := person.Judge(m); v.Name != "" {
-		t.Fatalf("an ordinary read took a passkey answer for the person's mark: %+v", v)
-	}
-	if _, err := person.Trust("mac", persontest.New(t).B64()); err != nil {
-		t.Fatal(err)
-	}
-	if ks, _ := person.Passkeys(); len(ks) != 1 {
-		t.Fatalf("%+v", ks)
-	}
-}
-
-func TestPasskeyEnrolmentRefusesBadPagesAndSecondKeys(t *testing.T) {
-	home(t)
-	s := persontest.New(t)
-	for _, bad := range []string{"http://hub.example", "https://hub.example/", "https://hub.example/x", "hub.example", "https://Hub.example", "https://u@hub.example", ""} {
-		if _, err := person.CheckPasskey("k", s.B64(), bad); err == nil {
-			t.Errorf("page %q was taken", bad)
+		_, err := person.JudgeSignIn(k.SignInFor(t, c.ttl, c.edit).SignIn, time.Now())
+		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if _, err := person.CheckPasskey("k", s.B64(), "http://localhost:8099"); err != nil {
-		t.Error(err)
+}
+
+func TestWithNoPasskeyNothingIsTaken(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	if _, err := person.JudgeSignIn(persontest.New(t).SignInFor(t, time.Minute, nil).SignIn, time.Now()); err == nil {
+		t.Fatal("accepted")
 	}
-	s.EnrolPasskey(t, "k")
-	k, _ := person.CheckPasskey("k", persontest.New(t).B64(), persontest.Origin)
-	if person.TrustPasskey(k) == nil {
-		t.Error("a second key took the name of the first")
+}
+
+// The page signs with JavaScript: these bytes are pinned in its tests too.
+func TestTheSignedBytesAreTheOnesThePageSigns(t *testing.T) {
+	s := person.SignIn{Nonce: "n", Key: "k", Exp: 1800000000}
+	if got := base64.RawURLEncoding.EncodeToString(s.Challenge()); got != signInVector {
+		t.Errorf("sign-in challenge %s", got)
 	}
-	if ok, err := person.UntrustPasskey("k"); !ok || err != nil {
-		t.Error(ok, err)
+	a := person.Answer{Nonce: "n", Machine: "air", Session: "s", Question: "q", Asked: `[{"question":"Știi?"}]`, Exp: 1800000000, Answers: []string{"da, știu", "b"}}
+	if got := string(a.SignedBytes()); got != "aivoicebus-person answer v1\n1\nn\n3\nair\n1\ns\n1\nq\n23\n[{\"question\":\"Știi?\"}]\n10\n1800000000\n9\nda, știu\n1\nb\n" {
+		t.Errorf("%q", got)
 	}
-	if ks, _ := person.Passkeys(); len(ks) != 0 {
-		t.Errorf("%+v", ks)
+}
+
+const signInVector = "lTplKrz7USzItJJq2w29aeqmuDLYQKx1mf7CxisIgtQ"
+
+func TestAWireBodyReadsBackAndNothingElseDoes(t *testing.T) {
+	body, err := person.Wire(person.WireAsk, asked())
+	var q person.Question
+	if err != nil || person.WireKind(body) != person.WireAsk || person.Unwire(body, &q) != nil || q.ID != asked().ID || q.Asked != asked().Asked {
+		t.Fatal(body, err, q)
+	}
+	extra, _ := json.Marshal(map[string]string{"state": "delivered", "more": "x"})
+	for _, b := range []string{"", "hello", body[:len(body)-1], body + "x", "[person answer v1 ask]", "[person answer v1 outcome " + base64.RawURLEncoding.EncodeToString(extra) + "]"} {
+		var o person.Outcome
+		if person.Unwire(b, &o) == nil {
+			t.Errorf("read %q", b)
+		}
 	}
 }

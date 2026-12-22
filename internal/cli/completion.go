@@ -86,7 +86,7 @@ func completeCmd(args []string, s Streams) error {
 // flagsOf runs `aivoicebus PATH... -h` in this process with no input and keeps the flag names. Only
 // the commands `help` lists qualify (a test proves -h is harmless for each of them).
 func flagsOf(path []string) []string {
-	if !listed(path[0]) || path[0] == "hook" || path[0] == "answer-hook" || path[0] == "mcp" { // internal: run by the tools, not by people
+	if !listed(path[0]) || path[0] == "hook" || path[0] == "question-hook" || path[0] == "mcp" { // internal: run by the tools, not by people
 		return nil
 	}
 	fn, ok := commands[path[0]]

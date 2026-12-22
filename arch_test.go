@@ -86,26 +86,31 @@ func TestPackageDependenciesPointOneWay(t *testing.T) {
 	}
 }
 
-// viewerAllowed is what the public viewer package (outside internal/, so a dashboard can import it)
-// may use: the read side only, never the CLI, the hooks or the server.
-var viewerAllowed = []string{"client", "msg", "needs", "store", "view"}
+// publicAllowed is what each public package (outside internal/, so a dashboard can import it) may use: the viewer the
+// read side only, the answers relay the wire and what the person signs, never the CLI, the hooks or the server.
+var publicAllowed = map[string][]string{
+	"viewer":  {"client", "msg", "needs", "store", "view"},
+	"answers": {"client", "msg", "person"},
+}
 
-func TestTheViewerDependsOnTheReadSideOnly(t *testing.T) {
-	files, _ := filepath.Glob(filepath.Join("viewer", "*.go"))
-	if len(files) == 0 {
-		t.Fatal("no viewer package")
-	}
-	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") {
-			continue
+func TestThePublicPackagesDependOnLittle(t *testing.T) {
+	for pkg, may := range publicAllowed {
+		files, _ := filepath.Glob(filepath.Join(pkg, "*.go"))
+		if len(files) == 0 {
+			t.Fatalf("no %s package", pkg)
 		}
-		af, err := parser.ParseFile(token.NewFileSet(), f, nil, parser.ImportsOnly)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, imp := range af.Imports {
-			if dep, ok := strings.CutPrefix(strings.Trim(imp.Path.Value, `"`), internalPrefix); ok && !slices.Contains(viewerAllowed, dep) {
-				t.Errorf("%s imports internal/%s; the viewer may only import %v", f, dep, viewerAllowed)
+		for _, f := range files {
+			if strings.HasSuffix(f, "_test.go") {
+				continue
+			}
+			af, err := parser.ParseFile(token.NewFileSet(), f, nil, parser.ImportsOnly)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, imp := range af.Imports {
+				if dep, ok := strings.CutPrefix(strings.Trim(imp.Path.Value, `"`), internalPrefix); ok && !slices.Contains(may, dep) {
+					t.Errorf("%s imports internal/%s; %s may only import %v", f, dep, pkg, may)
+				}
 			}
 		}
 	}
