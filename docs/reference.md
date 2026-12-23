@@ -768,6 +768,19 @@ lines quote nothing a peer wrote, move the task to nobody and need no approval t
 They need nodes of the release that has them; an older node says nothing, as before. A decline or an `[untaken]` line
 reaching `--wait-reply` or `ask` is shown and takes nothing, so `--fallback` still moves the task on.
 
+**A question nobody reads.** When a note, question or answer to one session by name is still unread after 30
+minutes (by that session, or by the one that took over its mail), the node tells its sender, once for each session
+that does not read: `[unread] lap/claude.a1 has not read your message ID and 2 more (sent Jan 2 15:04 UTC): last heard
+from 3h ago; lap/claude.b2 works there now and is handed it when it reads.` It is a node's line like the ones above
+(progress, never urgent, never stored), it ends no wait, and it stops after a day. Nothing is said about a message
+marked fyi, one to a machine or a person, one that ran out within the half hour, or one whose conversation went on.
+
+**That a task was taken is a state.** A claim that says nothing of its own (`taking this`), a worker's `is running it
+now` and its `approved by the person: running it now` are records: they make the task somebody's, and `status ID`,
+`thread ID` and a wait for the answer (`--wait-reply`) show them. The inbox, the hooks and a standing-by `wait` leave
+them out, so nobody is woken or shown a message for them. A claim with a note (`claim ID "only the first half"`) is a
+message as before.
+
 None of this is on the wire: the offers a node made are its own memory (a restart forgets them, and
 the read receipts every node replicates say who was shown a task), the decline is a progress message
 every node since 0.10.0 stores, and the line under the task is a field the node sets on the copy it

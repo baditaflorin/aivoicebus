@@ -276,3 +276,35 @@ func TestANamedCommandsWorkerRefusesNoPlainTask(t *testing.T) {
 		t.Errorf("the session is not the first to be offered it:\n%s", q)
 	}
 }
+
+// That a task was taken is a state: the sender's inbox does not show a claim that says nothing else, a
+// standing-by wait is not ended by it, and `status` answers when asked. A claim with words of its own is
+// a message like any other.
+func TestATakenTaskIsAStateNotAMessage(t *testing.T) {
+	mesh(t)
+	present(t, sa)
+	id := sendTask(t, boss, "lap", "roll the release out")
+	present(t, sa)
+	if code, _, e := run(t, "", "claim", id, "--settle", "0s"); code != 0 {
+		t.Fatalf("claim: %s", e)
+	}
+	t.Setenv("AIVOICEBUS_ME", boss)
+	if _, out, _ := run(t, "", "inbox"); strings.Contains(out, "taking this") || !strings.Contains(out, "no unread messages") {
+		t.Errorf("the sender is shown the bare claim:\n%s", out)
+	}
+	if code, out, _ := run(t, "", "wait", "--for", "1s", "--every", "1s"); code != exitTimeout {
+		t.Errorf("a standing-by wait was ended by the bare claim: %d\n%s", code, out)
+	}
+	if _, out, _ := run(t, "", "status", id); !strings.Contains(out, "taken by "+sa) {
+		t.Errorf("status does not say who took it:\n%s", out)
+	}
+	second := sendTask(t, boss, "lap", "and restart the proxy")
+	present(t, sa)
+	if code, _, e := run(t, "", "claim", second, "--settle", "0s", "only the first half"); code != 0 {
+		t.Fatalf("claim: %s", e)
+	}
+	t.Setenv("AIVOICEBUS_ME", boss)
+	if _, out, _ := run(t, "", "inbox"); !strings.Contains(out, "only the first half") {
+		t.Errorf("a claim with words of its own is kept from the sender:\n%s", out)
+	}
+}
