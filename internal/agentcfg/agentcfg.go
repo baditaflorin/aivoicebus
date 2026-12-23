@@ -163,6 +163,7 @@ func Setup(o Options) ([]Step, error) {
 	in.tokenPerms()
 	in.claudeHook()
 	in.toolHooks()
+	in.deliverHooks()
 	in.instructions()
 	in.mcpServers()
 	in.claudeStandby()

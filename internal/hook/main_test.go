@@ -20,6 +20,7 @@ func TestMain(m *testing.M) {
 	os.Setenv("AIVOICEBUS_DETECT", "off")
 	notifyPerson = func(int) {}
 	startAuto = func() error { return nil }
+	startWatcher = func() {}
 	os.Exit(m.Run())
 }
 

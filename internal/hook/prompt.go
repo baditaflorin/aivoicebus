@@ -23,6 +23,7 @@ import (
 // short look at the inbox and says something only if a message marked urgent has
 // arrived since, or a reply to a message this very session sent (see isReplyCandidate): a
 // session that asked something should hear the answer while it is still working on it.
+// With `aivoicebus deliver on` a question or a note to this session comes with the prompt too, whole (deliver.go).
 // Nothing else is shown or acknowledged: other ask and fyi messages, broadcasts and
 // selector messages wait for the next session start, so a busy session costs no extra
 // tokens. That includes a plain retraction notice (ask priority, from the node); a
@@ -76,6 +77,7 @@ func promptCheck(args []string, stdin io.Reader, out io.Writer, deadline, every 
 		os.Setenv("AIVOICEBUS_AGENT_SRC", "hook")
 	}
 	me := identity.Me()
+	mode := follow(tool, deliverInput{hookInput: in}) // off unless messages are shown to working sessions (deliver.go)
 	if !promptDue(me, time.Now(), every) {
 		return nil
 	}
@@ -99,12 +101,20 @@ func promptCheck(args []string, stdin io.Reader, out io.Writer, deadline, every 
 	}
 	env := wants.Local()
 	ms, met := wants.Split(env, ms) // a message whose condition is met here is settled, not shown
+	share := newPromptShare(in.SessionID, mode)
+	ms, before := share.split(ms) // shown while the agent worked: only the acknowledgement is owed
 	// Urgent first, as before; then a task the nodes offer to this session alone (msg/offer.go: the
 	// session a person is working in is the one to ask now, not at its next start); then the replies
 	// to this session, in arrival order.
-	var urgent, offers, replies []msg.Message
+	var urgent, offers, replies, others []msg.Message
 	quiet := quietNow()
 	var sent map[string]bool // read lazily: most prompts have no candidate
+	wasSent := func(id string) bool {
+		if sent == nil {
+			sent = outbox.SentBy(me)
+		}
+		return sent[id]
+	}
 	for _, m := range ms {
 		switch {
 		case m.Priority() == msg.PrioUrgent:
@@ -112,28 +122,35 @@ func promptCheck(args []string, stdin io.Reader, out io.Writer, deadline, every 
 		case m.Offer != nil && m.Priority() != msg.PrioFYI && !quiet:
 			offers = append(offers, m)
 		case isReplyCandidate(m, me) && m.Priority() != msg.PrioFYI && !quiet:
-			if sent == nil {
-				sent = outbox.SentBy(me)
-			}
-			if !sent[m.Re] {
+			if !wasSent(m.Re) {
+				if share.due(m, wasSent) {
+					others = append(others, m)
+				}
 				continue // not an answer to anything this session sent: it waits for the inbox
 			}
 			// fyi stays a count at session start, and quiet hours hold asks back, as there.
 			replies = append(replies, m)
+		case share.due(m, wasSent):
+			others = append(others, m)
 		}
 	}
 	listed := append(append(urgent, offers...), replies...)
+	would := append(listed[:len(listed):len(listed)], others...) // with the messages whose moment is the person's prompt
+	if mode == config.DeliverOn {
+		listed = would
+	}
+	would = would[:min(len(would), maxPromptShown)]
 	told := func(id string) bool { return config.Told(me, id) }
 	ps := personWaiting(c, me, deadline-time.Since(start)-150*time.Millisecond, quiet, told)
 	ps, metPerson := wants.Split(env, ps)
 	met = append(met, metPerson...)
 	if len(listed) == 0 && len(ps) == 0 {
-		if len(met) == 0 {
+		if len(met) == 0 && len(before) == 0 && len(would) == 0 {
 			return nil
 		}
-		return &ackSet{c: c, me: me, met: met}
+		return &ackSet{c: c, me: me, met: met, jobs: before, remember: share.remember(would, wasSent)}
 	}
-	acks := &ackSet{c: c, me: me, told: ps, met: met}
+	acks := &ackSet{c: c, me: me, told: ps, met: met, jobs: before, remember: share.remember(would, wasSent)}
 	if len(ps) > 0 {
 		fmt.Fprintln(out, view.PersonWaiting(ps))
 	}
@@ -145,6 +162,8 @@ func promptCheck(args []string, stdin io.Reader, out io.Writer, deadline, every 
 		shown = shown[:maxPromptShown]
 	}
 	switch {
+	case mode == config.DeliverOn && len(others) > 0:
+		fmt.Fprintf(out, "[aivoicebus] %d message(s) for this session waited for your next prompt. The person's request comes first; no reply is needed unless one asks for it. Tell the user in one line.\n", len(listed))
 	case len(offers) > 0:
 		fmt.Fprintln(out, promptHeader(len(urgent), len(offers), len(replies)))
 	case len(replies) == 0:
@@ -154,17 +173,21 @@ func promptCheck(args []string, stdin io.Reader, out io.Writer, deadline, every 
 	default:
 		fmt.Fprintf(out, "[aivoicebus] %d URGENT message(s) and %d reply message(s) to this session arrived while you were working. Tell the user now, then carry on with your task.\n", len(urgent), len(replies))
 	}
-	view.ForAgent(out, shown, maxBody)
+	body := maxBody
+	if mode == config.DeliverOn {
+		body = wholeBody
+	}
+	view.ForAgent(out, shown, body)
 	acks.offered(out, shown)
 	if more := len(listed) - len(shown); more > 0 {
 		what := "urgent"
-		if len(replies) > 0 || len(offers) > 0 {
+		if len(replies) > 0 || len(offers) > 0 || len(others) > 0 {
 			what = "unread"
 		}
 		fmt.Fprintf(out, "[aivoicebus] +%d more %s; `aivoicebus inbox` shows them when the user asks.\n", more, what)
 	}
 	for _, m := range shown {
-		acks.add(m.ID, msg.ViaHook, injectedChars(m, nil)) // urgent, offers and replies to this session are never shown as a headline
+		acks.add(m.ID, msg.ViaHook, injectedChars(m, body, nil)) // urgent, offers and replies to this session are never shown as a headline
 	}
 	return acks
 }
