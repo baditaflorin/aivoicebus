@@ -235,6 +235,8 @@ reply, targets, tasks, leases), `aivoicebus usage TOPIC` one section of this tex
   On a long task, `aivoicebus progress --re <id> "step 3/5"` (`--kind progress`) tells the waiter
   how it goes, at least every 5 minutes (after 10 silent ones the nodes tell a task's sender); to ask the user something while you work, `aivoicebus ask-human "..." --choices
   yes,no` waits for their answer (never answer it yourself).
+  Something that should be better, here or in aivoicebus itself: `aivoicebus proposal add "what"
+  --evidence "what shows it"` (the same one is kept once; the person approves or rejects it, never you).
   Starting a back-and-forth with another agent, give it a limit: `--max-turns 10` (the nodes refuse
   the message past it; `reply --end` still closes it).
 - Several agents on one topic: `aivoicebus room join <name>`, `room say <name> "..."`, `room wait

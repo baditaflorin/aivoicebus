@@ -124,6 +124,7 @@ func init() {
 		"deny":          denyCmd,
 		"incident":      incidentCmd,
 		"state":         stateCmd,
+		"proposal":      proposalCmd,
 		"share":         shareCmd,
 		"after":         afterCmd,
 	}

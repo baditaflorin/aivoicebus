@@ -48,10 +48,10 @@ func SettledID(ackID string) (mid string, ok bool) {
 }
 
 // MustAnswer reports whether m is a message that has to be answered, never settled: an approval
-// request, a [token hand] task, an [ask-human] question.
+// request, a [token hand] task, an [ask-human] question, a proposal.
 func MustAnswer(m Message) bool {
 	line, _, _ := strings.Cut(strings.TrimSpace(m.Body), "\n")
-	return strings.HasPrefix(line, TokenHandTag) || strings.HasPrefix(line, ApprovalTag) || strings.HasPrefix(line, strings.TrimSpace(AskPrefix))
+	return strings.HasPrefix(line, TokenHandTag) || strings.HasPrefix(line, ApprovalTag) || strings.HasPrefix(line, strings.TrimSpace(AskPrefix)) || IsProposal(m)
 }
 
 // Settleable reports whether a settle may hide m: not one that must be answered, and not the mesh's

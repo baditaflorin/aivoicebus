@@ -15,7 +15,7 @@
    * @type {Record<string, string>} */
   const KIND_LABEL = {
     approval: "approval", token: "token hand", question: "question", stuck: "stuck agent",
-    task: "task", escalated: "untaken task", message: "message", held: "held from agents",
+    task: "task", escalated: "untaken task", proposal: "proposal", message: "message", held: "held from agents",
   };
 
   /** @type {{navigate: (patch: object, push: boolean) => Promise<any>}|null} */
