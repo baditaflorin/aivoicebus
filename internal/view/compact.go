@@ -12,7 +12,8 @@ import (
 )
 
 // CompactBody is how many runes of a body the compact inbox shows. A message that is longer ends
-// in an ellipsis; `thread ID` (or the whole inbox with `--full`) shows the rest.
+// in an ellipsis; `thread ID` (or the whole inbox with `--full`) shows the rest. One to this session
+// alone is shown up to DirectWhole: opening it would cost far more than its text.
 const CompactBody = 160
 
 // compactTargetRunes is the longest target shown on a compact line: a selector is a few terms, and
@@ -24,7 +25,7 @@ const compactTargetRunes = 60
 //
 //	ID  FROM  AGE  -> TARGET  [tags]  first maxBody runes of the body…
 //
-// then the line that says how to read more (read, and, when some body was cut, full). It exists
+// then, when some body was cut, the line that says how to read more (read; full). It exists
 // because an inbox read costs what it prints: 35 broadcasts are 14 KB shown whole and a bit under half
 // of that as lines. What a peer wrote gets the very treatment Messages gives it, by the same
 // functions and so by the same rules as they change: a held message is its notice (sealedOrText, which
@@ -53,10 +54,10 @@ func Compact(w io.Writer, ms []msg.Message, maxBody int, read, full string) {
 		fmt.Fprintln(w, line)
 		fmt.Fprint(w, taskLine(m, st))
 	}
-	if len(ms) == 0 || read == "" {
+	if !cut || read == "" { // nothing was left out, so there is nothing to open
 		return
 	}
-	if cut && full != "" {
+	if full != "" {
 		read += "; " + full
 	}
 	fmt.Fprintln(w, st.Dim(read))
@@ -70,6 +71,9 @@ func compactBody(m msg.Message, maxBody int) (line string, cut bool) {
 	flat := strings.Join(strings.Fields(sanitise(attach.Render(m.ID, text))), " ")
 	if !notice && tagLike(flat) { // peer text: it may not open like the markers that precede it
 		flat = "> " + flat
+	}
+	if maxBody == CompactBody && !msg.IsBroadcast(m.To) {
+		maxBody = DirectWhole
 	}
 	if r := []rune(flat); maxBody > 0 && len(r) > maxBody && !notice {
 		flat = strings.TrimRight(string(r[:graphemeCut(r, maxBody)]), " ") + "…"

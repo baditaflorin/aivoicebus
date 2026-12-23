@@ -37,11 +37,11 @@ func TestAWorkerWithRunTakesANamedCommandAndNothingElse(t *testing.T) {
 	if got := inboxOf(t, boss); !strings.Contains(got, "arg=hi") || !strings.Contains(got, "exit 0") {
 		t.Fatalf("the sender was not told the output:\n%s", got)
 	}
-	// A plain task is not run by a run-only worker.
-	sendTask(t, boss, "lap", "touch "+mark)
+	// A plain task goes past a run-only worker, even one sent to the machine's workers.
+	sendTask(t, boss, wk, "touch "+mark)
 	_, out, _ = runWorker(t, "--run")
-	if !strings.Contains(out, "named commands only") {
-		t.Errorf("a plain task was not refused:\n%s", out)
+	if !strings.Contains(out, "no task to run") {
+		t.Errorf("a plain task reached a worker that cannot run it:\n%s", out)
 	}
 	if _, err := os.Stat(mark); err == nil {
 		t.Error("a plain task ran on a run-only worker")

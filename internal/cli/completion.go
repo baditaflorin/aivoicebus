@@ -21,7 +21,7 @@ var completionSubs = map[string][]string{
 	"worker":    {"allow", "install", "uninstall", "status"},
 	"forward":   {"ensure", "status", "stop"},
 	"secret":    {"save", "list", "rm", "curl", "path"},
-	"lease":     {"take", "release", "list"},
+	"lease":     {"take", "wait", "release", "list", "run"},
 	"room":      {"join", "leave", "invite", "say", "wait", "who"},
 	"approver":  {"init", "show"},
 	"person":    {"init", "show", "list", "trust", "untrust", "test", "passkey", "questions"},

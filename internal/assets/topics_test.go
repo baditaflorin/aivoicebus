@@ -40,20 +40,48 @@ func TestEveryTopicIsSmallAndTogetherTheyAreTheWholeHowTo(t *testing.T) {
 	}
 }
 
-// The card is where an agent learns that the topics exist.
-func TestTheCardNamesEveryTopic(t *testing.T) {
-	_, list, ok := strings.Cut(UsageCard(), "`aivoicebus usage TOPIC`, TOPIC one of")
-	if !ok {
+// The card is where an agent learns that the topics exist: it names each beside the job it is about, so that
+// one read tells which topic to read, if any.
+func TestTheCardNamesEveryTopicBesideItsJob(t *testing.T) {
+	if !strings.Contains(UsageCard(), "[word] = `aivoicebus usage word`") {
 		t.Fatal("the card does not say how to read a topic")
 	}
-	words := strings.FieldsFunc(list, func(r rune) bool { return r == ' ' || r == '|' || r == '.' || r == ':' || r == '\n' })
 	for _, n := range UsageTopics() {
-		found := false
-		for _, w := range words {
-			found = found || w == n
-		}
-		if !found {
+		before, _, ok := strings.Cut(UsageCard(), " ["+n+"]")
+		if !ok {
 			t.Errorf("the card does not name the topic %q", n)
+		} else if line := before[strings.LastIndex(before, "\n")+1:]; strings.TrimSpace(line) == "" {
+			t.Errorf("the topic %q stands beside no job", n)
+		}
+	}
+}
+
+// Agents read the card again after every compaction, so its length is paid many times over.
+func TestTheCardStaysShort(t *testing.T) {
+	if n := len(UsageCard()); n > 2700 {
+		t.Errorf("the card is %d bytes: take out as much as you add", n)
+	}
+}
+
+// These texts are in the context of every session, or of every session that stands by, and are read again with each
+// request: a rule added to one is paid for by taking out as much.
+func TestTheTextsEverySessionCarriesDoNotGrow(t *testing.T) {
+	for name, c := range map[string]struct {
+		text string
+		max  int
+	}{"snippet": {Snippet(), 2239}, "standby for Claude Code": {StandbyClaude(), 2021}, "standby for MCP": {StandbyMCP(), 1697}} {
+		if n := len(c.text); n > c.max {
+			t.Errorf("%s: %d bytes, at most %d", name, n, c.max)
+		}
+	}
+}
+
+// What a session is told about cost is what was measured: a bus command run alone is one more request, and a request
+// reads the whole conversation.
+func TestTheSnippetTeachesToJoinBusCommandsWithOtherWork(t *testing.T) {
+	for _, want := range []string{"join it to a call you are making anyway", "no thanks or acknowledgements", "one blocking command"} {
+		if !strings.Contains(Snippet(), want) {
+			t.Errorf("the snippet does not say %q", want)
 		}
 	}
 }

@@ -395,15 +395,6 @@ func answersPage() string {
 	return person.PageDefault
 }
 
-func programTime() (t time.Time) {
-	if exe, err := os.Executable(); err == nil {
-		if fi, err := os.Stat(exe); err == nil {
-			t = fi.ModTime()
-		}
-	}
-	return t
-}
-
 // Listen is `aivoicebus question-hook --listen`.
 func Listen(ctx context.Context) {
 	if os.MkdirAll(endedDir(), 0o700) != nil {

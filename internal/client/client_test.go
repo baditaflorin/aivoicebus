@@ -433,8 +433,8 @@ func TestAFastFirstNodeIsNeverHedged(t *testing.T) {
 func TestADeadFirstNodeIsReplacedImmediatelyNotAfterTheHedgeDelay(t *testing.T) {
 	dead := httptest.NewServer(http.NotFoundHandler())
 	deadURL := dead.URL
-	dead.Close()
 	b, _ := node(t, "b", nil)
+	dead.Close() // only now: a node opened after it could get its port
 	c := &client.Client{URLs: []string{deadURL, b.URL}, Token: "t", HedgeDelay: 5 * time.Second}
 	start := time.Now()
 	if _, err := c.Inbox("x/y", false); err != nil {
@@ -499,11 +499,11 @@ func TestWritesGoToTwoNodesInOneRoundTrip(t *testing.T) {
 func TestTheWriteQuorumIsConfigurableAndAFailedNodeIsReplaced(t *testing.T) {
 	dead := httptest.NewServer(http.NotFoundHandler())
 	deadURL := dead.URL
-	dead.Close()
 	a, as := node(t, "a", nil)
 	b, bs := node(t, "b", nil)
 	d, ds := node(t, "d", nil)
 	e, es := node(t, "e", nil)
+	dead.Close() // only now: a node opened after it could get its port
 	warn := &bytes.Buffer{}
 	c := &client.Client{URLs: []string{deadURL, a.URL, b.URL, d.URL, e.URL}, Token: "t", Warn: warn, WriteQuorum: 3}
 	if _, err := c.Send(msg.Message{ID: msg.NewID(), From: "a/b", To: "all", Body: "three copies"}); err != nil {
@@ -528,8 +528,8 @@ func TestTheWriteQuorumIsConfigurableAndAFailedNodeIsReplaced(t *testing.T) {
 func TestWithFewerNodesThanTheQuorumAWriteSucceedsAndSaysSo(t *testing.T) {
 	dead := httptest.NewServer(http.NotFoundHandler())
 	deadURL := dead.URL
-	dead.Close()
 	a, as := node(t, "a", nil)
+	dead.Close() // only now: a node opened after it could get its port
 	warn := &bytes.Buffer{}
 	c := &client.Client{URLs: []string{deadURL, a.URL}, Token: "t", Warn: warn}
 	if _, err := c.Send(msg.Message{ID: msg.NewID(), From: "a/b", To: "all", Body: "one node left"}); err != nil {
@@ -679,5 +679,62 @@ func TestAMessageToAToolNameIsNotMarkedInheritedForItsSessions(t *testing.T) {
 	ms, err := c.Inbox("mac/amend.r1", false)
 	if err != nil || len(ms) != 1 || ms[0].ID != m.ID || ms[0].Inherited != "" {
 		t.Errorf("%v %+v", err, ms)
+	}
+}
+
+// A read receipt is one record: it goes to one node, and to the next when that one is down. An ack that
+// is more than a receipt still goes to two.
+func TestAReadReceiptIsWrittenOnce(t *testing.T) {
+	a, as := node(t, "a", nil)
+	b, bs := node(t, "b", nil)
+	warn := &bytes.Buffer{}
+	c := &client.Client{URLs: []string{a.URL, b.URL}, Token: "t", Warn: warn, HedgeDelay: time.Minute}
+	records := func() uint64 { return as.VV()["a"] + bs.VV()["b"] }
+	send := func() string {
+		m, err := c.Send(msg.Message{ID: msg.NewID(), From: "a/b", To: "x/y", Body: "read me " + msg.NewID()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m.ID
+	}
+	id := send()
+	before := records()
+	if err := c.AckVia(id, "x/y", msg.ViaInbox, 7); err != nil {
+		t.Fatal(err)
+	}
+	if n := records() - before; n != 1 {
+		t.Errorf("a read receipt made %d records on the two nodes, want 1", n)
+	}
+	if ms, err := c.Inbox("x/y", false); err != nil || len(ms) != 0 {
+		t.Errorf("the message is unread again on the next read: %v %v", ms, err)
+	}
+	before = records()
+	if err := c.Ack(send(), "x/human"); err != nil {
+		t.Fatal(err)
+	}
+	if n := records() - before; n != 4 { // the message and the ack, on two nodes each
+		t.Errorf("a message and an ack that is no read receipt made %d records, want 4", n)
+	}
+
+	lease, err := c.Send(msg.Message{ID: msg.NewID(), From: "a/b", To: "a/b", Kind: msg.KindLease, Body: msg.LeaseBody("test:queue/a", ""), TTL: 60})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before = records()
+	if err := c.Release(lease.ID, "a/b"); err != nil {
+		t.Fatal(err)
+	}
+	if ls, err := c.Leases(); records()-before != 1 || err != nil || len(ls) != 0 {
+		t.Errorf("a release made %d records, want 1, and leaves %v %v", records()-before, ls, err)
+	}
+
+	id = send()
+	a.Close()
+	before = records()
+	if err := c.AckVia(id, "x/y", msg.ViaCLI, 0); err != nil {
+		t.Fatal(err)
+	}
+	if n := records() - before; n != 1 || warn.Len() != 0 {
+		t.Errorf("with the first node down: %d records, warning %q", n, warn.String())
 	}
 }

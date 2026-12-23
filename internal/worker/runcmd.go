@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/baditaflorin/aivoicebus/internal/config"
+	"github.com/baditaflorin/aivoicebus/internal/msg"
 )
 
 // Named commands. A task whose body starts with RunTag asks the worker to run one command the owner
@@ -21,7 +22,7 @@ import (
 // peer cannot make this machine run anything the owner did not write down.
 
 // RunTag starts the body of a task that asks for a named command.
-const RunTag = "[run] "
+const RunTag = msg.RunTag
 
 // MaxRunTimeout bounds what a spec may ask for, whatever its file says.
 const MaxRunTimeout = 10 * time.Minute

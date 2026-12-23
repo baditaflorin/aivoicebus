@@ -30,6 +30,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/baditaflorin/aivoicebus/internal/msg"
 )
@@ -77,11 +78,13 @@ func Attach(text, mark string) string { return text + "\n" + mark }
 // Split separates a body into its text and its mark line. ok is false for a body that does not end in
 // something that starts like a mark. Only the last line is looked at, so a body that quotes a mark
 // in the middle of its words is just text.
-func Split(body string) (text, line string, ok bool) {
+func Split(body string) (text, line string, ok bool) { return splitLast(body, markStart) }
+
+func splitLast(body, start string) (text, line string, ok bool) {
 	trimmed := strings.TrimRight(body, " \t\r\n")
 	i := strings.LastIndex(trimmed, "\n")
 	last := trimmed[i+1:]
-	if i < 0 || !strings.HasPrefix(last, markStart) {
+	if i < 0 || !strings.HasPrefix(last, start) {
 		return body, "", false
 	}
 	return trimmed[:i], last, true
@@ -140,7 +143,21 @@ type Verdict struct {
 	Text   string // the body without the mark line (the whole body when Marked is false)
 	Name   string // the enrolled key that signed it, when the mark is valid
 	Bad    string // why a mark that is there was not accepted
+	By     string // what signed: ByFingerprint or ByPasskey
+	// Over: it was the person's word and was taken in time, and its time has ended.
+	Over bool
+	// Unchecked: this machine has nothing to check the mark with, so Bad is no sign of a forgery.
+	Unchecked bool
 }
+
+// What a mark was made with (Verdict.By).
+const (
+	ByFingerprint = "fingerprint" // `aivoicebus say`: the Mac's dialog showed the words
+	ByPasskey     = "passkey"     // the person's web page
+)
+
+// now is the clock marks are judged by; tests replace it.
+var now = time.Now
 
 // Judge looks for a person mark on m, as read by this machine: m.Verified is what the machine
 // signature found. The mark is accepted only when that was VerifiedSigned and the mark verifies
@@ -149,11 +166,14 @@ func Judge(m msg.Message) Verdict {
 	if m.Retracted != nil || msg.IsSystemSender(m.From) {
 		return Verdict{Text: m.Body}
 	}
+	if text, line, ok := splitLast(m.Body, pageMarkStart); ok {
+		return judgePage(m, text, line, now())
+	}
 	text, line, ok := Split(m.Body)
 	if !ok {
 		return Verdict{Text: m.Body}
 	}
-	v := Verdict{Marked: true, Text: text}
+	v := Verdict{Marked: true, Text: text, By: ByFingerprint}
 	f, ok := parseMark(line)
 	switch {
 	case !ok:

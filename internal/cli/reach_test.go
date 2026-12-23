@@ -186,7 +186,7 @@ func TestInboxAckAndAckLeaveReceiptsSayingHowTheMessageWasRead(t *testing.T) {
 	stores := nodes(t, 1, nil)
 	session(t, "other/agent", "")
 	run(t, "", "send", "--to", "mac/claude.aaaa", "--queue", "first, read through the inbox")
-	run(t, "", "send", "--to", "mac/claude.aaaa", "--queue", "second, acknowledged by hand")
+	run(t, "", "send", "--to", "mac/claude.aaaa", "--queue", "second, read the same way")
 	var ids []string
 	for _, r := range stores[0].Since(map[string]uint64{}, 100) {
 		if r.Msg != nil {
@@ -197,8 +197,12 @@ func TestInboxAckAndAckLeaveReceiptsSayingHowTheMessageWasRead(t *testing.T) {
 	if code, out, e := run(t, "", "inbox", "--ack"); code != 0 || !strings.Contains(out, "first") {
 		t.Fatalf("%d %q %q", code, out, e)
 	}
-	// both were shown and acked by `inbox --ack`; acknowledge one again by hand
-	if code, _, e := run(t, "", "ack", ids[1]); code != 0 {
+	// both were shown and acked by `inbox --ack`; one of them again by hand adds nothing, a new one does
+	session(t, "other/agent", "")
+	_, sent, _ := run(t, "", "send", "--to", "mac/claude.aaaa", "--queue", "third, acknowledged by hand")
+	third, _ := sentID(t, sent)
+	session(t, "mac/claude.aaaa", "")
+	if code, _, e := run(t, "", "ack", ids[1], third); code != 0 {
 		t.Fatalf("ack: %d %s", code, e)
 	}
 	var viaInbox, viaCLI int

@@ -2,7 +2,9 @@ package cli
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,6 +41,9 @@ func sshKeysCmd(args []string, s Streams) error {
 			return outbox.Usagef("%s", usage)
 		}
 		key, err := sshkeys.LocalPublicKey()
+		if auto && errors.Is(err, fs.ErrNotExist) {
+			return nil // no key to share: the session-start hook asks at every start, and that is not a failure
+		}
 		if err != nil {
 			return err
 		}
