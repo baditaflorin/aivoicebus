@@ -79,10 +79,13 @@ func LeaseOf(m Message) (Lease, bool) {
 }
 
 // Holders is who holds each key among live leases: the earliest one, extended to the latest
-// Until of that holder's live leases on the key. Sorted by key.
+// Until of that holder's live leases on the key. Sorted by key. A place in a line holds nothing (Line).
 func Holders(live []Lease) []Lease {
 	byKey := map[string]Lease{}
 	for _, l := range live {
+		if IsLineKey(l.Key) {
+			continue
+		}
 		cur, ok := byKey[l.Key]
 		if !ok || (TakeRef{ID: l.ID, At: l.At}).Earlier(TakeRef{ID: cur.ID, At: cur.At}) {
 			byKey[l.Key] = l

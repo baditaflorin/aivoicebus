@@ -95,7 +95,6 @@ func TestMeshSaysHealthyWhenEveryNodeAgrees(t *testing.T) {
 func TestMeshReportsEveryKindOfProblemAndExitsNonZero(t *testing.T) {
 	down := httptest.NewServer(http.NotFoundHandler())
 	downURL := down.URL
-	down.Close()
 	board := server.NewPeerBoard([]string{"http://peer-a:7777", "http://peer-b:7777"})
 	board.Update("http://peer-a:7777", func(p *msg.PeerHealth) { p.OK, p.Lag = true, 120 })
 	board.Update("http://peer-b:7777", func(p *msg.PeerHealth) { p.OK, p.Error = false, "connection refused" })
@@ -103,6 +102,7 @@ func TestMeshReportsEveryKindOfProblemAndExitsNonZero(t *testing.T) {
 	b := meshNode(t, "build", "0.5.0", 0, server.NewPeerBoard(nil))
 	c := meshNode(t, "node-b", "0.6.0", 0, server.NewPeerBoard(nil))
 	d := meshNode(t, "node-c", "0.6.0", 30*time.Second, server.NewPeerBoard(nil)) // a clock 30s fast
+	down.Close()                                                                  // only now: a node opened after it could get its port
 	pointAt(t, a, b, c, d, downURL)
 
 	code, out, _ := run(t, "", "mesh")

@@ -433,8 +433,8 @@ func TestAFastFirstNodeIsNeverHedged(t *testing.T) {
 func TestADeadFirstNodeIsReplacedImmediatelyNotAfterTheHedgeDelay(t *testing.T) {
 	dead := httptest.NewServer(http.NotFoundHandler())
 	deadURL := dead.URL
-	dead.Close()
 	b, _ := node(t, "b", nil)
+	dead.Close() // only now: a node opened after it could get its port
 	c := &client.Client{URLs: []string{deadURL, b.URL}, Token: "t", HedgeDelay: 5 * time.Second}
 	start := time.Now()
 	if _, err := c.Inbox("x/y", false); err != nil {
@@ -499,11 +499,11 @@ func TestWritesGoToTwoNodesInOneRoundTrip(t *testing.T) {
 func TestTheWriteQuorumIsConfigurableAndAFailedNodeIsReplaced(t *testing.T) {
 	dead := httptest.NewServer(http.NotFoundHandler())
 	deadURL := dead.URL
-	dead.Close()
 	a, as := node(t, "a", nil)
 	b, bs := node(t, "b", nil)
 	d, ds := node(t, "d", nil)
 	e, es := node(t, "e", nil)
+	dead.Close() // only now: a node opened after it could get its port
 	warn := &bytes.Buffer{}
 	c := &client.Client{URLs: []string{deadURL, a.URL, b.URL, d.URL, e.URL}, Token: "t", Warn: warn, WriteQuorum: 3}
 	if _, err := c.Send(msg.Message{ID: msg.NewID(), From: "a/b", To: "all", Body: "three copies"}); err != nil {
@@ -528,8 +528,8 @@ func TestTheWriteQuorumIsConfigurableAndAFailedNodeIsReplaced(t *testing.T) {
 func TestWithFewerNodesThanTheQuorumAWriteSucceedsAndSaysSo(t *testing.T) {
 	dead := httptest.NewServer(http.NotFoundHandler())
 	deadURL := dead.URL
-	dead.Close()
 	a, as := node(t, "a", nil)
+	dead.Close() // only now: a node opened after it could get its port
 	warn := &bytes.Buffer{}
 	c := &client.Client{URLs: []string{deadURL, a.URL}, Token: "t", Warn: warn}
 	if _, err := c.Send(msg.Message{ID: msg.NewID(), From: "a/b", To: "all", Body: "one node left"}); err != nil {
