@@ -384,7 +384,7 @@ func fromPerson(prompt string) bool {
 	return p != "" && !machinePrompt.MatchString(p)
 }
 
-var machinePrompt = regexp.MustCompile(`^<(task-notification|side-sessions-event|ci-monitor-event|scheduled-task|cross-session-message|system-reminder)`)
+var machinePrompt = regexp.MustCompile(`^(Another Claude session sent a message:\s*)?<(task-notification|side-sessions-event|ci-monitor-event|scheduled-task|cross-session-message|system-reminder)`)
 
 // promptShare is what the prompt hook adds when messages are shown to working sessions: those whose moment is a
 // break, and what was shown already left out.

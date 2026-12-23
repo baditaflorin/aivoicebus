@@ -11,8 +11,9 @@ import (
 // Offers. A task sent to an audience (a machine, a tool on it, a selector, all) used to be shown to
 // every session there at once, and each one took it that another would do it: a week of the hub's
 // messages had a rollout task shown to 31 sessions and claimed after 19 hours. The nodes now offer
-// such a task to one session at a time (store/offer.go): a session that is listening first, then an
-// interactive one (titled, seen lately), then any live one. That session takes it with a claim, as
+// such a task to one session at a time (store/offer.go): a session that is listening first, then the
+// one the person has just written in, then an interactive one (titled, seen lately), then any live one;
+// never one whose labels say it does not take such a task (offerlabel.go). That session takes it with a claim, as
 // before, or passes it on at once with a decline; one that does neither within OfferWindow is passed
 // over, and the next is offered it. A task nobody took in EscalateAfter is told to the person.
 //
@@ -76,18 +77,26 @@ type OfferStep struct {
 }
 
 // OfferTier ranks session e for being offered task m at now, best first: 0 listening (it reads the
-// task within a second), 1 titled and seen within OfferActiveWithin (a person is working in it), 2
-// seen within OfferLiveWithin. -1: it is not offered the task.
+// task within a second), 1 the person wrote in it within OfferPromptedWithin, 2 titled and seen within
+// OfferActiveWithin (a person has it open), 3 seen within OfferLiveWithin, 4 a named-commands worker
+// and a sealed task that only it can tell is one for it. -1: it is not offered the task.
 func OfferTier(e RosterEntry, m Message, now time.Time) int {
+	takes, sure := e.Labels.TakesOffer(m)
 	switch {
+	case !takes:
+		return -1
+	case !sure && (e.Listening || now.Sub(e.Seen) <= OfferLiveWithin):
+		return 4
 	case e.Accepts(Message{ID: m.ID, Kind: KindTask, From: m.From, Thread: m.Thread}):
 		return 0
 	case now.Sub(e.Seen) > OfferLiveWithin:
 		return -1
-	case e.Title != "" && now.Sub(e.Seen) <= OfferActiveWithin:
+	case !e.Prompted.IsZero() && now.Sub(e.Prompted) <= OfferPromptedWithin:
 		return 1
+	case e.Title != "" && now.Sub(e.Seen) <= OfferActiveWithin:
+		return 2
 	}
-	return 2
+	return 3
 }
 
 // DeclineBody is the body of a decline with an optional reason.

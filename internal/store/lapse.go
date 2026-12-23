@@ -196,6 +196,9 @@ func (s *Store) whyUntakenLocked(m msg.Message, expired bool, now time.Time) str
 		if n := s.liveForLocked(m, now); n > 0 {
 			return fmt.Sprintf("%d live session(s) it reaches have not read it yet", n)
 		}
+		if n := s.busyForLocked(m, now); n > 0 {
+			return fmt.Sprintf("%d live session(s) it reaches take no such task (label %s): send it to one by name", n, msg.OffersLabel)
+		}
 		return "no session it reaches has been heard from in the last " + msg.SpanWords(msg.OfferLiveWithin)
 	}
 	passed := ""
@@ -205,14 +208,26 @@ func (s *Store) whyUntakenLocked(m msg.Message, expired bool, now time.Time) str
 	return fmt.Sprintf("%d session(s) were shown it and none took it%s", shown, passed)
 }
 
-// liveForLocked counts the sessions task m reaches that were heard from lately.
+// liveForLocked counts the sessions task m can be offered to that were heard from lately.
 func (s *Store) liveForLocked(m msg.Message, now time.Time) int {
+	return s.countForLocked(m, now, func(e msg.RosterEntry) bool { return msg.OfferTier(e, m, now) >= 0 })
+}
+
+// busyForLocked counts the live sessions task m reaches whose labels say they do not take it.
+func (s *Store) busyForLocked(m msg.Message, now time.Time) int {
+	return s.countForLocked(m, now, func(e msg.RosterEntry) bool {
+		takes, _ := e.Labels.TakesOffer(m)
+		return !takes && now.Sub(e.Seen) <= msg.OfferLiveWithin
+	})
+}
+
+func (s *Store) countForLocked(m msg.Message, now time.Time, counts func(msg.RosterEntry) bool) int {
 	n := 0
 	for k, v := range s.seen {
 		if k == m.From || msg.IsHuman(k) || msg.IsProbe(k) || msg.IsSystemSender(k) || !msg.MatchesLabeled(m.To, k, v.labels) {
 			continue
 		}
-		if e, ok := s.entryLocked(k, now); ok && msg.OfferTier(e, m, now) >= 0 {
+		if e, ok := s.entryLocked(k, now); ok && counts(e) {
 			n++
 		}
 	}

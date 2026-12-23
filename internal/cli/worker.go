@@ -151,7 +151,10 @@ func workerCmd(args []string, s Streams) error {
 		return err
 	}
 	c.Title = "aivoicebus worker"
-	c.Labels = identity.Labels("") // tasks routed by selector (@tool=codex...) reach it too
+	c.Labels = identity.Labels("")       // tasks routed by selector (@tool=codex...) reach it too
+	if runSet != nil && len(argv) == 0 { // named commands only: the nodes offer it nothing else
+		c.Labels = c.Labels.WithOffers(msg.OffersRun)
+	}
 	if c.Lane = identity.TestOptIn(); c.Lane {
 		fmt.Fprintln(s.Err, "[aivoicebus] test lane on: test messages reach this worker, and a test task is answered by a built-in step, never by its command.")
 	}

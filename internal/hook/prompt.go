@@ -92,6 +92,7 @@ func promptCheck(args []string, stdin io.Reader, out io.Writer, deadline, every 
 	c.Labels = identity.Labels(in.CWD)
 	c.Title = sessionTitle(in, me, 256<<10)
 	note.ask(c)
+	c.Prompted = fromPerson(in.Prompt) // the person is writing here: this session is offered a machine's task first
 	ms, err := c.Inbox(me, false)
 	if line := note.answered(err); line != "" {
 		fmt.Fprintln(out, line)
