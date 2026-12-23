@@ -221,3 +221,16 @@ func TestCompactIsAboutHalfOfTheFullViewOnTheSample(t *testing.T) {
 		t.Errorf("bodies %d, full %d, compact %d", bodies, full, compact)
 	}
 }
+
+// One to this session alone is there to be read: whole up to DirectWhole, and then nothing is left to open.
+func TestCompactShowsAMessageToOneSessionWhole(t *testing.T) {
+	withSampleClock(t)
+	m := msg.Message{ID: "00aa11bb22", From: "a/b", To: "c/d.e1f2", Body: strings.Repeat("é", DirectWhole), At: sampleNow}
+	if got := compactOf([]msg.Message{m}); !strings.HasSuffix(got, "  "+m.Body+"\n") || strings.Contains(got, "read:") {
+		t.Errorf("%d runes are shown whole, with no pointer:\n%s", DirectWhole, got)
+	}
+	m.Body += "é"
+	if got := compactOf([]msg.Message{m}); !strings.Contains(got, "…\nread: aivoicebus thread ID; whole bodies: ") {
+		t.Errorf("a longer one ends in an ellipsis, and the pointer follows:\n%s", got)
+	}
+}

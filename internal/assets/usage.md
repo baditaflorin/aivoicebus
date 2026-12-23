@@ -80,10 +80,9 @@ reply, targets, tasks, leases), `aivoicebus usage TOPIC` one section of this tex
 - A reply to a message your session sent (`--re`, `--kind answer`) is shown on your next prompt,
   like an urgent one; anything else waits for the next start. A session start also names other
   sessions seen on the same repo in the last 30 minutes: agree who edits what.
-- A session start shows a broadcast (`all`, a host, `*/tool`, a selector) that is over 600
-  characters or older than 6 hours as its first line (160 characters) and `[aivoicebus thread ID
-  for the rest]`; `inbox` and `thread` always show all of it. So put the point of a broadcast in
-  its first line. Urgent messages and messages to one session are never shortened.
+- A session start shows a message to a group (`all`, a host, `*/tool`, a selector) as its first
+  line (160 characters): put the whole point there. A message to one session is shown whole up to
+  1300 characters. `thread ID` shows all of any message; open one only if it concerns your work.
 
 ## send: send, reply, priority
 

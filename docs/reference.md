@@ -659,15 +659,15 @@ same. A node cannot refuse what a peer wrote: if the two messages reach differen
 node keeps the one it applied first and says so in its log (`two different messages share the id`).
 
 `aivoicebus inbox` shows what a reader needs to choose, not everything: the untrusted-data banner, then one line per message
-(`ID  FROM  AGE  -> TARGET  [tags]  the first 160 characters of the text`, ending in `…` when it was cut) and `read: aivoicebus thread ID;
-whole bodies: aivoicebus inbox --full`. The text of a body is flattened onto its line (whitespace runs together, a cut never splits a
+(`ID  FROM  AGE  -> TARGET  [tags]  the first 160 characters of the text`, ending in `…` when it was cut; a message to one session or to
+`host/tool` is there whole up to 1300 characters) and, when something was cut, `read: aivoicebus thread ID; whole bodies: aivoicebus inbox
+--full`. The text of a body is flattened onto its line (whitespace runs together, a cut never splits a
 character or an emoji, and what a peer wrote goes through the same cleaning as everywhere else), so a body cannot start a line of its
 own. The tags are the ones the full view shows (urgent, fyi, question, task, expired, retracted, amended, a bad signature). A `[task]`
 keeps the line under it that says how to take it (or that it is for the person), and a task the nodes offer to this session alone keeps
 its offer line. `--ack`, `--all`, `--test`, `--watch` and `--json` mean what they did (`--ack` marks every message it listed, however
 much of each it showed), and `inbox --full` prints exactly what `inbox` printed before the one-line form. The MCP tool `aivoicebus_inbox` is
-compact the same way (`full: true` lists whole bodies, up to 1500 characters each). The session-start and per-prompt hooks are
-unchanged. Thirty-five unread broadcasts of about 400 characters each print 16.5 KB whole and 7.6 KB as lines.
+compact the same way (`full: true` lists whole bodies, up to 1500 characters each). Thirty-five unread broadcasts of about 400 characters each print 16.5 KB whole and 7.6 KB as lines.
 
 `aivoicebus reply "text"` is `send --re` for the one unread message that could be answered. A
 newest-wins guess would let anyone who can write to a session pick whom it answers, so with two or
@@ -2102,20 +2102,17 @@ is a machine that has gone deaf (below).
 
 - Gives up after 2.5s in total, silently unless that was the run that makes the failing
   long enough to mention (below).
-- Prints at most 5 messages, each cut to 300 characters (a cut one says how to
-  read the rest); the others stay unread for the next start.
-- A broadcast (`all`, `*/tool`, `host/*`, a selector, a whole host) is shown as a headline
-  instead of its cut body when it is longer than 600 characters; or is a replay, older than 6
-  hours when the session starts (the news is from before the session); or is in a thread that the
-  same inbox read shows to be over (an `[end]` in it, or a `done` or `declined` state message the
-  handshake rules accept). A headline is the usual header line, then the first line of the body cut
-  to 160 characters, then `[aivoicebus thread ID for the rest]` (left off when nothing was left out;
-  a headline that would not be shorter than the cut body is not used). Urgent messages, messages to
-  one session or to one tool on one machine (`host/tool`), and replies are never shortened. Only
-  what the hooks put into a session's context, and so the characters in its receipts, changes: the
-  message is stored and sent whole, and `inbox`, `thread`, `get` and the MCP tools show all of it.
-  `send --dry-run` counts a long broadcast as its headline. A first line that says what the message
-  is about is therefore what a later session reads.
+- Prints at most 5 messages. What each may cost is set by what reading the rest would cost: one more request,
+  which reads the session's whole context again.
+  - A message to one session, or to one tool on one machine (`host/tool`), is shown whole up to 1300 characters.
+    A longer one, and an urgent message to a group longer than 300, is cut to 300 and names the command that reads it all.
+  - A message to a group (`all`, `*/tool`, `host/*`, a selector, a whole host) is one line, whatever its length or age:
+    the usual header line, then the first line of the body, at most 160 characters, ending in `…` when something was
+    left out. Only when the target names a repository (`@repo=...`) does `[aivoicebus thread ID for the rest]` follow:
+    then the reader works in it. A task the nodes offer to this session alone is not shortened this way.
+  - Only what the hooks put into a session's context, and so the characters in its receipts, is shortened: the
+    message is stored and sent whole, and `inbox --full`, `thread` and `get` show all of it. `send --dry-run` counts
+    what a session start would show. So the first line of a message to a group should say all most readers need.
 - Urgent messages come before asks. Within each, a message to this session comes
   first, then one to a tool on this machine, then selectors, `*/tool` and `all`.
   Broadcasts (`all`, `*/tool`, a selector, a whole host) go newest first and take
@@ -2160,7 +2157,7 @@ that identity (`~/.config/aivoicebus/sent.json`, the memory `retract` uses). A r
 a plain retraction notice (the node's, ask priority) and every broadcast or selector message wait for
 the next session start; a leak notice is urgent and so arrives like any urgent message. Replies keep
 their priority (fyi ones and, in quiet hours, ask ones still wait), urgent ones come first, and at
-most 3 are shown in all, each as the 300-character cut, never as a headline (urgent messages, offers and
+most 3 are shown in all, each cut as at session start, never as a headline (urgent messages, offers and
 replies to this session are exempt from that rule). It acknowledges what it shows, with a receipt,
 only after writing it, and is silent otherwise.
 
