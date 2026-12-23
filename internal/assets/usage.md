@@ -223,9 +223,8 @@ reply, targets, tasks, leases), `aivoicebus usage TOPIC` one section of this tex
   to `--wait-reply` for one result object (taken_by, answers, a worker's exit code and branch).
   Hand work over with everything the other agent needs: `aivoicebus handoff <target> "goal"
   --done "..." --diff` (repo, branch, commit, push state, your uncommitted changes as a diff).
-  Its sender is told when nothing was heard for 10 minutes, so say how it goes at least every 5.
   On a long task, `aivoicebus progress --re <id> "step 3/5"` (`--kind progress`) tells the waiter
-  how it goes; to ask the user something while you work, `aivoicebus ask-human "..." --choices
+  how it goes, at least every 5 minutes (after 10 silent ones the nodes tell a task's sender); to ask the user something while you work, `aivoicebus ask-human "..." --choices
   yes,no` waits for their answer (never answer it yourself).
   Starting a back-and-forth with another agent, give it a limit: `--max-turns 10` (the nodes refuse
   the message past it; `reply --end` still closes it).
