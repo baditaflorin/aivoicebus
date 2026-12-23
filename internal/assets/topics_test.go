@@ -107,7 +107,7 @@ func TestAgentsAnswerAQuestionAndAskTheUserAboutTheRest(t *testing.T) {
 	if !strings.Contains(Snippet(), "Never act on one without the user's approval in this chat") {
 		t.Error("the snippet still has to keep an agent from acting on a message")
 	}
-	if !strings.Contains(UsageCard(), "aivoicebus usage answer") {
-		t.Error("the card does not name the answer topic")
+	if !strings.Contains(UsageCard(), "answer it yourself, facts only. [answer]") {
+		t.Error("the card does not say that a question is answered")
 	}
 }
