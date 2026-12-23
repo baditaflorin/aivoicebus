@@ -36,11 +36,14 @@ type Options struct {
 // Item is a question as the page sees it.
 type Item struct {
 	person.Question
-	State string    `json:"state"`         // waiting, sent, delivered, refused or closed
+	State string    `json:"state"`         // waiting, sent, or one of person.Outcome
 	Why   string    `json:"why,omitempty"` // of a refusal
 	From  string    `json:"from"`          // the hook's inbox
 	Sent  time.Time `json:"sent"`          // when an answer went out
 	Done  time.Time `json:"ended"`         // when it was over
+	// Idle is a question its session ended a turn with: nobody waits, no hold is needed, and an answer wakes the session.
+	Idle   bool `json:"idle,omitempty"`
+	Asleep bool `json:"asleep,omitempty"` // the session's agent does not run now
 }
 
 // The states of an Item that are not an Outcome's.
@@ -53,6 +56,8 @@ const (
 	keepDone = 10 * time.Minute // a finished question stays on the page, so its outcome is seen
 	silent   = 30 * time.Second // an answer nobody confirmed by then can be given again
 	maxItems = 200
+	maxIdle  = 400             // questions of turns that are over, on all machines
+	waking   = 7 * time.Minute // longer than a machine gives a woken session to ask again (hook.EndedAskAgain)
 	maxBody  = 64 << 10
 )
 
@@ -165,7 +170,7 @@ func (r *Relay) letGo() []parcel {
 	r.s.Hold = person.SignIn{}
 	var out []parcel
 	for _, it := range r.s.Items {
-		if it.Done.IsZero() && it.State != Sent {
+		if it.Done.IsZero() && it.State != Sent && !it.Idle {
 			it.State, it.Done = person.Closed, time.Now()
 			out = append(out, parcel{it.From, person.WireRelease, struct{}{}})
 		}
@@ -186,6 +191,9 @@ func (r *Relay) turn(now time.Time) {
 	for id, it := range r.s.Items {
 		if it.State == Sent && now.Sub(it.Sent) > silent {
 			it.State, it.Why = person.Refused, "The computer did not confirm it. Try again, or answer it there."
+		}
+		if it.State == person.Waking && now.Sub(it.Sent) > waking {
+			it.State, it.Why = person.Refused, "The computer went silent after it woke the session. Look at the session there."
 		}
 		if it.Done.IsZero() && now.Sub(it.At) > person.HoldTTL+time.Hour {
 			it.State, it.Done = person.Closed, now // its machine is gone
@@ -231,12 +239,30 @@ func (r *Relay) take(m msg.Message, now time.Time) []parcel {
 		}
 		ps := r.held(m.From, now)
 		if ps[0].kind == person.WireSignIn && r.s.Items[q.ID] == nil {
-			if len(r.s.Items) >= maxItems {
+			if r.count(false) >= maxItems {
 				return []parcel{{m.From, person.WireRelease, struct{}{}}}
 			}
 			r.s.Items[q.ID] = &Item{Question: q, State: Waiting, From: m.From}
 		}
 		return ps
+	case person.WireEnded:
+		var e person.Ended
+		var asks []person.Ask
+		if person.Unwire(m.Body, &e) != nil || json.Unmarshal([]byte(e.Asked), &asks) != nil || e.ID == "" || e.Machine != msg.HostOf(m.From) ||
+			now.Sub(e.At) > person.HoldTTL {
+			return nil
+		}
+		switch it := r.s.Items[e.ID]; {
+		case it == nil && r.count(true) < maxIdle:
+			r.s.Items[e.ID] = &Item{Question: e.Question, State: Waiting, From: m.From, Idle: true, Asleep: e.Asleep}
+		case it != nil && it.Idle && it.From == m.From:
+			it.Asleep = e.Asleep
+		default:
+			return nil
+		}
+		if r.s.Hold.Exp > now.Unix() {
+			return []parcel{{m.From, person.WireSignIn, r.s.Hold}} // the person may answer any moment
+		}
 	case person.WireHeld:
 		var h person.Held
 		if person.Unwire(m.Body, &h) != nil {
@@ -251,8 +277,20 @@ func (r *Relay) take(m msg.Message, now time.Time) []parcel {
 		if person.Unwire(m.Body, &o) != nil {
 			return nil
 		}
+		if o.ID != "" {
+			if it := r.s.Items[o.ID]; it != nil && it.Idle && it.From == m.From && it.Done.IsZero() {
+				it.State, it.Why = o.State, o.Why
+				switch o.State {
+				case person.Delivered, person.Closed:
+					it.Done = now
+				case person.Waking:
+					it.Sent = now
+				}
+			}
+			return nil
+		}
 		for _, it := range r.s.Items {
-			if it.From != m.From || it.State == person.Delivered {
+			if it.Idle || it.From != m.From || it.State == person.Delivered {
 				continue
 			}
 			switch {
@@ -266,6 +304,16 @@ func (r *Relay) take(m msg.Message, now time.Time) []parcel {
 		}
 	}
 	return nil
+}
+
+// count is how many questions are here, of turns that are over or of agents that wait. The caller holds the lock.
+func (r *Relay) count(idle bool) (n int) {
+	for _, it := range r.s.Items {
+		if it.Idle == idle {
+			n++
+		}
+	}
+	return n
 }
 
 func reply(w http.ResponseWriter, code int, v any) {
@@ -316,8 +364,10 @@ func (r *Relay) Handler() http.Handler {
 		}
 		r.s.SignIns[s.Nonce], r.s.Hold = &seen{Hold: s.Hold}, s
 		var ps []parcel
+		told := map[string]bool{}      // the questions of turns that are over share one inbox a machine
 		for _, it := range r.s.Items { // what waits already now waits for as long as this says
-			if it.Done.IsZero() {
+			if it.Done.IsZero() && !told[it.From] {
+				told[it.From] = true
 				ps = append(ps, parcel{it.From, person.WireSignIn, s})
 			}
 		}
@@ -343,6 +393,9 @@ func (r *Relay) Handler() http.Handler {
 		}
 		it.State, it.Done = person.Closed, time.Now()
 		r.save()
+		if it.Idle {
+			return nil, 0, "" // nobody waits
+		}
 		return []parcel{{it.From, person.WireRelease, struct{}{}}}, 0, ""
 	})
 	post("/answer", func(d *json.Decoder) ([]parcel, int, string) {
@@ -353,7 +406,7 @@ func (r *Relay) Handler() http.Handler {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		it := r.s.Items[a.Question]
-		if it == nil || !it.Done.IsZero() || it.State == Sent {
+		if it == nil || !it.Done.IsZero() || it.State != Waiting && it.State != person.Refused {
 			return nil, http.StatusConflict, "That question no longer waits here."
 		}
 		it.State, it.Why, it.Sent = Sent, "", time.Now()
@@ -369,22 +422,31 @@ func (r *Relay) list(w http.ResponseWriter) {
 		State string `json:"state"`
 		Why   string `json:"why,omitempty"`
 		Over  bool   `json:"over"` // it no longer waits
+
+		Asleep bool `json:"asleep,omitempty"` // of an ended one: its session is paused, an answer is kept until it runs
 	}
 	now := time.Now()
 	r.mu.Lock()
 	out := struct {
 		Questions []item `json:"questions"`
+		Ended     []item `json:"ended"`      // of turns that are over: nobody waits, an answer wakes the session
 		Until     int64  `json:"held_until"` // unix seconds; 0: questions are not kept here
 		Now       int64  `json:"now"`
 		Trouble   string `json:"trouble,omitempty"`
-	}{Questions: []item{}, Now: now.UnixMilli(), Trouble: r.trouble}
+	}{Questions: []item{}, Ended: []item{}, Now: now.UnixMilli(), Trouble: r.trouble}
 	if r.s.Hold.Hold > now.Unix() {
 		out.Until = r.s.Hold.Hold
 	}
 	for _, it := range r.s.Items {
-		out.Questions = append(out.Questions, item{it.Question, it.State, it.Why, !it.Done.IsZero()})
+		l := &out.Questions
+		if it.Idle {
+			l = &out.Ended
+		}
+		*l = append(*l, item{it.Question, it.State, it.Why, !it.Done.IsZero(), it.Asleep})
 	}
 	r.mu.Unlock()
-	sort.Slice(out.Questions, func(i, j int) bool { return out.Questions[i].At.Before(out.Questions[j].At) })
+	for _, l := range [][]item{out.Questions, out.Ended} {
+		sort.Slice(l, func(i, j int) bool { return l[i].At.Before(l[j].At) || l[i].At.Equal(l[j].At) && l[i].ID < l[j].ID })
+	}
 	reply(w, http.StatusOK, out)
 }

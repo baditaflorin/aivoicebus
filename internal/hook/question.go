@@ -363,7 +363,11 @@ func RunQuestion(ctx context.Context, args []string, stdin io.Reader, out io.Wri
 		Input json.RawMessage `json:"tool_input"`
 	}
 	b, err := io.ReadAll(io.LimitReader(stdin, 4<<20))
-	if err != nil || json.Unmarshal(b, &in) != nil || in.Event != "PreToolUse" || in.SessionID == "" || os.Getenv("AIVOICEBUS_OFF") != "" {
+	if err == nil && json.Unmarshal(b, &in) == nil && (in.Event == "Stop" || in.Event == "SessionStart") {
+		RunEnded(args, b)
+		return
+	}
+	if err != nil || in.Event != "PreToolUse" || in.SessionID == "" || os.Getenv("AIVOICEBUS_OFF") != "" {
 		return
 	}
 	if ks, err := person.Passkeys(); err != nil || len(ks) == 0 {
@@ -378,10 +382,7 @@ func RunQuestion(ctx context.Context, args []string, stdin io.Reader, out io.Wri
 		return
 	}
 	c.Warn, c.Silent = io.Discard, true
-	page := os.Getenv("AIVOICEBUS_ANSWERS")
-	if page == "" {
-		page = person.PageDefault
-	}
+	page := answersPage()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go func() { // the agent that started this hook is gone: nobody is left to answer
@@ -408,16 +409,18 @@ func RunQuestion(ctx context.Context, args []string, stdin io.Reader, out io.Wri
 		}
 		var each []json.RawMessage
 		_ = json.Unmarshal(tool.Questions, &each) // it is a list: claudeAsks read it
-		for _, one := range each {
-			if AskedInTheApp(words(one)) {
-				return
-			}
-		}
-		q, err := NewQuestion(in.SessionID, toolArg(args), sessionTitle(in.hookInput, identity.Me(), 1<<20), asks)
-		if err != nil {
+		forTheApp := slices.ContainsFunc(each, func(one json.RawMessage) bool { return AskedInTheApp(words(one)) })
+		answers, ok := takeEnded(in.SessionID, asks, forTheApp)
+		if forTheApp {
 			return
 		}
-		answers, ok := AwaitAnswer(ctx, c, page, q)
+		if !ok {
+			q, err := NewQuestion(in.SessionID, toolArg(args), sessionTitle(in.hookInput, identity.Me(), 1<<20), asks)
+			if err != nil {
+				return
+			}
+			answers, ok = AwaitAnswer(ctx, c, page, q)
+		}
 		_ = editRedirects(func(rs map[string]redirect) {
 			if r, was := rs[in.SessionID]; was {
 				if r.Asked = true; ok {
@@ -441,6 +444,7 @@ func RunQuestion(ctx context.Context, args []string, stdin io.Reader, out io.Wri
 	case strings.HasSuffix(in.Tool, "__wrap_up"):
 		ask, ok := endingQuestion(in.Input)
 		if !ok || !mayRedirect(in.SessionID, ask) || !HoldIsOn(ctx, c, page, msg.HostOf(identity.Me())) || !noteRedirect(in.SessionID, ask) {
+			noteClosing(in.SessionID, in.Input) // the turn ends with it: the Stop hook offers it
 			return
 		}
 		decision["permissionDecision"] = "deny"
