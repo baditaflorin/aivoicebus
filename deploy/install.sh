@@ -43,6 +43,10 @@
 # has run (it leaves ~/.config/aivoicebus/shared-token-retired), the nodes get NO shared token:
 # their file is the replication token and the machine tokens, and ~/.config/aivoicebus/token here
 # is this machine's own machine token, used only to check on the nodes.
+# A node's token file is written from what THIS machine keeps. Before writing any (and in a dry run)
+# every node is asked whether it holds a machine token that would be dropped or replaced; if one does,
+# nothing is changed. AIVOICEBUS_DROP_TOKENS="NAME ..." allows exactly those names. It is not
+# covered by AIVOICEBUS_FORCE_TOKEN.
 # A node that cannot be reached is skipped with a message and the script ends with status 3, so a
 # caller (rotate-token.sh, machine-token.sh) never mistakes "skipped" for "done".
 # Idempotent: re-running upgrades the binary/unit and restarts one node at a time,
@@ -107,6 +111,36 @@ check_tokens() {
   return 0
 }
 
+# check_keeps: no node holds a machine token that the file written from here would drop or replace,
+# unless that is asked for (a revoke under way, or a name in AIVOICEBUS_DROP_TOKENS). A node's token
+# file is rewritten from what this machine keeps, so a machine that is behind (a token made or
+# replaced from another admin's machine) would lock those machines out without a word. Every node is
+# asked, not only the ones being written: the token set is the mesh's. An unreachable node cannot
+# be asked, and is not written either.
+check_keeps() {
+  local n name alias all out who why f allowed lost=""
+  all=$(node_tokens) || return 1
+  allowed=" ${AIVOICEBUS_DROP_TOKENS:-} "; allowed=${allowed//,/ }
+  for f in "$MACHINE_DIR"/.revoke-pending-*; do
+    if [ -e "$f" ]; then allowed="$allowed${f##*/.revoke-pending-} "; fi
+  done
+  for n in "${NODES[@]}"; do IFS=: read -r name alias _ <<<"$n"
+    if ! ssh_ok "$alias"; then echo "could not check which tokens $name holds (no ssh to it)" >&2; continue; fi
+    if ! out=$(printf '%s\n' "$all" | ssh -o BatchMode=yes -o ConnectTimeout=10 "$alias" "$(lost_tokens_cmd)"); then
+      echo "could not check which tokens $name holds. Nothing was changed." >&2; return 1
+    fi
+    while read -r who why; do
+      [ -n "$who" ] || continue
+      case "$allowed" in *" $who "*) continue ;; esac
+      lost="$lost  $name: $who ($why)"$'\n'
+    done <<<"$out"
+  done
+  [ -n "$lost" ] || return 0
+  printf 'Refusing to write the token files: nodes hold tokens that this machine would drop or replace, which locks those machines out. Nothing was changed.\n%s' "$lost" >&2
+  echo "'missing': $MACHINE_DIR has no file for that name. 'different': its file here is not the token the node holds. Put the current token there (from the machine it was made on), or, to drop or replace it on purpose, name it: AIVOICEBUS_DROP_TOKENS=\"NAME ...\"" >&2
+  return 1
+}
+
 # Validate caller input before --gen-token or any other credential/unit write.
 RETENTION_SET=${AIVOICEBUS_NODE_LEASE_RETENTION_ARGS+x}
 RETENTION_ARGS=${AIVOICEBUS_NODE_LEASE_RETENTION_ARGS:-}
@@ -154,6 +188,9 @@ peers_for() { # all nodes except $1
     [ "$name" = "$1" ] || out="$out,http://$ip:$PORT"
   done; echo "${out#,}"
 }
+
+# Before anything is built or written, a dry run too: would this run lock a machine out?
+if [ "$PEERS_ONLY" = 0 ] || [ "$TOKENS_ONLY" = 1 ]; then check_keeps || exit 1; fi
 
 BIN=""
 if [ "$TOKENS_ONLY" = 1 ]; then
