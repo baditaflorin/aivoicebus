@@ -95,6 +95,11 @@ func TestThePersonWritesOnThePage(t *testing.T) {
 	if r, code := say(t, s, "POST", in); code != 409 && code != 200 { // the node may know it as the same posting; it is no second one
 		t.Error(code, r.Error)
 	}
+	moved := in // the same signature under another id: the page does not call that sent
+	moved.ID, moved.Thread = "aaaaaaaaaa", "aaaaaaaaaa"
+	if r, code := say(t, s, "POST", moved); code != 409 {
+		t.Error(code, r.Error)
+	}
 	if ms, _ := c.Peek("air/claude.a1b2"); len(ms) != 1 {
 		t.Errorf("%d messages", len(ms))
 	}

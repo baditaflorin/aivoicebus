@@ -28,6 +28,8 @@ const (
 	sayRecent  = 7 * 24 * time.Hour // a session not heard from for longer is not offered
 	sayLate    = 2 * time.Minute    // between the touch and the request, clocks included
 	sayMaxText = msg.MaxBody - person.PageMarkMax - 1
+
+	sentAlready = "This message was sent already."
 )
 
 // NewSender takes the Nodes, Token and Key of o; Me defaults to "hub/human", so a reply reaches the person's own
@@ -77,9 +79,14 @@ func (s *Sender) Handler() http.Handler {
 			bad(w, code, why)
 			return
 		}
-		if _, err := s.c.SendOnce(m); err != nil {
+		out, err := s.c.SendOnce(m)
+		if err != nil {
 			code, why := refusal(err)
 			bad(w, code, why)
+			return
+		}
+		if out.ID != m.ID { // the nodes drop a body they just took, and name the message that has it
+			bad(w, http.StatusConflict, sentAlready)
 			return
 		}
 		reply(w, http.StatusOK, map[string]string{"id": m.ID, "thread": m.Thread, "to": m.To})
@@ -155,7 +162,7 @@ func refusal(err error) (int, string) {
 	if errors.As(err, &se) {
 		switch se.Refused() {
 		case msg.RefusedIDTaken:
-			return http.StatusConflict, "This message was sent already."
+			return http.StatusConflict, sentAlready
 		case msg.RefusedSecret:
 			return http.StatusUnprocessableEntity, "It looks like it holds a password or a key. Take it out; nothing was sent."
 		case msg.RefusedRateSender, msg.RefusedRateMachine, msg.RefusedRatePair:
