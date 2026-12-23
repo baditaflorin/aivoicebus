@@ -21,7 +21,10 @@ an answer only when all of this holds against its own records:
 - the answer is by that sign-in's key, for this machine, this session and the question that waits now, with the words it asked;
 - neither has expired, and the nonce was never used here.
 
-A refused answer is told to the page with its reason, and the question stays open. `[person v1 ...]`, the fingerprint mark of
+A refused answer is told to the page with its reason, and the question stays open. A machine that does not know the passkey says that too
+(`unknown`, with nothing of the question), and one that has the hook but no passkey says so at most once an hour, so that the page can name
+it. The page's server remembers the public keys made for the page, to show how a machine enrols one. That gives no trust: no machine
+takes a key from there, and enrolling is still the person's own command on that machine. `[person v1 ...]`, the fingerprint mark of
 `aivoicebus say`, is something else and unchanged ([person-mark.md](person-mark.md)).
 
 ## What it does not prove

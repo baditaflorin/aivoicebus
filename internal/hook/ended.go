@@ -210,6 +210,9 @@ func RunEnded(args []string, raw []byte) {
 	case in.Event == "Stop":
 		ask, ok := closingQuestion(in.SessionID, in.Last)
 		if ks, err := person.Passkeys(); err != nil || len(ks) == 0 {
+			if ok && err == nil {
+				tellNoPasskey()
+			}
 			ok = false // no page may answer here
 		}
 		if ok {
@@ -515,9 +518,11 @@ func (l *listener) turn(now time.Time) bool {
 			case person.WireSignIn:
 				var s person.SignIn
 				if person.Unwire(m.Body, &s) == nil {
-					if _, err := person.JudgeSignIn(s, now); err == nil {
+					_, err := person.JudgeSignIn(s, now)
+					if err == nil {
 						l.fast = time.Unix(s.Exp, 0)
 					}
+					l.b.unknown(m, err)
 				}
 			case person.WireAnswer:
 				l.answer(m, open, now)

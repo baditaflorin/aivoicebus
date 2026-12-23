@@ -138,6 +138,53 @@ func (b mailbox) read() ([]msg.Message, error) {
 	return out, err
 }
 
+// unknown tells the page when err is that the passkey behind the sign-in in m is not enrolled here.
+func (b mailbox) unknown(m msg.Message, err error) {
+	var s person.SignIn
+	if errors.Is(err, person.ErrUnknownPasskey) && person.Unwire(m.Body, &s) == nil {
+		_ = b.tell(m.ID, person.WireUnknown, person.Unknown{Nonce: s.Nonce})
+	}
+}
+
+const noPasskeyFile = "person-passkeys-none" // when the page was last told that none is enrolled here
+
+// tellNoPasskey tells the page, at most once an hour, that this machine has the hook and no passkey.
+func tellNoPasskey() {
+	due := false
+	if config.UpdateSmall(noPasskeyFile, func(old string) (string, error) {
+		at, err := time.Parse(time.RFC3339, strings.TrimSpace(old))
+		if due = err != nil || time.Since(at) > time.Hour || time.Until(at) > time.Hour; !due {
+			return old, nil
+		}
+		return time.Now().UTC().Format(time.RFC3339) + "\n", nil
+	}) != nil || !due {
+		return
+	}
+	TellUnknown(person.Unknown{None: true})
+}
+
+// TellUnknown tells the page u. Somebody waits for the caller, so it takes 2 seconds at most and reports no failure.
+func TellUnknown(u person.Unknown) {
+	c, err := client.FromEnv()
+	if err != nil {
+		return
+	}
+	c.Warn, c.Silent = io.Discard, true
+	q, err := NewQuestion("", "", "", nil)
+	if err != nil {
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = newMailbox(c, answersPage(), q.Machine, q.ID).tell("", person.WireUnknown, u)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+	}
+}
+
 // hold is until when m asks this machine to keep its questions, and the page it was signed on.
 func hold(m msg.Message) (until time.Time, page string, err error) {
 	var s person.SignIn
@@ -162,6 +209,7 @@ func HoldIsOn(ctx context.Context, c *client.Client, page, machine string) bool 
 		for _, m := range ms {
 			if person.WireKind(m.Body) == person.WireSignIn {
 				_, _, err := hold(m)
+				b.unknown(m, err)
 				return err == nil
 			}
 			return false
@@ -202,6 +250,7 @@ func AwaitAnswer(ctx context.Context, c *client.Client, page string, q person.Qu
 			case person.WireSignIn:
 				t, o, err := hold(m)
 				if err != nil {
+					b.unknown(m, err)
 					_ = b.tell(m.ID, person.WireOutcome, person.Outcome{State: person.Refused, Why: err.Error()})
 					continue
 				}
@@ -377,12 +426,17 @@ func RunQuestion(ctx context.Context, args []string, stdin io.Reader, out io.Wri
 	if err != nil || in.Event != "PreToolUse" || in.SessionID == "" || os.Getenv("AIVOICEBUS_OFF") != "" {
 		return
 	}
-	if ks, err := person.Passkeys(); err != nil || len(ks) == 0 {
+	ks, err := person.Passkeys()
+	if err != nil || len(ks) == 0 && in.Tool != "AskUserQuestion" {
 		return // no page may answer here
 	}
 	if os.Getenv("AIVOICEBUS_ME") == "" && os.Getenv("AIVOICEBUS_AGENT") == "" {
 		os.Setenv("AIVOICEBUS_AGENT", sessionAgent(toolArg(args), in.SessionID))
 		os.Setenv("AIVOICEBUS_AGENT_SRC", "hook")
+	}
+	if len(ks) == 0 {
+		tellNoPasskey()
+		return
 	}
 	c, err := client.FromEnv()
 	if err != nil {

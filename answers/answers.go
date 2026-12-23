@@ -6,11 +6,14 @@ package answers
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"os"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -59,6 +62,8 @@ const (
 	maxIdle  = 400             // questions of turns that are over, on all machines
 	waking   = 7 * time.Minute // longer than a machine gives a woken session to ask again (hook.EndedAskAgain)
 	maxBody  = 64 << 10
+	maxKeys  = 20
+	strange  = 24 * time.Hour // how long a machine's word that it does not know the person's passkey is shown
 )
 
 // Relay has the open questions and the hold that keeps them here.
@@ -80,6 +85,17 @@ type kept struct {
 	// SignIns are the nonces seen and when their hold ends; Ended is true once the person ended the hold. No browser
 	// that still has one of those switches it on again by itself.
 	SignIns map[string]*seen `json:"sign_ins"`
+	// Passkeys are the public keys the person's browsers made for this page, so that any browser can show how a machine
+	// enrols one. By is the one behind Hold, "" when it is none of them. Machines never take a key from here.
+	Passkeys []string `json:"passkeys,omitempty"`
+	By       string   `json:"by,omitempty"`
+	// Strangers are the machines that said they take no answers of the person who signed in.
+	Strangers map[string]stranger `json:"strangers,omitempty"`
+}
+
+type stranger struct {
+	At   time.Time `json:"at"`
+	None bool      `json:"none,omitempty"` // no passkey at all is enrolled there
 }
 
 type seen struct {
@@ -109,6 +125,9 @@ func New(o Options) *Relay {
 	if r.s.SignIns == nil {
 		r.s.SignIns = map[string]*seen{}
 	}
+	if r.s.Strangers == nil {
+		r.s.Strangers = map[string]stranger{}
+	}
 	return r
 }
 
@@ -127,6 +146,16 @@ func (r *Relay) save() {
 		return
 	}
 	r.saved = string(b)
+}
+
+// signer finds which of the known passkeys is behind the hold. The caller holds the lock.
+func (r *Relay) signer() {
+	r.s.By = ""
+	for _, k := range r.s.Passkeys {
+		if person.SignedBy(k, r.s.Hold) {
+			r.s.By = k
+		}
+	}
 }
 
 type parcel struct {
@@ -207,6 +236,11 @@ func (r *Relay) turn(now time.Time) {
 			delete(r.s.SignIns, n)
 		}
 	}
+	for m, x := range r.s.Strangers {
+		if now.Sub(x.At) > strange {
+			delete(r.s.Strangers, m)
+		}
+	}
 	r.save()
 	r.mu.Unlock()
 	ms, err := r.c.Peek(r.me)
@@ -229,7 +263,22 @@ func (r *Relay) take(m msg.Message, now time.Time) []parcel {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	defer r.save()
+	host := msg.HostOf(m.From)
 	switch person.WireKind(m.Body) {
+	case person.WireAsk, person.WireHeld, person.WireEnded:
+		delete(r.s.Strangers, host) // it says so again if it still does not know the passkey
+	}
+	switch person.WireKind(m.Body) {
+	case person.WireUnknown:
+		var u person.Unknown
+		if person.Unwire(m.Body, &u) != nil {
+			return nil
+		}
+		if u == (person.Unknown{}) {
+			delete(r.s.Strangers, host)
+		} else if (u.None || u.Nonce != "" && u.Nonce == r.s.Hold.Nonce) && len(r.s.Strangers) < maxItems {
+			r.s.Strangers[host] = stranger{At: now, None: u.None}
+		}
 	case person.WireAsk:
 		var q person.Question
 		var asks []person.Ask
@@ -331,7 +380,7 @@ func bad(w http.ResponseWriter, code int, why string) {
 	reply(w, code, map[string]string{"error": why})
 }
 
-// Handler serves GET / (the questions), and POST /signin, /unhold, /answer and /release. Whoever mounts it lets only
+// Handler serves GET / (the questions), and POST /signin, /passkey (a public key the browser made), /unhold, /answer and /release. Whoever mounts it lets only
 // the person's own web session in, and refuses requests from other sites.
 func (r *Relay) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -366,7 +415,15 @@ func (r *Relay) Handler() http.Handler {
 		if len(r.s.SignIns) >= maxItems {
 			return nil, http.StatusTooManyRequests, "Too many sign-ins in a few hours."
 		}
+		if s.Nonce != r.s.Hold.Nonce { // another passkey perhaps: the machines say again who does not know it
+			for m, x := range r.s.Strangers {
+				if !x.None {
+					delete(r.s.Strangers, m)
+				}
+			}
+		}
 		r.s.SignIns[s.Nonce], r.s.Hold = &seen{Hold: s.Hold}, s
+		r.signer()
 		var ps []parcel
 		told := map[string]bool{}      // the questions of turns that are over share one inbox a machine
 		for _, it := range r.s.Items { // what waits already now waits for as long as this says
@@ -377,6 +434,31 @@ func (r *Relay) Handler() http.Handler {
 		}
 		r.save()
 		return ps, 0, ""
+	})
+	post("/passkey", func(d *json.Decoder) ([]parcel, int, string) {
+		var b struct {
+			Public string `json:"public"`
+		}
+		if d.Decode(&b) != nil {
+			return nil, http.StatusBadRequest, "That is not a passkey's public key."
+		}
+		_, raw, err := person.ParsePublic(b.Public)
+		if err != nil {
+			return nil, http.StatusBadRequest, "That is not a passkey's public key."
+		}
+		k := base64.StdEncoding.EncodeToString(raw)
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if slices.Contains(r.s.Passkeys, k) {
+			return nil, 0, ""
+		}
+		if len(r.s.Passkeys) >= maxKeys {
+			return nil, http.StatusTooManyRequests, "Too many passkeys were made for this page."
+		}
+		r.s.Passkeys = append(r.s.Passkeys, k)
+		r.signer()
+		r.save()
+		return nil, 0, ""
 	})
 	post("/unhold", func(*json.Decoder) ([]parcel, int, string) {
 		r.mu.Lock()
@@ -429,6 +511,10 @@ func (r *Relay) list(w http.ResponseWriter) {
 
 		Asleep bool `json:"asleep,omitempty"` // of an ended one: its session is paused, an answer is kept until it runs
 	}
+	type unknown struct {
+		Machine string `json:"machine"`
+		None    bool   `json:"none,omitempty"`
+	}
 	now := time.Now()
 	r.mu.Lock()
 	out := struct {
@@ -437,9 +523,16 @@ func (r *Relay) list(w http.ResponseWriter) {
 		Until     int64  `json:"held_until"` // unix seconds; 0: questions are not kept here
 		Now       int64  `json:"now"`
 		Trouble   string `json:"trouble,omitempty"`
-	}{Questions: []item{}, Ended: []item{}, Now: now.UnixMilli(), Trouble: r.trouble}
+
+		Passkeys []string  `json:"passkeys"`          // public keys made for this page
+		Passkey  string    `json:"passkey,omitempty"` // the one of the sign-in that is on, when it is one of them
+		Unknown  []unknown `json:"unknown"`           // machines that take no answers of whoever signed in
+	}{Questions: []item{}, Ended: []item{}, Now: now.UnixMilli(), Trouble: r.trouble, Passkeys: append([]string{}, r.s.Passkeys...), Unknown: []unknown{}}
 	if r.s.Hold.Hold > now.Unix() {
-		out.Until = r.s.Hold.Hold
+		out.Until, out.Passkey = r.s.Hold.Hold, r.s.By
+	}
+	for _, m := range slices.Sorted(maps.Keys(r.s.Strangers)) {
+		out.Unknown = append(out.Unknown, unknown{m, r.s.Strangers[m].None})
 	}
 	for _, it := range r.s.Items {
 		l := &out.Questions

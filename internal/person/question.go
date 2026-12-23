@@ -24,6 +24,7 @@ const (
 	WireRelease = "release" // page to hook: ask in the app instead
 	WireOutcome = "outcome" // hook to page: Outcome
 	WireEnded   = "ended"   // listener to page: Ended
+	WireUnknown = "unknown" // hook or listener to page: Unknown
 )
 
 // Ask is one question with its options, as the page draws it.
@@ -60,6 +61,13 @@ type Held struct {
 type Ended struct {
 	Question
 	Asleep bool `json:"asleep,omitempty"` // its agent does not run now: an answer is kept until it does
+}
+
+// Unknown says that this machine takes no answers of the person who signed in, so that the page can tell them. It asks
+// for nothing and carries nothing of any question. The zero value takes it back: a passkey was enrolled.
+type Unknown struct {
+	Nonce string `json:"nonce,omitempty"` // of the sign-in whose passkey is not enrolled here
+	None  bool   `json:"none,omitempty"`  // no passkey at all is
 }
 
 // Outcome is what became of a question.

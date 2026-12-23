@@ -105,6 +105,20 @@ func JudgeSignIn(s SignIn, now time.Time) (string, error) {
 	return name, err
 }
 
+// ErrUnknownPasskey is a sign-in that is in order, by a passkey this machine has not enrolled.
+var ErrUnknownPasskey = errors.New("this computer does not know the passkey you signed in with")
+
+// SignedBy reports whether the passkey public signed s. It says nothing about whether s may be believed.
+func SignedBy(public string, s SignIn) bool {
+	pub, _, err := ParsePublic(public)
+	var c struct {
+		Challenge string `json:"challenge"`
+	}
+	cd := sha256.Sum256(s.ClientData)
+	return err == nil && json.Unmarshal(s.ClientData, &c) == nil && c.Challenge == base64.RawURLEncoding.EncodeToString(s.Challenge()) &&
+		Verify(pub, append(bytes.Clone(s.AuthData), cd[:]...), s.Sig)
+}
+
 // judgePasskey checks s against the passkeys enrolled on this machine, and that neither of its times is too far off.
 func judgePasskey(s SignIn, now time.Time) (string, error) {
 	if !validNonce(s.Nonce) {
@@ -119,7 +133,11 @@ func judgePasskey(s SignIn, now time.Time) (string, error) {
 	}
 	why := errors.New("no passkey is enrolled on this machine")
 	for _, k := range keys { // a page does not know which name its passkey has here, and there are few
-		if why = verifyAssertion(k, s.Challenge(), s.ClientData, s.AuthData, s.Sig); why == nil {
+		err := verifyAssertion(k, s.Challenge(), s.ClientData, s.AuthData, s.Sig)
+		if !errors.Is(why, ErrUnknownPasskey) { // it says more than what is wrong with a passkey of another page
+			why = err
+		}
+		if err == nil {
 			switch {
 			case time.Unix(s.Exp, 0).Sub(now) > SignInTTL+clockLeeway:
 				return "", fmt.Errorf("the sign-in claims to last longer than %s", SignInTTL)
@@ -219,7 +237,7 @@ func verifyAssertion(k Passkey, challenge, clientData, authData, sig []byte) err
 	case authData[32]&present == 0 || authData[32]&verified == 0:
 		return errors.New("it was made without the person's finger, face or passcode")
 	case !Verify(pub, append(bytes.Clone(authData), cd[:]...), sig):
-		return errors.New("the signature does not verify")
+		return ErrUnknownPasskey
 	}
 	return nil
 }
