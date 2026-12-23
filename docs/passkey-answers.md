@@ -22,7 +22,8 @@ an answer only when all of this holds against its own records:
 - neither has expired, and the nonce was never used here.
 
 A refused answer is told to the page with its reason, and the question stays open. `[person v1 ...]`, the fingerprint mark of
-`aivoicebus say`, is something else and unchanged ([person-mark.md](person-mark.md)).
+`aivoicebus say`, is something else and unchanged ([person-mark.md](person-mark.md)). The same passkey also signs messages the person writes on the page,
+one touch each ([person-messages.md](person-messages.md)).
 
 ## What it does not prove
 
@@ -87,7 +88,15 @@ agent's own way. None but Claude Code's is written or tested.
 ## Setting it up
 
 The page's server runs the `answers` relay under its own machine name (default identity `hub/answers`; `AIVOICEBUS_ANSWERS` names another)
-with that machine's own [machine token](operations.md). On each machine that runs agents the person enrols the page's passkey, in their own
+with that machine's own [machine token](operations.md), and signs what it sends with a machine key of its own (`Options.Key`), made
+once by the person where the page's secrets are kept:
+
+```sh
+openssl rand -base64 32      # 32 random bytes: the relay's machine key, a secret like its token
+```
+
+The key says which server sent a message, never that the person did. Each machine pins it at the first message it reads, so from then on an
+unsigned message under that name is held back: keep the key, and after replacing it run `aivoicebus keys forget HOST` on each machine. On each machine that runs agents the person enrols the page's passkey, in their own
 terminal. The command is refused in an agent's session and asks for the key's fingerprint:
 
 ```sh

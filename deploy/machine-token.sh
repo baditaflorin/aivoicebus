@@ -89,6 +89,9 @@ add)
     echo "dry run only (re-run with --apply)"; exit 0
   fi
   all_reachable || exit 1
+  # Asked before a token is made: a node holding one this machine does not keep (also one for HOST,
+  # made on another admin's machine) means the roll-out would be refused. See install.sh.
+  deploy/install.sh --tokens-only >/dev/null || exit 1
   if [ -e "$DIR/$HOST" ]; then
     echo "$HOST already has a token; giving it to every node again"
   else
@@ -109,6 +112,8 @@ revoke)
   all_reachable || exit 1
   if [ -e "$DIR/.revoke-pending-$HOST" ] && [ ! -e "$DIR/$HOST" ]; then mv "$DIR/.revoke-pending-$HOST" "$DIR/$HOST"; fi # finish an interrupted revoke
   [ -e "$DIR/$HOST" ] || { echo "$HOST has no machine token" >&2; exit 1; }
+  # Asked before the file is renamed: HOST's token is the one meant to go, any other loss is not.
+  AIVOICEBUS_DROP_TOKENS="${AIVOICEBUS_DROP_TOKENS:-} $HOST" deploy/install.sh --tokens-only >/dev/null || exit 1
   mv "$DIR/$HOST" "$DIR/.revoke-pending-$HOST"   # hidden from install.sh's glob while the nodes are updated
   rc=0; roll_out past-left || rc=$?
   # what each node now does with the token is what counts, whatever was or was not written to it

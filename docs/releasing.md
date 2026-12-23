@@ -224,6 +224,9 @@ the release itself, never from what `main` or your checkout says now.
    over the mesh path in a scratch HOME, and then tries seven attacks (tampered
    binary or manifest, rogue key, downgrade replay, wrong-OS binary, version
    mislabel, bad token), each of which must leave the installed binary untouched.
+   To run nothing on a laptop, run the same checks on the build host with a throwaway key that only two
+   test builds trust: `scripts/rehearse-update.sh <commit> v<older release>`. That leaves out the real
+   signature, which `aivoicebus release verify --dir dist/release` checks on the signed files.
 4. GitHub: `NOTES=notes.md scripts/release.sh github dist/release`. It creates `v<release>` with
    `--target <the full sha of the commit stamped in the binaries>`, and refuses a manifest whose
    release or commit is not the binaries'. Never `gh release create --target main` by hand: `main`

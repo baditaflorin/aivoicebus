@@ -1,9 +1,16 @@
 package view
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/baditaflorin/aivoicebus/internal/assets"
 	"github.com/baditaflorin/aivoicebus/internal/msg"
 )
 
@@ -114,5 +121,95 @@ func TestAnUnprovenClaimIsLabelledOnTheHeaderLine(t *testing.T) {
 	Messages(&b, []msg.Message{claim})
 	if !strings.HasSuffix(b.String(), "\n"+claim.Body+"\n") {
 		t.Errorf("%q", b.String())
+	}
+}
+
+// drawnPersonTags is every tag about the person that the program's own code can write, up to where a name or a reason goes: found
+// in its string literals, with one "verified by" tag for each By... constant of internal/person.
+func drawnPersonTags(t *testing.T) map[string]bool {
+	t.Helper()
+	const proof = "[FROM THE PERSON: verified by "
+	tags, kinds := map[string]bool{}, []string{}
+	err := filepath.WalkDir("..", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return err
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		if err != nil {
+			return err
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.ValueSpec:
+				if filepath.Base(filepath.Dir(path)) == "person" && len(n.Values) == 1 && strings.HasPrefix(n.Names[0].Name, "By") {
+					if l, ok := n.Values[0].(*ast.BasicLit); ok {
+						kind, _ := strconv.Unquote(l.Value)
+						kinds = append(kinds, kind)
+					}
+				}
+			case *ast.BasicLit:
+				s, err := strconv.Unquote(n.Value)
+				if n.Kind != token.STRING || err != nil || !strings.HasPrefix(s, "[") || !looksLikeAPersonTag(s) {
+					return true
+				}
+				if head, _, ok := strings.Cut(s, ": "); ok && s != proof {
+					s = head + ": "
+				}
+				tags[s] = true
+			}
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !tags[proof] || len(kinds) < 2 {
+		t.Fatalf("the tags are not where this test looks for them: %v %q", tags, kinds)
+	}
+	delete(tags, proof)
+	for _, k := range kinds {
+		tags[proof+k+", "] = true
+	}
+	return tags
+}
+
+// An agent that meets a tag its texts do not name asks the person again about what they just signed, or trusts what it
+// should not. So both texts that sessions carry explain every one of them.
+func TestEveryPersonTagIsExplainedInTheTextsAgentsCarry(t *testing.T) {
+	tags := drawnPersonTags(t)
+	for _, known := range []string{"[FROM THE PERSON: verified by fingerprint, ", "[FROM THE PERSON: verified by passkey, ", "[PERSON MARK NOT VALID: ", "[PERSON MARK NOT CHECKED: ", "[claims the person's word: "} {
+		if !tags[known] {
+			t.Errorf("%q is drawn and was not found: %v", known, tags)
+		}
+	}
+	tags["[its time is over"] = true // stands beside the tag of a page's message
+	for name, text := range map[string]string{"snippet.md": assets.Snippet(), "usage.md": assets.Usage()} {
+		text = strings.Join(strings.Fields(text), " ")
+		for tag := range tags {
+			if !strings.Contains(text, "`"+tag) {
+				t.Errorf("internal/assets/%s does not say what an agent does with %q", name, tag)
+			}
+		}
+	}
+}
+
+// A kind of proof is only as good as what agents are told of it, so one that this program has no words for is not drawn as the person's.
+func TestTheTagSaysHowTheWordWasProved(t *testing.T) {
+	for by, want := range map[string]string{"": "fingerprint", "fingerprint": "fingerprint", "passkey": "passkey"} {
+		m := personMsg("go")
+		m.Person, m.PersonBy = "mba", by
+		var b strings.Builder
+		Messages(&b, []msg.Message{m})
+		if !strings.Contains(b.String(), "[FROM THE PERSON: verified by "+want+", mba]") {
+			t.Errorf("%q: %s", by, b.String())
+		}
+	}
+	m := personMsg("go")
+	m.Person, m.PersonBy = "mba", "telepathy"
+	var b strings.Builder
+	Messages(&b, []msg.Message{m})
+	if strings.Contains(b.String(), "FROM THE PERSON") {
+		t.Errorf("%s", b.String())
 	}
 }

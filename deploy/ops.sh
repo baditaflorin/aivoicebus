@@ -264,6 +264,28 @@ links_of() {
   echo "$repl/$all"
 }
 
+# lost_tokens_cmd: shell for a node. It reads on stdin the token file the node is about to get and
+# prints what the file it holds has that the new one would not keep, one "<name> missing" or
+# "<name> different" line each. Compared on the node: no token, and nothing made from one, comes
+# back, and nothing is written there. It looks at named lines only (machine tokens); the shared and
+# "+node:" lines have their own checks in install.sh.
+lost_tokens_cmd() {
+  cat <<'EOF'
+f=/etc/aivoicebus/token
+[ -e "$f" ] || { cat >/dev/null; exit 0; }
+awk '
+  function trim(s) { gsub(/^[ \t\r]+|[ \t\r]+$/, "", s); return s }
+  {
+    line = trim($0); i = index(line, ":"); first = substr(line, 1, 1)
+    if (i < 2 || first == "#" || first == "+") next
+    name = tolower(trim(substr(line, 1, i - 1))); tok = trim(substr(line, i + 1))
+    if (incoming) { named[name] = 1; kept[name, tok] = 1 }
+    else if (!((name, tok) in kept)) print name, ((name in named) ? "different" : "missing")
+  }
+' incoming=1 - incoming=0 "$f"
+EOF
+}
+
 # gen_token <file>: 48 random characters, mode 600, never printed.
 gen_token() {
   (umask 077

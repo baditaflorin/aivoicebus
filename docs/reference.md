@@ -2206,8 +2206,8 @@ is a machine that has gone deaf (below).
 
 Claude Code also gets a second hook, `UserPromptSubmit`
 (`aivoicebus hook --tool claude --event prompt`): on each prompt of a running session it
-takes one quick look (at most every 15 s per session, 700 ms deadline) and speaks only if an
-**urgent** message arrived since, a **task the nodes offer to this session alone** (see "One
+takes one quick look (at most every 15 s per session, 700 ms deadline) and speaks only if a **message the person
+signed** for this session arrived since (first, whatever its priority, also in quiet hours), an **urgent** message, a **task the nodes offer to this session alone** (see "One
 session at a time"; not an fyi one, nor in quiet hours), or a **reply to a message this session sent**: addressed to
 exactly this session's identity, with `Re` naming one of the last 10 messages this machine sent as
 that identity (`~/.config/aivoicebus/sent.json`, the memory `retract` uses). A reply to anything else,

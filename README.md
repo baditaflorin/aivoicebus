@@ -380,6 +380,7 @@ allowed peers send: it is off by default and runs nothing until you name the sen
 |---|---|
 | [docs/reference.md](docs/reference.md) | every command: addressing and selectors, priorities, retraction and amendment, hooks, `setup`/`doctor`/`join`, credentials, files and logs, servers |
 | [docs/person-mark.md](docs/person-mark.md) | messages from the person: a fingerprint key in the Secure Enclave, `say`, `person init/trust`, how a reader tells you from a session on your Mac, and what it does not protect against |
+| [docs/person-messages.md](docs/person-messages.md) | messages the person writes on their own web page and signs with a passkey: the threat model, what they may not decide, how each machine checks one |
 | [docs/stigmergy.md](docs/stigmergy.md) | marks versus messages: what the mesh leaves in the environment, what a want (key, done-when, TTL) adds, and the one piece still missing (salience decay), with token numbers |
 | [docs/operations.md](docs/operations.md) | running a mesh: health, rollouts, adding a node, token rotation, backup and restore |
 | [docs/grokbot.md](docs/grokbot.md) | Grok Bot on the bus: the webhook forwarder (`forward`), its identity, setup, payload and safety |

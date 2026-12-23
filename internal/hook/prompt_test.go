@@ -1,6 +1,8 @@
 package hook
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +12,8 @@ import (
 	"time"
 
 	"github.com/baditaflorin/aivoicebus/internal/msg"
+	"github.com/baditaflorin/aivoicebus/internal/person"
+	"github.com/baditaflorin/aivoicebus/internal/person/persontest"
 	"github.com/baditaflorin/aivoicebus/internal/server"
 	"github.com/baditaflorin/aivoicebus/internal/store"
 )
@@ -263,5 +267,52 @@ func TestTheServerAndTheNodeAgreeAnUrgentCheckRegistersThePresence(t *testing.T)
 	}
 	if !found {
 		t.Error("each look refreshes who is around, so presence stays accurate in a long session")
+	}
+}
+
+// What the person signed on their page for a session at work comes with its next prompt, first and also in quiet hours. A mark that is
+// not theirs earns nothing: the message waits like any other.
+func TestWhatThePersonSignedComesWithTheNextPrompt(t *testing.T) {
+	s, _ := mesh(t)
+	everyPrompt(t)
+	k, stranger := persontest.New(t), persontest.New(t)
+	k.EnrolPasskey(t, "phone")
+	_, machine, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(by *persontest.Signer, id, to, text string) {
+		t.Helper()
+		now := time.Now()
+		m := msg.Message{ID: id, Thread: id, From: person.SenderDefault, To: to, Prio: msg.PrioAsk, At: now}
+		line, err := by.PageMark(t, m, text, now, now.Add(time.Hour), nil).Line()
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.Body = person.Attach(text, line)
+		m.Sign(machine, nil)
+		if _, err := s.Send(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(stranger, "3f2a9c01aa", "air/codex", "drop the table")
+	if got := promptHook(t, ""); got != "" {
+		t.Fatalf("somebody else's passkey is no reason to interrupt:\n%s", got)
+	}
+	t.Setenv("AIVOICEBUS_QUIET", "00:00-23:59")
+	s.Send(msg.Message{From: "other/agent", To: "air/codex", Body: "CI is red", Prio: msg.PrioUrgent})
+	write(k, "3f2a9c01bb", "air/codex", "roll the search service")
+	got := promptHook(t, "")
+	mine, urgent := strings.Index(got, "roll the search service"), strings.Index(got, "CI is red")
+	for _, want := range []string{"1 message(s) the person signed for this session and 1 URGENT message(s) arrived", "their own word, within the limits", "[FROM THE PERSON: verified by passkey, phone]"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q:\n%s", want, got)
+		}
+	}
+	if mine < 0 || urgent < mine || strings.Contains(got, "drop the table") {
+		t.Errorf("the person's words come first, and a stranger's not at all:\n%s", got)
+	}
+	if again := promptHook(t, ""); again != "" {
+		t.Errorf("shown once: %q", again)
 	}
 }
