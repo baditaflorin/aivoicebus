@@ -87,6 +87,14 @@ func Run(args []string, stdin io.Reader, out io.Writer) {
 	if _, err := os.Stat(OptOutFile); err == nil {
 		return
 	}
+	switch p := Point(hookEvent(args)); p {
+	case AfterTool, TurnEnd: // while the agent works: see deliver.go
+		runDeliver(p, args, stdin, out)
+		return
+	case "watch":
+		runWatcher()
+		return
+	}
 	cw := &countWriter{w: out}
 	out = cw
 	event := "hook:start"
@@ -130,6 +138,7 @@ func Run(args []string, stdin io.Reader, out io.Writer) {
 		pending.startAuto()      // after the output: a process of its own, never waited for
 		refreshNodes()           // after the output: a session start never waits on it
 		startSSHKeyPublication() // publishes a public key without delaying the session
+		ensureWatcher()          // when messages are shown to working sessions (deliver.go)
 	case <-time.After(deadline):
 		if line := note.giveUp(); line != "" {
 			fmt.Fprintln(out, line)
@@ -169,6 +178,7 @@ type ackSet struct {
 	// escalate holds the tasks shown as offered to this session that nobody took in msg.EscalateAfter:
 	// the person is told (tasks.Escalate), after the acknowledgements and within their budget.
 	escalate []msg.Message
+	remember func() // writes down what a working session was shown (deliver.go), after the output
 }
 
 // offered prints the offer line under each task in shown that the nodes offer to this session alone,
@@ -197,6 +207,9 @@ func (a *ackSet) startAuto() {
 func (a *ackSet) send(budget time.Duration) {
 	if a == nil {
 		return
+	}
+	if a.remember != nil {
+		a.remember()
 	}
 	noteTold(a.me, a.told) // only now that the output naming them was handed over
 	notifyNew(a.told)      // and to the person, who may be in no session at all (notify.go)
@@ -248,6 +261,7 @@ func run(args []string, stdin io.Reader, out io.Writer, timeout time.Duration, n
 	start := time.Now()
 	tool := toolArg(args)
 	in := readInput(stdin)
+	defer follow(tool, deliverInput{hookInput: in})
 
 	if os.Getenv("AIVOICEBUS_ME") == "" && os.Getenv("AIVOICEBUS_AGENT") == "" {
 		agent := sessionAgent(tool, in.SessionID)
@@ -373,7 +387,7 @@ func run(args []string, stdin io.Reader, out io.Writer, timeout time.Duration, n
 	// The receipts say what each message cost: the characters shown at session
 	// start, or none for fyi, which is only counted.
 	for _, m := range shown {
-		acks.add(m.ID, msg.ViaHook, injectedChars(m, headline))
+		acks.add(m.ID, msg.ViaHook, injectedChars(m, maxBody, headline))
 	}
 	for _, m := range fyi {
 		acks.add(m.ID, msg.ViaHookCount, 0)
@@ -381,9 +395,9 @@ func run(args []string, stdin io.Reader, out io.Writer, timeout time.Duration, n
 	return acks
 }
 
-// injectedChars is how many characters showing m at session start puts into the
-// agent's context: its header line and its body, cut as BriefWith cuts it.
-func injectedChars(m msg.Message, headline view.Headliner) int {
+// injectedChars is how many characters showing m puts into the agent's context: its
+// header line and its body, cut at maxBody as BriefWith cuts it.
+func injectedChars(m msg.Message, maxBody int, headline view.Headliner) int {
 	var b strings.Builder
 	view.BriefWith(&b, []msg.Message{m}, maxBody, headline)
 	return utf8.RuneCountInString(b.String())
@@ -475,6 +489,7 @@ type hookInput struct {
 	SessionID string `json:"session_id"`
 	CWD       string `json:"cwd"`
 	Model     string `json:"model"`
+	Prompt    string `json:"prompt"` // what a UserPromptSubmit hook is about
 	// TranscriptPath is the session's transcript file, where Claude Code records the session's title.
 	TranscriptPath string `json:"transcript_path"`
 

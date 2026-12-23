@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -117,6 +118,9 @@ type Client struct {
 	// Title is the session's title to declare, when the caller knows it (the session-start hook);
 	// empty means: whatever config.Title finds for the identity.
 	Title string
+	// Prompted says that the person has just written in this session, with each Inbox read: the nodes
+	// offer a task to the session the person is at first (msg.OfferTier). The prompt hook sets it.
+	Prompted bool
 	// Lane asks the nodes for the test lane on every inbox and thread read (msg.ParamLane), and keeps
 	// the test messages that come back. Only commands that mean to read tests set it (inbox --test,
 	// the worker of a session that opted in, selftest); every other read leaves test messages out even
@@ -615,14 +619,31 @@ func (c *Client) send(m msg.Message) (msg.Message, error) {
 //
 // A retraction that took (not a dry run) makes the retracted sound, if the person asked for sounds.
 func (c *Client) Retract(id, by string, leak, dryRun bool) (msg.RetractResult, error) {
-	res, err := c.retract(id, by, leak, dryRun)
+	want := c.writeQuorum()
+	if dryRun {
+		want = 1 // nothing is written, so there is nothing to make durable
+	}
+	res, err := c.retract(id, by, leak, dryRun, want)
 	if err == nil && !dryRun {
 		soundRetracted(by)
 	}
 	return res, err
 }
 
-func (c *Client) retract(id, by string, leak, dryRun bool) (msg.RetractResult, error) {
+// Release gives up a lease that by holds, or a place in its line: a retraction of it, written to one
+// node like a read receipt (see AckVia). Until the others have pulled it they count the key as held, so
+// a hand-over can take a few seconds more and never has two holders; if the node is lost before that,
+// the lease runs out by itself.
+func (c *Client) Release(id, by string) error {
+	_, err := c.retract(id, by, false, false, 1)
+	if err == nil {
+		soundRetracted(by)
+	}
+	return err
+}
+
+// retract is Retract, written to want nodes.
+func (c *Client) retract(id, by string, leak, dryRun bool, want int) (msg.RetractResult, error) {
 	req := msg.RetractRequest{ID: id, By: by, Leak: leak, DryRun: dryRun}
 	var oldNode, unknown bool
 	var unknownText string
@@ -639,10 +660,6 @@ func (c *Client) retract(id, by string, leak, dryRun bool) (msg.RetractResult, e
 			return false
 		}
 		return true
-	}
-	want := c.writeQuorum()
-	if dryRun {
-		want = 1 // nothing is written, so there is nothing to make durable
 	}
 	for try := 0; ; try++ {
 		oldNode, unknown = false, false
@@ -718,8 +735,19 @@ func (c *Client) claimAck(ackID, by string) error {
 	}
 }
 
-// Inbox returns the messages addressed to me; all includes already-acked ones.
+// Inbox returns the messages addressed to me; all includes already-acked ones. Without all, a message
+// that says only that a task was taken or started (msg.StateOnly) is left out: it is a state to look
+// up (`status`, `thread`), not one to put before a reader.
 func (c *Client) Inbox(me string, all bool) ([]msg.Message, error) {
+	ms, err := c.InboxStates(me, all)
+	if !all && !c.Raw {
+		ms = slices.DeleteFunc(ms, msg.StateOnly)
+	}
+	return ms, err
+}
+
+// InboxStates is Inbox with those left in, for a wait that follows what became of a task.
+func (c *Client) InboxStates(me string, all bool) ([]msg.Message, error) {
 	q := "/v1/inbox?me=" + me
 	if all {
 		q += "&all=1"
@@ -732,6 +760,9 @@ func (c *Client) Inbox(me string, all bool) ([]msg.Message, error) {
 	}
 	if c.Lane {
 		q += "&" + msg.ParamLane + "=" + msg.LaneTest
+	}
+	if c.Prompted && !all {
+		q += "&" + msg.ParamPrompt + "=1"
 	}
 	var ms []msg.Message
 	err := c.do(c.URLs, "GET", q, nil, &ms)
@@ -940,9 +971,17 @@ func (c *Client) titleFor(me string) string {
 func (c *Client) Ack(id, by string) error { return c.AckVia(id, by, "", 0) }
 
 // AckVia is Ack with a delivery receipt: how the message reached `by` (one of
-// msg.Via*) and how many characters it put into by's context.
+// msg.Via*) and how many characters it put into by's context. A receipt goes to one node (the next
+// one when that is down or slow) and reaches the others when they pull: each node a client writes to
+// keeps a record of its own, so two made half of all receipts copies. If the one node is lost within
+// the seconds before a peer has it, the message is shown once more. An ack that says something else
+// (Ack: a settled line, an answered request) still goes to two.
 func (c *Client) AckVia(id, by, via string, chars int) error {
-	return c.quorum("/v1/ack", msg.AckRequest{ID: id, By: by, Via: via, Chars: chars}, nil)
+	want := c.writeQuorum()
+	if via != "" && msg.ValidID(id) {
+		want = 1
+	}
+	return c.quorumWith("/v1/ack", msg.AckRequest{ID: id, By: by, Via: via, Chars: chars}, nil, want, nil)
 }
 
 // Thread returns every message in the thread message id belongs to.

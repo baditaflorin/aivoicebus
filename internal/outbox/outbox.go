@@ -53,7 +53,10 @@ type Request struct {
 	// also checked for a target that reaches nobody (an exact session nobody has seen lately, a selector
 	// none of whose sessions is live) and for a priority its own words contradict (checks.go). The tool's
 	// own messages (claims, progress, worker results) leave it off.
-	Authored   bool
+	Authored bool
+	// Why is the reason a message goes to everyone (--why); without one an authored message to all is
+	// refused, with the narrower targets there are (everyone.go). It is added to the text.
+	Why        string
 	TargetSaid bool // the caller already told the sender whom a reply with no --to goes to
 	// ReadWithin warns when the one session the message names has read nothing for longer than this
 	// (UnreadTarget); 0 never does. send, reply, task, ask and the MCP send and ask tools set it
@@ -125,7 +128,7 @@ func Prepare(c *client.Client, r Request, warn io.Writer) (Plan, error) {
 		}
 		me = r.From
 	}
-	body := strings.TrimSpace(r.Body)
+	body := withReason(strings.TrimSpace(r.Body), r.Why)
 	to := strings.ToLower(strings.TrimSpace(r.To))
 	named := to != "" // the sender chose the target; a reply's target is inferred from the message it answers
 	urgent := strings.EqualFold(r.Prio, msg.PrioUrgent)
@@ -392,6 +395,9 @@ func Prepare(c *client.Client, r Request, warn io.Writer) (Plan, error) {
 		if l.Warning != "" {
 			fmt.Fprintln(warn, l.Warning)
 		}
+		if w := LintSummary(body, to); w != "" {
+			fmt.Fprintln(warn, w)
+		}
 	}
 	if (r.Authored || r.Amending) && !r.File && !r.Attach {
 		if w := LintRelativeTimes(body, time.Now()); w != "" {
@@ -442,6 +448,9 @@ func Prepare(c *client.Client, r Request, warn io.Writer) (Plan, error) {
 	said := false   // a note about whom the message goes to has been made
 	warned := false // the sender was told the session it names has not been seen lately
 	roster, rosterErr = readRoster()
+	if r.Authored && !test && rosterErr == nil && !r.Force && r.Why == "" && everyone(to) && m.Priority() != msg.PrioFYI { // fyi is only counted
+		return p, Tag("to-everyone", errors.New(everyoneRefusal(roster, me, identity.Labels("")["repo"], time.Now()))) // nextstep: everyoneRefusal says it
+	}
 	if now := time.Now(); r.Authored && !test && rosterErr == nil { // a test message has its own, stricter check below
 		if st, stale := StaleTarget(roster, to, me, now, LiveWithin); stale {
 			switch {
@@ -459,6 +468,11 @@ func Prepare(c *client.Client, r Request, warn io.Writer) (Plan, error) {
 					text += "\n  --or-successor does not help here: " + st.NoSuccessor()
 				}
 				return p, Tag("target-not-seen", errors.New(text))
+			default: // --queue or --force: it goes, and the sender still hears who is there now
+				// The warning below says more; and of a session never seen the plan already says that the message waits for it.
+				if _, unread := UnreadTarget(roster, to, me, now, r.ReadWithin); st.Known && !unread {
+					fmt.Fprintln(warn, "note: "+st.Note(now, LiveWithin))
+				}
 			}
 		}
 		if q, quiet := QuietSelector(roster, to, me, now, LiveWithin); quiet && !r.Queue && !r.Force {

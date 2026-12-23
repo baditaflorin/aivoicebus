@@ -409,12 +409,12 @@ func TestDeadlineFlagsAreRefusedWhereTheyDoNotMakeSense(t *testing.T) {
 		}
 	}
 	for _, to := range []string{"all", "@repo=x", "*/claude"} {
-		code, out, e := run(t, "", "send", "--to", to, "--queue", "hello", "--reply-by", "5m", "--escalate", "machine", "--dry-run")
+		code, out, e := run(t, "", "send", "--to", to, "--why", "a test", "--queue", "hello", "--reply-by", "5m", "--escalate", "machine", "--dry-run")
 		if code != exitUsage || !strings.Contains(e, "needs a target on one machine") || strings.Contains(out, "sent ") {
 			t.Errorf("--escalate machine to %s: %d\n%s\n%s", to, code, out, e)
 		}
 	}
-	if code, _, e := run(t, "", "send", "--to", "all", "--queue", "hello", "--reply-by", "1s", "--escalate", "person", "--escalate-wait", "0", "--dry-run"); code != 0 {
+	if code, _, e := run(t, "", "send", "--to", "all", "--why", "a test", "--queue", "hello", "--reply-by", "1s", "--escalate", "person", "--escalate-wait", "0", "--dry-run"); code != 0 {
 		t.Errorf("--escalate person has no need of one machine: %d %s", code, e)
 	}
 	code, _, e := run(t, "", "task", "lap", "x", "--until", "5m", "--ttl", "1h", "--dry-run")

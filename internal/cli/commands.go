@@ -123,6 +123,7 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 	ttl := fs.String("ttl", "", "how long the message stays relevant, e.g. 90m, 2h, 3d; expired messages are not delivered. Default: 1d when it can reach several sessions (3d for a task or for a person), never for one session")
 	queue := fs.Bool("queue", false, "send a selector message even if none of the sessions it matches was seen in the last 30m (none in 24h: it waits for one that starts later), or one to a session not seen for 30m; with a session named without its machine (claude.f324), keep it for the one session of that name when it is not live")
 	readWithin := fs.Duration("read-within", outbox.ReadWithin, "warn (it still sends) when the one session named has read nothing for longer than this, naming who else is live in its repo or the repo's owner; 0: never")
+	why := fs.String("why", "", "with --to all: why every session needs this; without it a message to all is refused, with the narrower targets there are now (an fyi, only counted at session start, needs none)")
 	dry := fs.Bool("dry-run", false, "check the message and say who it would reach and what it would cost, without sending")
 	force := fs.Bool("force", false, "send despite the guardrails (urgent to many sessions, a long body to many sessions, one session not seen for 30m, a selector none of whose sessions was)")
 	file := fs.String("file", "", "send a file: it is encrypted here, held for 5 minutes (read once) by the pipe or by a node (--via), and the message carries the link; the reader runs: aivoicebus get ID")
@@ -260,7 +261,7 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 			return err
 		}
 		return sendAttachment(c, outbox.Request{To: *to, Re: *re, Thread: *thread, Prio: *prio, TTL: *ttl, Kind: *kind,
-			Queue: *queue, Force: *force, Body: body, TrustRole: *trustRole, Authored: authored, ReadWithin: *readWithin, Test: *test}, sendOpts{file: *file, tail: *tail, via: *via, openLink: *openLink, meta: metas.m, keep: *keep, wait: *wait, dry: *dry, waitReply: *waitReply}, s)
+			Queue: *queue, Force: *force, Why: *why, Body: body, TrustRole: *trustRole, Authored: authored, ReadWithin: *readWithin, Test: *test}, sendOpts{file: *file, tail: *tail, via: *via, openLink: *openLink, meta: metas.m, keep: *keep, wait: *wait, dry: *dry, waitReply: *waitReply}, s)
 	}
 	if body == "" || body == "-" {
 		b, _ := io.ReadAll(s.In)
@@ -279,7 +280,7 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 		return err
 	}
 	plan, err := outbox.Prepare(c, outbox.Request{To: *to, Body: body, Re: *re, Thread: *thread, Prio: *prio,
-		TTL: ttlText, Kind: *kind, Queue: *queue, Force: *force, TrustRole: *trustRole, TargetSaid: inferred, MaxTurns: *maxTurns, Deadline: *deadline, BudgetChars: *budgetChars,
+		TTL: ttlText, Kind: *kind, Queue: *queue, Force: *force, Why: *why, TrustRole: *trustRole, TargetSaid: inferred, MaxTurns: *maxTurns, Deadline: *deadline, BudgetChars: *budgetChars,
 		Authored: authored, ReadWithin: *readWithin, Test: *test, Successor: *orSuccessor && authored, SuccessorAsked: succSaid && *orSuccessor,
 		Wants: msg.Wants{DoneWhen: *doneWhen, Key: *wantKey, Supersedes: *supersedes}}, s.Err)
 	if err != nil {
@@ -379,6 +380,9 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 	fmt.Fprintln(s.Err, "undo: aivoicebus retract "+out.ID) // on stderr with the notes: stdout stays one line a script can read the id from
 	if len(plan.Suspect) > 0 {
 		fmt.Fprintln(s.Err, "if that went out: aivoicebus retract --leak "+out.ID)
+	}
+	if *kind == msg.KindQuestion && *waitReply == 0 && ws.state == "" && dl == nil { // the next step, so that nobody polls the inbox for it
+		fmt.Fprintf(s.Err, "the answer comes by itself on your next prompt; to wait for it now, in one command: aivoicebus wait --thread %s --for 10m\n", out.Thread)
 	}
 	if dl != nil {
 		said := body

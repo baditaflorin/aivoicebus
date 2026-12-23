@@ -277,7 +277,7 @@ func (in *installer) removeConfigFiles(purge bool) {
 		return
 	}
 	var gone []string
-	for _, f := range []string{in.p.Env(), in.p.State(), in.p.HookStatus()} {
+	for _, f := range []string{in.p.Env(), in.p.State(), in.p.HookStatus(), filepath.Join(in.p.ConfigDir(), "deliver")} {
 		if _, err := os.Stat(f); err != nil {
 			continue
 		}
@@ -291,7 +291,7 @@ func (in *installer) removeConfigFiles(purge bool) {
 	}
 	// caches the hooks made: the session titles they saved (like hook-status.json), and the start of each agent
 	// turn that `sound hooks` measures
-	for _, name := range []string{"titles", config.TurnsDir} {
+	for _, name := range []string{"titles", config.TurnsDir, "deliver.d"} {
 		dir := filepath.Join(in.p.ConfigDir(), name)
 		if _, err := os.Stat(dir); err == nil {
 			if !in.o.DryRun {

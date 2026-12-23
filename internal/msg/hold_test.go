@@ -1,6 +1,9 @@
 package msg
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestHoldReason(t *testing.T) {
 	held := []string{
@@ -35,5 +38,27 @@ func TestHoldReason(t *testing.T) {
 	}
 	if HoldReason(Message{Body: "fine", Verified: VerifiedBad}) == "" || HoldReason(Message{Body: "fine", Verified: VerifiedChanged}) == "" {
 		t.Error("a bad or changed signature is held")
+	}
+}
+
+// When a held message stops waiting for the person must not be the sender's to choose.
+func TestHeldUntilRestsOnTheNodesClockNotTheSendersTTL(t *testing.T) {
+	at := time.Date(2026, 10, 17, 20, 0, 0, 0, time.UTC)
+	exp := func(d time.Duration) *time.Time { e := at.Add(d); return &e }
+	for name, c := range map[string]struct {
+		m    Message
+		want time.Time
+	}{
+		"a notice":                       {Message{To: "all", At: at}, at.Add(LifeNotice)},
+		"a notice with the shortest ttl": {Message{To: "all", At: at, Exp: exp(MinTTL)}, at.Add(LifeNotice)},
+		"a notice with a long ttl":       {Message{To: "all", At: at, Exp: exp(MaxTTL)}, at.Add(MaxTTL)},
+		"a task":                         {Message{To: "lap", Kind: KindTask, At: at, Exp: exp(MinTTL)}, at.Add(LifeWaiting)},
+		"to one session":                 {Message{To: "lap/claude.a1", At: at}, time.Time{}},
+		"to one session, with a ttl":     {Message{To: "lap/claude.a1", At: at, Exp: exp(MinTTL)}, time.Time{}},
+		"no date":                        {Message{To: "all", Exp: exp(MinTTL)}, time.Time{}},
+	} {
+		if got := HeldUntil(c.m); !got.Equal(c.want) {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
 	}
 }

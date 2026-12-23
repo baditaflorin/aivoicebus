@@ -110,6 +110,7 @@ var frictionHints = map[string]string{
 	"task-expired-waiting": "it expired while its sender waited: nobody there takes tasks",
 	"claim-lost":           "another session claimed it first: nothing to do",
 	"secret":               "the message looked like it held a credential: say where it lives instead",
+	"to-everyone":          "a message to all with no reason: @repo=NAME, or --why",
 	"urgent-fanout":        "urgent to many sessions: --prio ask, or a narrower target",
 	"long-to-many":         "a long message to many sessions: shorter, or a pointer",
 	"old-node":             "a node runs an old release: ask the user to update the nodes",

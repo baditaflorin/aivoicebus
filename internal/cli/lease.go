@@ -14,11 +14,11 @@ import (
 	"github.com/baditaflorin/aivoicebus/internal/view"
 )
 
-// leaseCmd: `aivoicebus lease take KEY`, `lease release KEY`, `lease list`, `lease run KEY -- CMD`. A
-// lease tells the other agents this session is working on something (a file, a branch, a deploy)
+// leaseCmd: `aivoicebus lease take KEY`, `lease wait KEY`, `lease release KEY`, `lease list`,
+// `lease run KEY -- CMD`. A lease tells the other agents this session is working on something (a file, a branch, a deploy)
 // until a time.
 func leaseCmd(args []string, s Streams) error {
-	usage := outbox.Usagef("usage: lease take KEY [--ttl 30m] [--note TEXT]   |   lease release KEY   |   lease list [--json] [GLOB...]   |   lease run KEY [--ttl 30m] [--note TEXT] [--override-hold WHY] -- CMD [ARGS...]   (KEY: e.g. hub:server.go, repo/branch, deploy:prod; GLOB: * any run, ? one character, e.g. 'load:prod/*')")
+	usage := outbox.Usagef("usage: lease take KEY [--ttl 30m] [--note TEXT]   |   lease wait KEY [--for 4h] [--ttl 30m] [--note TEXT]   |   lease release KEY   |   lease list [--json] [GLOB...]   |   lease run KEY [--wait] [--ttl 30m] [--note TEXT] [--override-hold WHY] -- CMD [ARGS...]   (KEY: e.g. hub:server.go, repo/branch, deploy:prod; GLOB: * any run, ? one character, e.g. 'load:prod/*')")
 	if len(args) == 0 {
 		return usage
 	}
@@ -48,18 +48,28 @@ func leaseCmd(args []string, s Streams) error {
 		}
 		hs := withoutOwnerRecords(matchingHolders(msg.Holders(live), globs), globs)
 		if *asJSON {
-			return writeJSON(s.Out, hs)
+			out := make([]heldLease, 0, len(hs))
+			for _, h := range hs {
+				out = append(out, heldLease{h, msg.Line(live, h.Key)})
+			}
+			return writeJSON(s.Out, out)
 		}
-		if len(hs) == 0 && len(globs) > 0 {
+		free := freeLines(live, hs, globs)
+		if len(hs)+len(free) == 0 && len(globs) > 0 {
 			fmt.Fprintf(s.Out, "(no leases held that match %s)\n", strings.Join(globs, " "))
 			return nil
 		}
-		if len(hs) == 0 {
+		if len(hs)+len(free) == 0 {
 			fmt.Fprintln(s.Out, "(no leases held)")
 			return nil
 		}
 		for _, h := range hs {
 			fmt.Fprintln(s.Out, leaseLine(h, me))
+			printLine(s, msg.Line(live, h.Key), me)
+		}
+		for _, key := range free {
+			fmt.Fprintf(s.Out, "%s is free\n", key)
+			printLine(s, msg.Line(live, key), me)
 		}
 		return nil
 	case "take":
@@ -83,26 +93,34 @@ func leaseCmd(args []string, s Streams) error {
 		if fs.NArg() != 0 {
 			return outbox.Usagef("lease take KEY [--ttl 30m] [--note TEXT]: one key, and the note in --note")
 		}
-		current, held, latest, err := holderOf(c, key)
+		st, err := lookAtKey(c, me, key, claimAgree)
 		if err != nil {
 			return err
 		}
-		if held && current.By != me {
-			return fmt.Errorf("%s", leaseLine(current, me)) // nextstep: leaseLine says when it frees up
+		if st.holder != nil && st.holder.By != me {
+			return fmt.Errorf("%s", leaseLine(*st.holder, me)) // nextstep: leaseLine says when it frees up
+		}
+		if st.holder == nil { // not again at each extension
+			warnAlike(key, st.alike, s)
+		}
+		if why := lineFirst(key, me, st.line); why != "" && st.holder == nil {
+			return fmt.Errorf("%s: `aivoicebus lease wait %s` gets in line and returns when it is yours", why, key)
 		}
 		previous := ""
-		if held {
-			previous = latest
+		if st.holder != nil {
+			previous = st.latest
 		}
-		out, h, err := sendLease(c, me, key, *note, *ttl, previous, *settle, s)
+		out, h, err := sendLease(c, me, key, *note, *ttl, previous, st.mine, *settle, s)
 		if err != nil {
 			return err
 		}
 		if h != nil {
-			return fmt.Errorf("%s (taken at the same moment; yours is withdrawn): ask its holder, or try again once it is released", leaseLine(*h, me))
+			return fmt.Errorf("%s (taken at the same moment; yours is withdrawn): `aivoicebus lease wait %s` gets in line for it", leaseLine(*h, me), key)
 		}
-		fmt.Fprintf(s.Out, "you hold %s until %s (lease %s); release it with: aivoicebus lease release %s\n", key, view.When(out.At.Add(ttlOf(*ttl)), time.Now()), out.ID, key)
+		fmt.Fprintf(s.Out, "you hold %s until %s (lease %s); release it with: aivoicebus lease release %s\n", key, view.When(*out.Exp, time.Now()), out.ID, key)
 		return nil
+	case "wait":
+		return leaseWait(c, me, args[1:], s)
 	case "run":
 		return leaseRun(c, err, me, args[1:], s)
 	case "release":
@@ -112,14 +130,38 @@ func leaseCmd(args []string, s Streams) error {
 		if err := refuseOwnerKey(args[1]); err != nil {
 			return err
 		}
-		n, err := releaseLeases(c, me, args[1])
+		live, err := c.Leases()
 		if err != nil {
 			return err
 		}
-		if n == 0 {
-			return outbox.NotFoundf("this session holds no lease on %s: `aivoicebus lease list` shows who holds what", args[1])
+		n, err := releaseLeases(c, live, me, args[1])
+		if err != nil {
+			return err
 		}
-		fmt.Fprintf(s.Out, "released %s\n", args[1])
+		line, left := msg.Line(live, args[1]), false
+		if n == 0 { // a place in the line is given up the same way
+			for _, p := range line {
+				if p.By != me {
+					continue
+				}
+				for _, id := range p.Tickets {
+					if err := c.Release(id, me); err != nil {
+						return err
+					}
+				}
+				left = true
+			}
+			if !left {
+				return outbox.NotFoundf("this session holds no lease on %s: `aivoicebus lease list` shows who holds what", args[1])
+			}
+			fmt.Fprintf(s.Out, "gave up the place in line for %s\n", args[1])
+			return nil
+		}
+		next := ""
+		if len(line) > 0 {
+			next = fmt.Sprintf("; next in line, and told by the line itself: %s", view.Name(line[0].By, msg.MaxIdentity))
+		}
+		fmt.Fprintf(s.Out, "released %s%s\n", args[1], next)
 		return nil
 	}
 	return usage
@@ -130,6 +172,9 @@ func leaseCmd(args []string, s Streams) error {
 func refuseOwnerKey(key string) error {
 	if strings.HasPrefix(key, sshkeys.Prefix) {
 		return outbox.Usagef("%s is reserved for SSH public-key records", view.OneLine(key, 80))
+	}
+	if msg.IsLineKey(key) {
+		return outbox.Usagef("%s names a waiting line: `aivoicebus lease wait %s` gets in it", view.OneLine(key, 80), view.OneLine(strings.TrimPrefix(key, msg.LinePrefix), 80))
 	}
 	if msg.IsOwnerKey(key) {
 		return outbox.Usagef("%s is in the owner namespace: an owner record is written with `aivoicebus owner set SUBJECT` and removed with `aivoicebus owner rm SUBJECT`, not taken as a lease", view.OneLine(key, 80))
@@ -146,25 +191,41 @@ func withoutOwnerRecords(hs []msg.Lease, globs []string) []msg.Lease {
 	return slices.DeleteFunc(slices.Clone(hs), func(h msg.Lease) bool { return msg.IsOwnerKey(h.Key) || strings.HasPrefix(h.Key, sshkeys.Prefix) })
 }
 
-func holderOf(c *client.Client, key string) (msg.Lease, bool, string, error) {
-	live, err := c.Leases()
-	if err != nil {
-		return msg.Lease{}, false, "", err
-	}
-	for _, h := range msg.Holders(live) {
-		if h.Key == key {
-			// Keep the aggregated earliest holder intact, but use its latest
-			// actual claim as provenance for a fresh manual renewal.
-			latest := h
-			for _, l := range live {
-				if l.Key == key && l.By == h.By && (msg.TakeRef{ID: latest.ID, At: latest.At}).Earlier(msg.TakeRef{ID: l.ID, At: l.At}) {
-					latest = l
-				}
-			}
-			return h, true, latest.ID, nil
+// heldLease is one element of `lease list --json`.
+type heldLease struct {
+	msg.Lease
+	Waiting []msg.Place `json:"waiting,omitempty"`
+}
+
+// freeLines are the keys nobody holds that somebody waits for: between two holders, or left by a waiter
+// that is gone.
+func freeLines(live, held []msg.Lease, globs []string) []string {
+	var out []string
+	for _, l := range live {
+		key, ok := strings.CutPrefix(l.Key, msg.LinePrefix)
+		if !ok || slices.Contains(out, key) || slices.ContainsFunc(held, func(h msg.Lease) bool { return h.Key == key }) ||
+			len(matchingHolders([]msg.Lease{{Key: key}}, globs)) == 0 {
+			continue
 		}
+		out = append(out, key)
 	}
-	return msg.Lease{}, false, "", nil
+	slices.Sort(out)
+	return out
+}
+
+// printLine lists who waits for a key, in order.
+func printLine(s Streams, line []msg.Place, me string) {
+	for i, p := range line {
+		who := view.Name(p.By, msg.MaxIdentity)
+		if p.By == me {
+			who = "you"
+		}
+		text := fmt.Sprintf("  %d. %s, in line since %s", i+1, who, view.When(p.Since, time.Now()))
+		if p.Note != "" {
+			text += ": " + view.OneLine(p.Note, 120)
+		}
+		fmt.Fprintln(s.Out, text)
+	}
 }
 
 func leaseLine(h msg.Lease, me string) string {
@@ -187,71 +248,12 @@ func ttlOf(s string) time.Duration {
 	return d
 }
 
-// sendLease writes this session's lease on key, waits settle for one taken elsewhere at the same
-// moment and, when that one is earlier, withdraws its own and returns it as the holder. The
-// caller has already looked for a holder it must not take from.
-func sendLease(c *client.Client, me, key, note, ttl, previous string, settle time.Duration, s Streams) (msg.Message, *msg.Lease, error) {
-	// Old nodes deduplicate identical lease bodies. A bounded provenance note
-	// distinguishes replacements without self-replies tripping the pair brake.
-	if previous != "" {
-		note = leaseRenewalNote(note, previous)
-	}
-	plan, err := outbox.Prepare(c, outbox.Request{To: me, Body: msg.LeaseBody(key, note), Kind: msg.KindLease, TTL: ttl}, s.Err)
-	if err != nil {
-		return msg.Message{}, nil, err
-	}
-	out, err := plan.Send(c)
-	if err != nil {
-		return msg.Message{}, nil, err
-	}
-	time.Sleep(settle)
-	live, err := c.Leases()
-	if err != nil {
-		// A missing answer is not proof that our acquisition won. Retract only
-		// the record this attempt wrote; an unavailable node may leave it until
-		// its TTL, which is safer than starting an uncoordinated command.
-		_, _ = leaseClientUntil(c, time.Now().Add(5*time.Second)).Retract(out.ID, me, false, false)
-		return out, nil, fmt.Errorf("could not settle lease ownership: %w", err)
-	}
-	var h msg.Lease
-	held, confirmed := false, false
-	now := time.Now()
-	for _, l := range live {
-		if l.ID == out.ID && l.By == me && l.Key == key && l.Until.After(now) {
-			confirmed = true
-		}
-	}
-	for _, candidate := range msg.Holders(live) {
-		if candidate.Key == key {
-			h, held = candidate, true
-			break
-		}
-	}
-	if held && h.By != me {
-		_, _ = leaseClientUntil(c, time.Now().Add(5*time.Second)).Retract(out.ID, me, false, false) // someone else was first: give ours back
-		return out, &h, nil
-	}
-	if !held || !confirmed || out.Exp == nil || !out.Exp.After(now) {
-		_, _ = leaseClientUntil(c, time.Now().Add(5*time.Second)).Retract(out.ID, me, false, false)
-		return out, nil, fmt.Errorf("could not confirm the lease just written: run `aivoicebus doctor`, then try again")
-	}
-	return out, nil, nil
-}
-
-func leaseRenewalNote(original, previous string) string {
-	return strings.TrimSpace(strings.TrimSpace(original) + "\nrenewal of " + previous)
-}
-
-// releaseLeases withdraws every live lease of me on key and says how many there were.
-func releaseLeases(c *client.Client, me, key string) (int, error) {
-	live, err := c.Leases()
-	if err != nil {
-		return 0, err
-	}
+// releaseLeases withdraws every lease of me on key among live and says how many there were.
+func releaseLeases(c *client.Client, live []msg.Lease, me, key string) (int, error) {
 	n := 0
 	for _, l := range live {
 		if l.Key == key && l.By == me {
-			if _, err := c.Retract(l.ID, me, false, false); err != nil {
+			if err := c.Release(l.ID, me); err != nil {
 				return n, err
 			}
 			n++

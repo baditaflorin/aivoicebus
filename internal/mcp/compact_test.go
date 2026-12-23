@@ -11,7 +11,7 @@ import (
 // aivoicebus_inbox lists one line per message and says how to read more; full lists whole bodies.
 func TestInboxToolIsOneLinePerMessageAndFullListsWholeBodies(t *testing.T) {
 	s, st := start(t)
-	long := "FIRST-WORDS " + strings.Repeat("padding words that make it long, ", 8) + "\nsecond line\nLAST-LINE-OF-THE-BODY"
+	long := "FIRST-WORDS " + strings.Repeat("padding words that make it long, ", 42) + "\nsecond line\nLAST-LINE-OF-THE-BODY"
 	m, _ := st.Send(msg.Message{From: "other/claude.1", To: "me/mcp.test", Body: long, Prio: msg.PrioUrgent})
 	st.Send(msg.Message{From: "other/claude.1", To: "me/mcp.test", Body: "short and whole"})
 

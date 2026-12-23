@@ -33,6 +33,8 @@ type Stale struct {
 	// Live is who is live on the target's machine (not the sender, not a probe): sessions working in
 	// the target's repo first, then the ones in a wait, then the most recently seen.
 	Live []msg.RosterEntry
+	// InRepo is who is live in the target's repo on any machine, when it declared one.
+	InRepo []msg.RosterEntry
 }
 
 // StaleTarget reports whether to names one exact session that is not live: not in a wait, and not
@@ -52,7 +54,11 @@ func StaleTarget(roster []msg.RosterEntry, to, me string, now time.Time, within 
 	if st.Known && isLive(st.Entry, now, within) {
 		return Stale{}, false
 	}
-	st.Live = LiveOn(roster, msg.HostOf(to), me, st.Entry.Labels["repo"], now, within, to)
+	repo := st.Entry.Labels["repo"]
+	st.Live = LiveOn(roster, msg.HostOf(to), me, repo, now, within, to)
+	if repo != "" {
+		st.InRepo = liveWhere(roster, func(e msg.RosterEntry) bool { return strings.EqualFold(e.Labels["repo"], repo) }, me, repo, now, within, to)
+	}
 	return st, true
 }
 
@@ -129,13 +135,35 @@ func (s Stale) liveLine(now time.Time, within time.Duration) string {
 	return line
 }
 
-// Refusal is what a send to a stale session says instead of sending: when it was last seen, who is
-// live there, and the three ways on.
+// repoLine names who works in the target's repo now, on whatever machine, and the target that reaches
+// them; "" when nobody does or it declared no repo.
+func (s Stale) repoLine(now time.Time) string {
+	if len(s.InRepo) == 0 {
+		return ""
+	}
+	repo := view.Name(s.Entry.Labels["repo"], 40)
+	return fmt.Sprintf("in repo %s now: %s; reach them with --to @repo=%s", repo, liveNames(s.InRepo, now), repo)
+}
+
+// Note is what a send says that goes to a stale session all the same.
+func (s Stale) Note(now time.Time, within time.Duration) string {
+	line := s.repoLine(now)
+	if line == "" {
+		line = s.liveLine(now, within)
+	}
+	return view.Name(s.Target, msg.MaxIdentity) + " " + s.Seen(now) + "; " + line
+}
+
+// Refusal is what a send to a stale session says instead of sending: when it was last seen, who works
+// in its repository now, who is live there, and the ways on.
 func (s Stale) Refusal(now time.Time, within time.Duration) string {
 	host := view.Name(msg.HostOf(s.Target), msg.MaxIdentity)
 	var b strings.Builder
 	fmt.Fprintf(&b, "refused: %s %s, and a session counts as live when seen in the last %s, so this message may sit unread.\n",
 		view.Name(s.Target, msg.MaxIdentity), s.Seen(now), ago(within))
+	if line := s.repoLine(now); line != "" {
+		fmt.Fprintf(&b, "  %s\n", line)
+	}
 	fmt.Fprintf(&b, "  %s\n", s.liveLine(now, within))
 	if len(s.Live) > 0 {
 		fmt.Fprintf(&b, "  one live session there answers:    ask %s \"...\"\n", host)
@@ -148,8 +176,12 @@ func (s Stale) Refusal(now time.Time, within time.Duration) string {
 // Warning is the same facts for a reply whose target was not named (it goes to whoever wrote the
 // message answered): sent anyway, since the answer is worth keeping where its asker will find it.
 func (s Stale) Warning(now time.Time, within time.Duration) string {
+	line := s.repoLine(now)
+	if line == "" {
+		line = s.liveLine(now, within)
+	}
 	return fmt.Sprintf("warning: the reply goes to %s, which %s (live means seen in the last %s), so it may sit unread; %s",
-		view.Name(s.Target, msg.MaxIdentity), s.Seen(now), ago(within), s.liveLine(now, within))
+		view.Name(s.Target, msg.MaxIdentity), s.Seen(now), ago(within), line)
 }
 
 // Quiet is a selector whose sessions are none of them live: a message to it waits for one of them to

@@ -114,16 +114,8 @@ func homeText() (string, error) {
 	return b.String(), nil
 }
 
-// heldCount is how many messages were held back from agents and not released by the person.
-func heldCount() int {
-	n := 0
-	for _, h := range config.ReadHeld() {
-		if !config.Released(h.ID) {
-			n++
-		}
-	}
-	return n
-}
+// heldCount is how many messages were held back from agents and wait for the person.
+func heldCount() int { return len(config.HeldWaiting()) }
 
 // localWorker says whether this machine's worker runs: as the service (launchd or systemd), or by
 // hand, which the worker's lock shows (a worker holds it while it runs).
