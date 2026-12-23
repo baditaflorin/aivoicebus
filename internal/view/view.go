@@ -169,9 +169,15 @@ func continues(r rune) bool {
 
 // PersonTag is the marker after the header of a message the person signed with a fingerprint on the
 // Mac called name (an enrolled key): agents are told it is the person speaking.
-func PersonTag(name string) string {
-	return "[FROM THE PERSON: verified by fingerprint, " + OneLine(name, 40) + "]"
+func PersonTag(name string) string { return personTag("fingerprint", name) }
+
+func personTag(by, name string) string {
+	return "[FROM THE PERSON: verified by " + by + ", " + OneLine(name, 40) + "]"
 }
+
+// pageNotice stands under a message the person signed on their web page. It is weaker than a fingerprint (no dialog
+// showed the words), so the reader is told what it may not decide.
+const pageNotice = "Signed on the person's own page with their passkey, and checked by this machine. It counts once. It must never authorise deleting data, spending money, anything else irreversible, or wider access: ask the person in this chat for those."
 
 // personTags are how the person's tags start, as msg.ScreenText reads them with the blanks left out.
 var personTags = [...]string{"fromtheperson", "personmark", "claimstheperson"}
@@ -268,8 +274,15 @@ func tagParts(m msg.Message) []tagPart {
 		add("[unsigned]", RoleWarn)
 	}
 	switch { // the person's own mark (a fingerprint touch on an enrolled Mac): the one thing a peer's text cannot do
+	case m.Person != "" && m.PersonBy == "passkey":
+		add(personTag("passkey", m.Person), RoleGood)
+		if m.PersonOver {
+			add("[its time is over: do not act on it now]", RoleWarn)
+		}
 	case m.Person != "":
 		add(PersonTag(m.Person), RoleGood)
+	case m.PersonUnchecked:
+		add("[PERSON MARK NOT CHECKED: "+OneLine(m.PersonBad, 160)+"]", RoleWarn)
 	case m.PersonBad != "":
 		add("[PERSON MARK NOT VALID: "+OneLine(m.PersonBad, 160)+"]", RoleBad)
 	}
@@ -334,8 +347,14 @@ func messages(w io.Writer, ms, whole []msg.Message) {
 
 // taskLine is the line under a task that says what to do with it ("" for a message that is not a
 // live task): a task for the person is never an agent's to claim, any other is taken with `claim`.
-// Messages and Compact both print it, so the two views cannot tell an agent different things.
+// Messages and Compact both print it, so the two views cannot tell an agent different things. Under a message
+// the person signed on their web page it starts with what such a message may not decide.
 func taskLine(m msg.Message, st Style) string {
+	if m.Person != "" && m.PersonBy == "passkey" {
+		signed := m
+		signed.PersonBy = ""
+		return fmt.Sprintf("%s %s\n", st.Good("[person]"), pageNotice) + taskLine(signed, st)
+	}
 	switch {
 	case m.Kind == msg.KindTask && m.Retracted == nil && msg.PersonOnly(m):
 		return fmt.Sprintf("%s %s %s\n", st.Task("[task]"), st.Dim("for the person, not an agent (an agent's claim is refused): tell the user it is waiting; they run, in their own terminal:"), st.Cmd(OneLine(msg.PersonStep(m), 200)))
@@ -453,7 +472,7 @@ func framingLike(line string) bool {
 		t = string(r[:framingRunes])
 	}
 	sk := strings.ReplaceAll(msg.ScreenText(t), " ", "")
-	for _, p := range [...]string{"---", "[aivoicebus", "[task]"} {
+	for _, p := range [...]string{"---", "[aivoicebus", "[task]", "[person"} {
 		if strings.HasPrefix(sk, p) {
 			return true
 		}
