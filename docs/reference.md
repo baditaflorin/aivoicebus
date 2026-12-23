@@ -2359,6 +2359,12 @@ is refused to an agent's session, like `approve` and `deny`:
     aivoicebus proposal approve ID
     aivoicebus proposal reject ID ["why"]
 
+It is decided on the machine where it waits: the decision is signed with that machine's approver key, and counts only
+where that signature verifies. A message that only says "approved" or "rejected", or that another key signed, changes
+nothing there: the proposal stays open, `needs` still lists it, and `proposal show` names who sent what was not
+counted. Another machine cannot check the signature, so it lists the proposal as waiting and says who claims to have
+decided it. An approver signature of a proposal is no approval: it runs no task and installs no token.
+
 An approved proposal becomes a task, offered on the machine the proposal named with `--for` (default: the one that
 filed it), under an id made from the proposal's, so approving cannot make two. The filer is told either way. The
 task is a message like any other: it gives the agent that takes it no authority the sender did not have, and it asks

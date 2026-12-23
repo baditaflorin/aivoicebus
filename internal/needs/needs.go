@@ -93,18 +93,13 @@ type Options struct {
 // `needs` share.
 func Waiting(ms []msg.Message, rel string) []msg.Message {
 	out := make([]msg.Message, 0, len(ms))
-	decided := map[string]bool{} // proposals whose decision is here too: decided on another machine
-	for _, m := range ms {
-		if msg.IsProposalDecision(m) {
-			decided[m.Re] = true
-		}
-	}
 	for _, m := range ms {
 		if m.Retracted != nil || !msg.PersonOnly(m) || UpdateDone(m, rel) {
 			continue
 		}
-		// A proposal is one item until it is decided; what is said about it later is not another.
-		if msg.IsProposalDecision(m) || msg.IsProposalEvidence(m) || (msg.IsProposal(m) && decided[m.ID]) {
+		// A proposal is one item; what is said about it later is not another. Deciding it marks it read
+		// (cli/proposal.go): a message that only says it was decided hides nothing here.
+		if msg.IsProposalDecision(m) || msg.IsProposalEvidence(m) {
 			continue
 		}
 		out = append(out, m)

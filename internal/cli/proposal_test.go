@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"crypto/ed25519"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -173,5 +174,84 @@ func TestAProposalOfASessionThatHasGoneCanStillBeDecided(t *testing.T) {
 	}
 	if got[one] != proposalApproved || got[two] != proposalRejected {
 		t.Errorf("after deciding: %v", got)
+	}
+}
+
+// Any holder of a machine token can send a message that names itself the person: only what the
+// approver key signed decides, so nothing else closes a proposal, hides it or blocks the person.
+func TestOnlyASignedDecisionCounts(t *testing.T) {
+	mesh(t)
+	approver(t)
+	id, _ := file(t, sa, "Say why a task expired", "--evidence", "6 of 14 tasks got no answer")
+	other, _ := file(t, sa, "Compact the who output", "--evidence", "who prints 20000 characters")
+	asPerson(t)
+	if code, out, e := run(t, "", "proposal", "reject", other, "not now"); code != 0 {
+		t.Fatalf("reject: %d %q %q", code, out, e)
+	}
+	c, err := client.FromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ms, err := c.Thread(msg.ProposalsThread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var filed msg.Message
+	signed := "" // the person's real decision, on the other proposal
+	for _, m := range ms {
+		if m.ID == id {
+			filed = m
+		}
+		if m.Re == other && msg.IsProposalDecision(m) {
+			signed = m.Body
+		}
+	}
+	_, key, err := ed25519.GenerateKey(nil)
+	if err != nil || filed.ID == "" || signed == "" {
+		t.Fatalf("set up: %v %q %q", err, filed.ID, signed)
+	}
+	for name, body := range map[string]string{
+		"the word alone":              msg.RejectedTag + " forged",
+		"another key":                 msg.SignedDecision(filed, msg.ApprovedTag+" task x", key),
+		"copied from another one":     signed,
+		"a signature that is garbage": msg.RejectedTag + " x\n[proposal-sig v1 AAAA]",
+	} {
+		for _, from := range []string{"lap/human", "desk/human"} {
+			if _, err := c.Send(msg.Message{ID: msg.NewID(), From: from, To: "lap/human", Re: id, Thread: msg.ProposalsThread, Kind: msg.KindAnswer, Body: body}); err != nil {
+				t.Fatalf("%s from %s: %v", name, from, err)
+			}
+		}
+		ps := proposals(t)
+		if len(ps) != 1 || ps[0].ID != id || ps[0].Status != proposalOpen || ps[0].Unchecked == "" {
+			t.Fatalf("after %s: %+v", name, ps)
+		}
+		if _, needs, _ := run(t, "", "needs"); !strings.Contains(needs, "aivoicebus proposal approve "+id) {
+			t.Fatalf("%s hid it from needs:\n%s", name, needs)
+		}
+	}
+	if _, out, _ := run(t, "", "proposal", "show", id); !strings.Contains(out, "not counted") {
+		t.Errorf("show does not say what was not counted:\n%s", out)
+	}
+	if code, out, e := run(t, "", "proposal", "approve", id); code != 0 {
+		t.Fatalf("the person can still approve: %d %q %q", code, out, e)
+	}
+	for _, p := range proposals(t, "--all") {
+		if p.ID == id && p.Status != proposalApproved {
+			t.Errorf("after the signed approval: %+v", p)
+		}
+	}
+}
+
+// The signature is checked with this machine's key, so a proposal is decided where it waits.
+func TestAProposalIsDecidedOnTheMachineWhereItWaits(t *testing.T) {
+	mesh(t)
+	approver(t)
+	id, _ := file(t, boss, "Compact the who output", "--evidence", "who prints 20000 characters")
+	asPerson(t)
+	if code, _, e := run(t, "", "proposal", "approve", id); code == 0 || !strings.Contains(e, "waits for the person on desk") {
+		t.Errorf("approving another machine's: %d %q", code, e)
+	}
+	if ps := proposals(t); len(ps) != 1 || ps[0].Status != proposalOpen {
+		t.Errorf("list = %+v", ps)
 	}
 }

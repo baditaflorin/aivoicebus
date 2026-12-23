@@ -18,7 +18,8 @@ import (
 )
 
 // Proposals (msg/proposal.go). Agents file and read them; approving and rejecting are the person's,
-// typed at their own terminal with the approver passphrase, as `approve` and `deny` are.
+// typed at their own terminal with the approver passphrase, as `approve` and `deny` are. The decision
+// is signed with that key and counts only where the signature verifies.
 
 const proposalUsage = `usage: proposal add "what should change" --evidence "what shows it" [--evidence ...] [--key NAME] [--for MACHINE] | list [--all] [--json] | show ID | approve ID | reject ID ["why"]`
 
@@ -47,7 +48,9 @@ type proposal struct {
 	At       time.Time `json:"at"`
 	Evidence []string  `json:"evidence"`
 	Decision string    `json:"decision,omitempty"` // what the person's decision says after its tag
-	m        msg.Message
+	// Unchecked names a sender of a decision that did not count: this machine could not check it.
+	Unchecked string `json:"unchecked,omitempty"`
+	m         msg.Message
 }
 
 func proposalCmd(args []string, s Streams) error {
@@ -75,6 +78,7 @@ func readProposals(c *client.Client, now time.Time) ([]*proposal, error) {
 	}
 	var out []*proposal
 	byID := map[string]*proposal{}
+	key, _ := config.ApproverPublic() // no approver key here: no decision can be checked here
 	for _, m := range ms {
 		if !msg.IsProposal(m) {
 			continue
@@ -106,6 +110,12 @@ func readProposals(c *client.Client, now time.Time) ([]*proposal, error) {
 		lines := strings.Split(strings.TrimSpace(view.Sanitise(text)), "\n")
 		switch {
 		case msg.IsProposalDecision(m) && p.Status == proposalOpen:
+			if !msg.CheckDecision(p.m, m, key) {
+				p.Unchecked = view.Name(m.From, msg.MaxIdentity)
+				break
+			}
+			// Signed by this machine's person: read what was signed, not what is shown of it.
+			lines = strings.Split(strings.TrimSpace(view.Sanitise(m.Body)), "\n")
 			if why, ok := strings.CutPrefix(lines[0], msg.ApprovedTag); ok {
 				p.Status, p.Decision = proposalApproved, view.OneLine(strings.TrimSpace(why), proposalEvidenceRunes)
 			} else if why, ok := strings.CutPrefix(lines[0], msg.RejectedTag); ok {
@@ -294,6 +304,9 @@ func printProposal(w io.Writer, p *proposal) {
 	if p.Decision != "" {
 		fmt.Fprintln(w, "  decision:", p.Decision)
 	}
+	if p.Unchecked != "" && p.Status == proposalOpen {
+		fmt.Fprintf(w, "  not counted: a decision from %s that this machine's approver key did not sign (the person decides on %s)\n", p.Unchecked, view.Name(msg.HostOf(p.m.To), msg.MaxIdentity))
+	}
 }
 
 func proposalShow(args []string, s Streams) error {
@@ -338,6 +351,8 @@ func proposalDecide(word string, args []string, s Streams) error {
 	switch {
 	case p == nil:
 		return outbox.NotFoundf("%s is not a proposal the nodes hold: `aivoicebus proposal list --all` lists them", id)
+	case p.m.To != msg.HumanOf(identity.Me()):
+		return fmt.Errorf("proposal %s waits for the person on %s, and only there can the signature of a decision be checked: run `aivoicebus proposal %s %s` on that machine", id, view.Name(msg.HostOf(p.m.To), msg.MaxIdentity), word, id)
 	case p.Status != proposalOpen:
 		return fmt.Errorf("proposal %s is %s already: `aivoicebus proposal show %s` says what was decided", id, p.Status, id)
 	}
@@ -347,7 +362,8 @@ func proposalDecide(word string, args []string, s Streams) error {
 	if err != nil {
 		return fmt.Errorf("proposal %s needs a person at a terminal: %v", word, err)
 	}
-	if _, err := config.OpenApprover(pass); err != nil {
+	signer, err := config.OpenApprover(pass)
+	if err != nil {
 		return err
 	}
 	me := identity.Me()
@@ -365,21 +381,14 @@ func proposalDecide(word string, args []string, s Streams) error {
 		}
 		decision = msg.ApprovedTag + " task " + plan.Msg.ID
 	}
-	// The decision goes to whoever filed it, and to the person of that machine when this is another one,
-	// so it stops waiting for them there.
-	to := []string{p.From}
-	if p.m.To != human {
-		to = append(to, p.m.To)
+	// The decision goes to whoever filed it, signed.
+	plan, err := outbox.Prepare(c, outbox.Request{To: p.From, Re: id, Thread: msg.ProposalsThread, Kind: msg.KindAnswer, From: human, TargetSaid: true,
+		Body: msg.SignedDecision(p.m, decision, signer)}, io.Discard)
+	if err != nil {
+		return err
 	}
-	for _, t := range to {
-		plan, err := outbox.Prepare(c, outbox.Request{To: t, Re: id, Thread: msg.ProposalsThread, Kind: msg.KindAnswer, From: human, TargetSaid: true,
-			Body: strings.TrimSpace(decision)}, io.Discard)
-		if err != nil {
-			return err
-		}
-		if _, err := plan.Send(c); err != nil {
-			return err
-		}
+	if _, err := plan.Send(c); err != nil {
+		return err
 	}
 	_ = c.Ack(id, human)
 	config.Audit(me, "proposal-"+word, "proposal "+id+" from "+p.From)
