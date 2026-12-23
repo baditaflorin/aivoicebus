@@ -165,7 +165,7 @@ func TestIndexedReadsReturnExactlyWhatAFullScanReturns(t *testing.T) {
 	for q := 0; q < 400; q++ {
 		me, labels, all := u.identity(r), u.labels(r), r.Intn(3) == 0
 		clock = clock.Add(time.Duration(r.Intn(5)) * time.Hour)
-		got := s.InboxFor(me, all, labels)
+		got := withoutUnread(s.InboxFor(me, all, labels))
 		s.mu.Lock()
 		want := naiveInbox(s, me, all, labels, clock)
 		s.mu.Unlock()

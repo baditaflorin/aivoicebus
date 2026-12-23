@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -734,8 +735,19 @@ func (c *Client) claimAck(ackID, by string) error {
 	}
 }
 
-// Inbox returns the messages addressed to me; all includes already-acked ones.
+// Inbox returns the messages addressed to me; all includes already-acked ones. Without all, a message
+// that says only that a task was taken or started (msg.StateOnly) is left out: it is a state to look
+// up (`status`, `thread`), not one to put before a reader.
 func (c *Client) Inbox(me string, all bool) ([]msg.Message, error) {
+	ms, err := c.InboxStates(me, all)
+	if !all && !c.Raw {
+		ms = slices.DeleteFunc(ms, msg.StateOnly)
+	}
+	return ms, err
+}
+
+// InboxStates is Inbox with those left in, for a wait that follows what became of a task.
+func (c *Client) InboxStates(me string, all bool) ([]msg.Message, error) {
 	q := "/v1/inbox?me=" + me
 	if all {
 		q += "&all=1"

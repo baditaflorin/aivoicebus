@@ -122,7 +122,7 @@ func Claim(c *client.Client, me string, who Caller, id, body string, settle time
 		return r, nil
 	}
 	if body = strings.TrimSpace(body); body == "" {
-		body = "taking this"
+		body = msg.ClaimBody
 	}
 	if BeforeSend != nil {
 		BeforeSend()
@@ -246,7 +246,7 @@ func Wait(ctx context.Context, c *client.Client, me string, f Filter, d, every t
 			}
 			gen, hasGen = g, true
 		} else {
-			ms, err = c.Inbox(me, false)
+			ms, err = c.InboxStates(me, false)
 			if err != nil && !client.IsUnreachable(err) {
 				return nil, err
 			}
@@ -261,8 +261,12 @@ func Wait(ctx context.Context, c *client.Client, me string, f Filter, d, every t
 				tell = f.Person(m) || tell
 				continue
 			}
-			if f.Thread != "" && f.Progress == nil && msg.IsLapse(m) {
-				continue // the node saying nobody took it is no reply: it stays unread for the inbox
+			if msg.IsLapse(m) && (f.Progress == nil && (f.Thread != "" || msg.IsUnreadNotice(m))) {
+				continue // the node saying nobody took or read it is no reply: it stays unread for the inbox
+			}
+			if f.Progress == nil && msg.StateOnly(m) && (f.Stop == nil || !f.Stop(m)) {
+				_ = c.AckVia(m.ID, me, msg.ViaCLI, 0) // a task was taken: `status` says so, and nobody is woken for it
+				continue
 			}
 			if (m.Kind == msg.KindClaim || m.Kind == msg.KindProgress) && f.Progress != nil && (f.Stop == nil || !f.Stop(m)) {
 				f.Progress(m)

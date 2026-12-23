@@ -254,7 +254,9 @@ func ThreadState(ms []Message) StateView {
 		}
 		// a claim or an answer to the task takes it, while nobody has
 		if Takes(m) && m.Re == root.ID && m.From != v.Offerer && v.Taker == "" && (v.State == "" || v.State == StateOffered) {
-			move(m, StateTaken, "")
+			move(m, StateTaken, workerNote(m))
+		} else if note := workerNote(m); note != "" && m.From == v.Taker && v.State == StateTaken { // approved after the claim
+			v.At, v.Note = m.At, note
 		}
 	}
 	return v

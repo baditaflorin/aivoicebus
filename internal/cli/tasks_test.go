@@ -56,8 +56,8 @@ func TestATaskToAMachineIsTakenByOneSession(t *testing.T) {
 		t.Errorf("a second claim: %d %q", code, e)
 	}
 	t.Setenv("AIVOICEBUS_ME", boss)
-	if _, in, _ := run(t, "", "inbox"); !strings.Contains(in, "[claim]") || !strings.Contains(in, sb) {
-		t.Errorf("the sender is not told who took it:\n%s", in)
+	if _, st, _ := run(t, "", "status", id); !strings.Contains(st, sb) {
+		t.Errorf("the sender cannot see who took it:\n%s", st)
 	}
 	if code, _, e := run(t, "", "claim", id); code == 0 || !strings.Contains(e, "you sent task") {
 		t.Errorf("the sender claiming its own task: %d %q", code, e)

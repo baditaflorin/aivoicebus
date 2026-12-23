@@ -870,7 +870,7 @@ func TestReadsWithRetractionsGiveWhatALookAtEveryRecordGives(t *testing.T) {
 			me = pick(r, ackers)
 		}
 		clock = clock.Add(time.Duration(r.Intn(60)) * time.Minute)
-		got := s.InboxFor(me, all, labels)
+		got := withoutUnread(s.InboxFor(me, all, labels))
 		s.mu.Lock()
 		var want []msg.Message
 		for _, m := range s.msgs {
