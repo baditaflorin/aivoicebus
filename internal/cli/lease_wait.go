@@ -98,7 +98,7 @@ func (w *waiter) writeTicket() error {
 func (w *waiter) leave() {
 	c := leaseClientUntil(w.c, time.Now().Add(5*time.Second))
 	for _, id := range w.tickets {
-		_, _ = c.Retract(id, w.me, false, false)
+		_ = c.Release(id, w.me)
 	}
 	w.tickets = nil
 }

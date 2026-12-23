@@ -164,7 +164,7 @@ func leaseRun(c *client.Client, noNode error, me string, args []string, s Stream
 			if id == "" {
 				continue
 			}
-			if _, err := cleanup.Retract(id, me, false, false); err != nil {
+			if err := cleanup.Release(id, me); err != nil {
 				fmt.Fprintf(s.Err, "aivoicebus: lease run: its lease on %s was not released (%v): it ends when its ttl does\n", key, view.Sanitise(err.Error()))
 			}
 		}
@@ -248,7 +248,7 @@ func leaseRun(c *client.Client, noNode error, me string, args []string, s Stream
 				}
 				timer.Reset(min(leaseRecheck, left))
 			default:
-				if _, err := bounded.Retract(lease.ID, me, false, false); err != nil {
+				if err := bounded.Release(lease.ID, me); err != nil {
 					return stop(fmt.Errorf("could not withdraw the previous lease: %w", err))
 				}
 				lease, next = *next, nil

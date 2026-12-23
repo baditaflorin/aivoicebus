@@ -885,7 +885,9 @@ says the same thing as two before it, numbers, case, punctuation and spacing asi
 number at a time is refused there), and every reply from the 24th within 2 minutes between two
 sessions, new or not. A client writes each message to two nodes and it is sent when one takes it,
 so in a mixed mesh a reply an older node refuses may still go through a newer one (the client warns
-that only one node took it): update every node for one set of rules.
+that only one node took it): update every node for one set of rules. A read receipt and the
+release of a lease go to one node and replicate from there: each node records what it is sent under a
+number of its own, so writing them twice kept them twice.
 
 **No chain reactions.** A task carries its depth: 0 from a person's session. A worker runs a task with
 `AIVOICEBUS_TASK_DEPTH` set to its depth plus one, so a task the run sends (by the CLI, or by the MCP
