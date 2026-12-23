@@ -42,7 +42,7 @@ type Canary struct {
 	Shown         int     `json:"shown"`             // of those, really shown; the rest only in shadow
 	Backlog       int     `json:"backlog,omitempty"` // sent before their session was followed: not in the delays
 	Now           Delays  `json:"now"`
-	NowIdle       int     `json:"now_idle,omitempty"` // of those, for a session that made no tool call meanwhile: nothing wakes one
+	NowIdle       Delays  `json:"now_idle"` // the same for a session that was idle meanwhile: nothing wakes one, so no target
 	Break         Delays  `json:"break"`
 	Sessions      int     `json:"sessions"`
 	ActiveHours   float64 `json:"active_hours"`
@@ -100,7 +100,7 @@ func ReadCanary(since time.Time) Canary {
 		calls[id] = cs
 	}
 
-	var now, brk []time.Duration
+	var now, idle, brk []time.Duration
 	var ran []float64
 	points := map[string][]time.Time{} // by session: the times something came up after a tool call
 	type delivery struct {
@@ -123,9 +123,10 @@ func ReadCanary(since time.Time) Canary {
 		if w, ok := works[l.S]; ok && l.Sent.Before(w.Since) {
 			r.Backlog++
 		} else if l.Moment == MomentNow.String() {
-			now = append(now, l.At.Sub(l.Sent))
 			if l.Point == OnPrompt && !slices.ContainsFunc(calls[l.S], func(c toolCall) bool { return c.at.After(l.Sent) && c.at.Before(l.At) }) {
-				r.NowIdle++
+				idle = append(idle, l.At.Sub(l.Sent))
+			} else {
+				now = append(now, l.At.Sub(l.Sent))
 			}
 		} else {
 			brk = append(brk, l.At.Sub(l.Sent))
@@ -139,7 +140,7 @@ func ReadCanary(since time.Time) Canary {
 			deliveries = append(deliveries, delivery{l.S, l.At, l.Shown})
 		}
 	}
-	r.Now, r.Break = delaysOf(now), delaysOf(brk)
+	r.Now, r.NowIdle, r.Break = delaysOf(now), delaysOf(idle), delaysOf(brk)
 	for _, ts := range points {
 		r.Interruptions += len(ts)
 		for i := 1; i < len(ts); i++ {
@@ -281,8 +282,8 @@ func (r Canary) Print(w io.Writer) {
 		late = fmt.Sprintf("too few to judge, it takes %d", minDelays)
 	}
 	fmt.Fprintf(w, "  urgent and answers      n=%d, p50 %.1f min, p90 %.1f min   target p50 at most %.0f min: %s\n", r.Now.N, r.Now.P50, r.Now.P90, targetNow.Minutes(), late)
-	if r.NowIdle > 0 {
-		fmt.Fprintf(w, "                          %d of them came while the session was idle and waited for its person: nothing wakes one\n", r.NowIdle)
+	if r.NowIdle.N > 0 {
+		fmt.Fprintf(w, "    for an idle session   n=%d, p50 %.1f min, p90 %.1f min   no target: they wait for its person, nothing wakes it\n", r.NowIdle.N, r.NowIdle.P50, r.NowIdle.P90)
 	}
 	fmt.Fprintf(w, "  questions and notes     n=%d, p50 %.1f min, p90 %.1f min\n", r.Break.N, r.Break.P50, r.Break.P90)
 	rate := 0.0

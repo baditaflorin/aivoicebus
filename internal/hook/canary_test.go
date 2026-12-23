@@ -62,7 +62,7 @@ func TestTheCanaryReportCountsWhatWasDecidedAndWhatCameAfter(t *testing.T) {
 		logLine{At: minute(58), Point: OnPrompt, ID: "g", Moment: "now", Sent: minute(56), Shown: true},   // it worked meanwhile
 		logLine{At: minute(179), Point: OnPrompt, ID: "h", Moment: "now", Sent: minute(60), Shown: true},  // idle for two hours
 	)
-	want := Canary{Setting: "shadow", Since: r.Since, Decisions: 8, Shown: 6, Backlog: 1, Now: Delays{6, 2, 119}, NowIdle: 1, Break: Delays{1, 20, 20}, Sessions: 1,
+	want := Canary{Setting: "shadow", Since: r.Since, Decisions: 8, Shown: 6, Backlog: 1, Now: Delays{5, 1, 3}, NowIdle: Delays{1, 119, 119}, Break: Delays{1, 20, 20}, Sessions: 1,
 		ActiveHours: 64.0 / 60, Interruptions: 3, ClosestMin: 20, Followed: 2, Strayed: 1, ShadowAfter: 2, ToolCalls: 61, Started: 1, StartedP95: 3, AnySession: workID}
 	if fmt.Sprintf("%.4f %+v", r.ActiveHours, r) != fmt.Sprintf("%.4f %+v", want.ActiveHours, want) {
 		t.Errorf("\n got %+v\nwant %+v", r, want)
@@ -70,7 +70,7 @@ func TestTheCanaryReportCountsWhatWasDecidedAndWhatCameAfter(t *testing.T) {
 	var out strings.Builder
 	r.HookP95, r.ShellP95 = 6, 5
 	r.Print(&out)
-	for _, s := range []string{"8 in 1 session(s)", "p50 2.0 min", "too few to judge, it takes 10", "1 of them came while the session was idle", "1 of 2 deliveries had 3+ bus calls in the next 10 tool calls (50%)   target at most 10%: MISSED", "p95 6.0 ms now (an empty shell: p95 5.0 ms", "wait; 8 decisions of the 30"} {
+	for _, s := range []string{"8 in 1 session(s)", "n=5, p50 1.0 min", "too few to judge, it takes 10", "for an idle session   n=1, p50 119.0 min", "1 of 2 deliveries had 3+ bus calls in the next 10 tool calls (50%)   target at most 10%: MISSED", "p95 6.0 ms now (an empty shell: p95 5.0 ms", "wait; 8 decisions of the 30"} {
 		if !strings.Contains(out.String(), s) {
 			t.Errorf("missing %q in\n%s", s, out.String())
 		}
