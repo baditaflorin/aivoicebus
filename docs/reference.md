@@ -3104,7 +3104,7 @@ For whoever signs releases:
 `pack`, `nodes` and `pubkey` ask for a sealed key's passphrase on the terminal (`/dev/tty`), never
 from the environment, a flag or a pipe, and refuse where there is none. A plain key file still works
 and prints one warning naming `release seal-key`. `--no-passphrase` writes a plain key on purpose,
-for a fork's CI or a test.
+for a signer that releases unattended (docs/releasing.md, "Unattended releases"), a fork's CI or a test.
 
 A machine that is behind the release the nodes hold is told so by its own session-start hook, in one
 line for the person that the agent relays (no task on the mesh), at most once a day whatever the
@@ -3309,7 +3309,8 @@ the transcript. CI runs that one script on every pull request (see [releasing.md
 
 `deploy/nodes.conf` (copy `deploy/nodes.conf.example`; it is git-ignored) is the one list of mesh nodes: `install.sh` (rolling server
 install), `bootstrap-share.sh` (temporary client download) and
-`make-client-bundle.sh` all read it. `make-client-bundle.sh` builds both Mac
+`make-client-bundle.sh` all read it. A line may end in `unit=NAME`, `bin=/PATH` and `health=IPv4:PORT`
+for a node run its own way (releasing.md, "A node run its own way"). `make-client-bundle.sh` builds both Mac
 binaries and assembles `dist/aivoicebus-client-bundle.tgz` (binaries, node URLs,
 token, `install-client.sh`), which just places the binary and token and runs
 `aivoicebus setup` and `aivoicebus doctor`. The bundle contains the token: it is

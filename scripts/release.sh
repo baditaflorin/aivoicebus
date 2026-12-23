@@ -20,6 +20,8 @@
 # same source/tree/Linux binary, at sign and publish; neither lane can be waived.
 # COMPAT_ON_RECORD selects an alternate path to that additive proof.
 #
+# `sign` uses AIVOICEBUS_SIGNING_KEY=<file> when set, else the key `release pack` uses by itself.
+#
 # then:  deploy/publish-release.sh <outdir> --apply   # put it on the mesh nodes
 #
 # Only `build` reads VERSION from the checkout. `sign` and `github` take the version and commit
@@ -32,6 +34,7 @@ cd "$(dirname "$0")/.."
 # COMPAT_RECORD, like compat.sh --record, means where the person running this is, not the repo root
 case ${COMPAT_RECORD:-} in "" | /*) ;; *) COMPAT_RECORD=$START/$COMPAT_RECORD ;; esac
 case ${COMPAT_ON_RECORD:-} in "" | /*) ;; *) COMPAT_ON_RECORD=$START/$COMPAT_ON_RECORD ;; esac
+case ${AIVOICEBUS_SIGNING_KEY:-} in "" | /*) ;; *) AIVOICEBUS_SIGNING_KEY=$START/$AIVOICEBUS_SIGNING_KEY ;; esac
 STAGE="${1:?usage: release.sh build|sums|sign|github|attach|stamp <outdir>}"
 OUT="${2:?usage: release.sh build|sums|sign|github|attach|stamp <outdir>}"
 PUBLISH_FLAG="${3:-}"
@@ -308,7 +311,7 @@ case "$STAGE" in
     [ "$work" = "$VER" ] || echo "note: this checkout's VERSION says ${work:-nothing}; signing what the binaries are: $VER" >&2
     echo "signing release $VER, commit $SHORT"
     # a sealed key asks for its passphrase here, on /dev/tty: a person types it, once
-    "$TOOL" release pack --dir "$OUT" --version "$VER" --commit "$SHORT" ${NOTES_LINE:+--notes "$NOTES_LINE"}
+    "$TOOL" release pack --dir "$OUT" --version "$VER" --commit "$SHORT" ${NOTES_LINE:+--notes "$NOTES_LINE"} ${AIVOICEBUS_SIGNING_KEY:+--key "$AIVOICEBUS_SIGNING_KEY"}
     "$TOOL" release verify --dir "$OUT"
     write_sums
     echo "signed. Next: scripts/release.sh attach $OUT (the draft CI built) or scripts/release.sh github $OUT, then deploy/publish-release.sh $OUT --apply"

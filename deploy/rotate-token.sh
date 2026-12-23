@@ -114,7 +114,13 @@ roll_out() {
   first=$(mktemp)
   (umask 077; head -n1 "$PAYLOAD" >"$first")
   for n in "${NODES[@]}"; do IFS=: read -r name _ ip <<<"$n"
-    if ! deploy/install.sh --apply --tokens-only "$name" || ! verify_node "$ip" "$first"; then
+    r=0; deploy/install.sh --apply --tokens-only "$name" || r=$?
+    if [ "$r" = 3 ]; then
+      rm -f "$first"
+      echo "node $name was left as it is (above), so it did not get the new token file; stopping here: going on could cut it off from its peers. Nodes already done keep the new file." >&2
+      exit 1
+    fi
+    if [ "$r" != 0 ] || ! verify_node "$ip" "$first"; then
       rm -f "$first"
       echo "node $name did not come back healthy with its peers connected; stopping here. Nodes already done keep the new file; re-run this step after fixing $name." >&2
       exit 1
