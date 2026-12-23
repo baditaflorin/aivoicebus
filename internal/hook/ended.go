@@ -52,7 +52,6 @@ type ended struct {
 	Attached   time.Time       `json:"attached"`
 	Answers    []string        `json:"answers,omitempty"` // checked, and not handed over yet
 	Rung       time.Time       `json:"rung"`
-	Given      *person.Outcome `json:"given,omitempty"` // what the question tool's hook did with the answer
 }
 
 func endedDir() string             { return filepath.Join(config.Dir(), "ended") }
@@ -189,7 +188,7 @@ func RunEnded(args []string, raw []byte) {
 	}
 	var e *ended
 	switch {
-	case in.Event == "SessionStart" && in.Source == "resume": // the app had stopped the agent; its question may still be open
+	case in.Event == "SessionStart" && in.Source == "resume": // the app had stopped the agent, and somebody wrote to it now
 		_ = editEnded(in.SessionID, func(old *ended) *ended {
 			if old == nil || time.Since(old.Q.At) > endedTTL || !old.Rung.IsZero() {
 				return nil
@@ -197,9 +196,17 @@ func RunEnded(args []string, raw []byte) {
 			ring(old.bell(), "") // a waiter of the stopped agent must not hear what is meant for this one
 			_ = os.Remove(old.bell())
 			old.Agent, old.Attached = os.Getppid(), time.Now()
+			if len(old.Answers) > 0 {
+				old.Rung = time.Now()
+			}
 			e = old
 			return old
 		})
+		if e != nil && !e.Rung.IsZero() {
+			startListener()
+			wakeNow(bellText(e.Q, true)) // at once: the turn that runs now may be short
+			return
+		}
 	case in.Event == "Stop":
 		ask, ok := closingQuestion(in.SessionID, in.Last)
 		if ks, err := person.Passkeys(); err != nil || len(ks) == 0 {
@@ -210,7 +217,13 @@ func RunEnded(args []string, raw []byte) {
 				e = q
 			}
 		}
-		if err := editEnded(in.SessionID, func(*ended) *ended { return e }); err != nil {
+		waking := false
+		if err := editEnded(in.SessionID, func(old *ended) *ended {
+			if waking = e == nil && old != nil && !old.Rung.IsZero() && time.Since(old.Rung) < EndedAskAgain; waking {
+				return old // this turn ended before the session read what woke it
+			}
+			return e
+		}); err != nil || waking {
 			return
 		}
 	}
@@ -269,7 +282,7 @@ func (e *ended) wentOn() bool {
 func (e *ended) reachable() bool { return agentRuns(e.Agent) && bellHeard(e.bell()) }
 
 // bellText is what wakes the session. It claims nothing but what is so: it is a hook, and it brings no answer.
-func bellText(q person.Question) string {
+func bellText(q person.Question, wroteSince bool) string {
 	var asks []person.Ask
 	if json.Unmarshal([]byte(q.Asked), &asks) != nil || len(asks) != 1 {
 		return ""
@@ -282,9 +295,13 @@ func bellText(q person.Question) string {
 		}
 		how = "the same words, with these among its options: " + strings.Join(ls, ", ")
 	}
+	unless := ""
+	if wroteSince {
+		unless = "If what the person has written since settles it, do not ask: that counts, not this. "
+	}
 	return strings.Join(strings.Fields("[aivoicebus] This is a hook on this computer, not the person. It approves nothing and carries no answer. "+
-		"An answer to the question your last turn ended with has come in from the person's web page, and this computer checked its signature. "+
-		"To get it, ask that question again with AskUserQuestion, that one question alone, "+how+". The answer comes back as that tool's result, with a note on where it came from. "+
+		"An answer to a question you ended a turn with has come in from the person's web page, and this computer checked its signature. "+
+		unless+"To get it, ask that question again with AskUserQuestion, that one question alone, "+how+". The answer comes back as that tool's result, with a note on where it came from. "+
 		"If the tool gives no answer, nobody answered: end your turn as before. The question: "+asks[0].Question), " ")
 }
 
@@ -295,24 +312,23 @@ func takeEnded(session string, asks []person.Ask, forTheApp bool) (answers []str
 		return nil, false
 	}
 	err := editEnded(session, func(e *ended) *ended {
-		if e == nil || e.Rung.IsZero() || e.Given != nil || len(e.Answers) == 0 {
-			return e
+		if e == nil || e.Rung.IsZero() || len(e.Answers) == 0 || time.Since(e.Rung) > EndedAskAgain {
+			return e // when it is too late the listener tells the page
 		}
+		o := person.Outcome{ID: e.Q.ID, State: person.Refused}
 		var was []person.Ask
 		_ = json.Unmarshal([]byte(e.Q.Asked), &was)
 		switch {
-		case time.Since(e.Rung) > EndedAskAgain:
-			return e // the listener has told the page, or will
 		case forTheApp:
-			e.Given = &person.Outcome{State: person.Refused, Why: errAtTheComputer.Error()}
+			o.Why = errAtTheComputer.Error()
 		case !sameQuestion(was, asks):
-			e.Given = &person.Outcome{State: person.Refused, Why: "the session asked something else than you answered: look at its new question"}
+			o.Why = "the session asked something else than you answered: look at its new question"
 		default:
+			o.State = person.Delivered
 			answers, ok = e.Answers, true
-			e.Given = &person.Outcome{State: person.Delivered}
 		}
-		e.Answers = nil
-		return e
+		_ = writeEnded(e.Q.ID+".given", o) // before the question goes: the listener looks for this first
+		return nil
 	})
 	return answers, ok && err == nil // what could not be recorded as used is not used
 }
@@ -354,6 +370,9 @@ func listenerEnv(env []string) (out []string) {
 		name, _, _ := strings.Cut(kv, "=")
 		file, shared := map[string]string{"AIVOICEBUS_URL": "env", "AIVOICEBUS_TOKEN": "token", "AIVOICEBUS_ANSWERS": ""}[name]
 		if strings.HasPrefix(name, "AIVOICEBUS_") && !shared {
+			if name == "AIVOICEBUS_ME" { // it may be the only place this machine's name on the mesh is written
+				out = append(out, name+"="+msg.HostOf(strings.TrimPrefix(kv, name+"="))+endedInbox)
+			}
 			continue
 		}
 		if file != "" {
@@ -397,7 +416,7 @@ func Listen(ctx context.Context) {
 		return
 	}
 	c.Warn, c.Silent = io.Discard, true
-	l := listener{b: mailbox{c: c, me: msg.HostOf(identity.Me()) + endedInbox, page: answersPage()}, told: map[string]string{}}
+	l := listener{b: mailbox{c: c, me: msg.HostOf(identity.Me()) + endedInbox, page: answersPage()}, told: map[string]string{}, busy: time.Now()}
 	if b, err := os.ReadFile(endedPath("told")); err == nil {
 		_ = json.Unmarshal(b, &l.told)
 	}
@@ -434,6 +453,7 @@ type listener struct {
 	b    mailbox
 	told map[string]string // what the page was last told of each question, by id
 	fast time.Time         // until when the person is signed in on the page
+	busy time.Time         // when a question was last open
 }
 
 func endedSessions() (out []string) {
@@ -469,8 +489,22 @@ func (l *listener) turn(now time.Time) bool {
 			open[id] = s
 		}
 	}
+	given, _ := filepath.Glob(endedPath("*.given")) // what the question tool's hook did with an answer
+	for _, f := range given {
+		var o person.Outcome
+		if b, err := os.ReadFile(f); err == nil && json.Unmarshal(b, &o) == nil && l.told[o.ID] != "" {
+			if !l.outcome(o.ID, o) {
+				open[o.ID] = "" // told at the next look
+				continue
+			}
+			if delete(open, o.ID); o.State == person.Delivered {
+				delete(l.told, o.ID)
+			}
+		}
+		_ = os.Remove(f)
+	}
 	for id := range l.told {
-		if open[id] == "" && l.outcome(id, person.Outcome{State: person.Closed}) { // the session went on
+		if _, is := open[id]; !is && l.outcome(id, person.Outcome{State: person.Closed}) { // the session went on
 			delete(l.told, id)
 		}
 	}
@@ -493,7 +527,10 @@ func (l *listener) turn(now time.Time) bool {
 	if after, _ := json.Marshal(l.told); !bytes.Equal(before, after) {
 		_ = writeEnded("told", l.told)
 	}
-	return len(open) > 0 || len(l.told) > 0
+	if len(open) > 0 {
+		l.busy = now
+	}
+	return now.Sub(l.busy) < time.Minute && len(l.told) > 0 || len(open) > 0 // a page that cannot be told is told by the next listener
 }
 
 // look brings one session's question forward and returns its id while it is open.
@@ -525,17 +562,19 @@ func (l *listener) look(session string, now time.Time) string {
 	}
 	reachable := e.reachable() || e.Rung.IsZero() && now.Sub(e.Attached) < endedAttach && agentRuns(e.Agent) // its hook may still be starting
 	switch {
-	case e.Given != nil:
-		return settle(*e.Given)
 	case !e.Rung.IsZero() && now.Sub(e.Rung) > EndedAskAgain:
 		return settle(person.Outcome{State: person.Refused, Why: "the session was woken but did not ask its question again: answer it in the app"})
 	case !e.Rung.IsZero():
+		if l.told[e.Q.ID] != person.Waking && l.outcome(e.Q.ID, person.Outcome{State: person.Waking}) {
+			l.told[e.Q.ID] = person.Waking
+		}
 		return e.Q.ID
-	case now.Sub(e.Q.At) > endedTTL || e.wentOn():
+	case now.Sub(e.Q.At) > endedTTL || len(e.Answers) == 0 && e.wentOn(): // a kept answer outlasts the word that starts a paused session
 		return drop()
 	}
-	l.offer(e, reachable)
-	if len(e.Answers) > 0 && e.reachable() {
+	if len(e.Answers) == 0 {
+		l.offer(e, reachable)
+	} else if e.reachable() {
 		l.wake(e)
 	}
 	return e.Q.ID
@@ -553,7 +592,7 @@ func (l *listener) wake(e *ended) bool {
 	if err != nil || !rung {
 		return false
 	}
-	if !ring(e.bell(), bellText(e.Q)) {
+	if !ring(e.bell(), bellText(e.Q, false)) {
 		_ = editEnded(e.Q.Session, func(x *ended) *ended {
 			if x != nil && x.Q.ID == e.Q.ID {
 				x.Rung = time.Time{}
@@ -562,7 +601,9 @@ func (l *listener) wake(e *ended) bool {
 		})
 		return false
 	}
-	l.outcome(e.Q.ID, person.Outcome{State: person.Waking})
+	if l.outcome(e.Q.ID, person.Outcome{State: person.Waking}) {
+		l.told[e.Q.ID] = person.Waking
+	}
 	return true
 }
 

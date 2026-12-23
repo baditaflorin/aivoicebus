@@ -29,6 +29,12 @@ var waitForBell = func(path string) {
 	_ = syscall.Exec("/bin/sh", []string{"sh", "-c", bellWait, "aivoicebus-bell", path}, os.Environ())
 }
 
+// wakeNow wakes the agent from the hook itself, as the shell that waits does; a variable so tests go on.
+var wakeNow = func(text string) {
+	_, _ = os.Stderr.WriteString(text + "\n")
+	os.Exit(2)
+}
+
 // openBell opens the pipe for writing; it fails when nobody holds the other end.
 func openBell(path string) *os.File {
 	fd, err := syscall.Open(path, syscall.O_WRONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)

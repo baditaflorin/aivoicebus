@@ -29,6 +29,8 @@ type endedLab struct {
 func newEndedLab(t *testing.T) *endedLab {
 	l := &endedLab{questionLab: newQuestionLab(t), woken: make(chan string, 9)}
 	poll, fast, again, attach, wait, start := EndedPoll, EndedFastPoll, EndedAskAgain, endedAttach, waitForBell, startListener
+	now := wakeNow
+	wakeNow = func(text string) { l.woken <- text }
 	EndedPoll, EndedFastPoll = 5*time.Millisecond, 5*time.Millisecond
 	ctx, cancel := context.WithCancel(context.Background())
 	var ends []chan struct{}
@@ -73,6 +75,7 @@ func newEndedLab(t *testing.T) *endedLab {
 			<-end
 		}
 		EndedPoll, EndedFastPoll, EndedAskAgain, endedAttach, waitForBell, startListener = poll, fast, again, attach, wait, start
+		wakeNow = now
 	})
 	return l
 }
@@ -96,6 +99,21 @@ func (l *endedLab) offered(t *testing.T) person.Ended {
 	l.q, l.me = e.Question, m.From
 	return e
 }
+
+// record adds lines to the session's transcript, and wrote is somebody writing to the session.
+func (l *endedLab) record(t *testing.T, lines ...string) {
+	t.Helper()
+	f, err := os.OpenFile(l.transcript, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	at := time.Now().Add(5 * time.Second).UTC().Format(time.RFC3339)
+	for _, s := range lines {
+		_, _ = f.WriteString(strings.ReplaceAll(s, "AT", at) + "\n")
+	}
+}
+func (l *endedLab) wrote(t *testing.T) { t.Helper(); l.record(t, `{"type":"user","timestamp":"AT"}`) }
 
 func (l *endedLab) says(t *testing.T, state, why string) {
 	t.Helper()
@@ -221,15 +239,12 @@ func TestASessionThatWentOnIsNotOffered(t *testing.T) {
 	l.stop(t, "Blue or green?")
 	l.listen()
 	l.offered(t)
-	f, _ := os.OpenFile(l.transcript, os.O_APPEND|os.O_WRONLY, 0)
-	at := time.Now().Add(5 * time.Second).UTC().Format(time.RFC3339)
-	_, _ = f.WriteString(`{"type":"assistant","timestamp":"` + at + `"}` + "\n" + `{"type":"user","isMeta":true,"timestamp":"` + at + `"}` + "\n")
+	l.record(t, `{"type":"assistant","timestamp":"AT"}`, `{"type":"user","isMeta":true,"timestamp":"AT"}`)
 	time.Sleep(50 * time.Millisecond)
 	if loadEnded(endedSession) == nil {
 		t.Fatal("dropped although nobody wrote to the session")
 	}
-	_, _ = f.WriteString(`{"type":"user","timestamp":"` + at + `"}` + "\n")
-	f.Close()
+	l.wrote(t)
 	l.says(t, person.Closed, "")
 	if s := l.wokenWith(t); s != "" {
 		t.Fatal(s)
@@ -278,13 +293,19 @@ func TestAnAnswerWaitsForAPausedSession(t *testing.T) {
 	if loadEnded(endedSession).Agent != gone.Process.Pid {
 		t.Fatal("only a resume brings a session back")
 	}
+	l.wrote(t) // the word that made the app run it again
+	time.Sleep(50 * time.Millisecond)
 	hookOn(t, strings.Replace(resume, "SOURCE", "resume", 1))
-	if s := l.wokenWith(t); !strings.Contains(s, "Blue or green?") {
+	if s := l.wokenWith(t); !strings.Contains(s, "Blue or green?") || !strings.Contains(s, "written since settles it") {
 		t.Fatal(s)
 	}
+	l.says(t, person.Waking, "")
+	l.stop(t, "Going on.") // that short turn ends before the session read it
 	if out := hookOn(t, asking("Blue or green?", "Blue", "Green")); !strings.Contains(out, `"Blue or green?":"Green"`) {
 		t.Fatal(out)
 	}
+	l.stop(t, "Green it is.") // sooner than the listener looks
+	l.says(t, person.Delivered, "")
 }
 
 func TestForgedAnswersWakeNobody(t *testing.T) {
@@ -361,7 +382,7 @@ func TestTheListenerGoesByTheMachinesOwnFiles(t *testing.T) {
 	newQuestionLab(t)
 	_ = os.WriteFile(filepath.Join(filepath.Dir(endedDir()), "token"), []byte("t"), 0o600)
 	got := strings.Join(listenerEnv([]string{"PATH=/bin", "AIVOICEBUS_ME=air/x", "AIVOICEBUS_TOKEN=one-session's", "AIVOICEBUS_URL=http://n", "AIVOICEBUS_ANSWERS=p/a"}), " ")
-	if got != "PATH=/bin AIVOICEBUS_URL=http://n AIVOICEBUS_ANSWERS=p/a" {
+	if got != "PATH=/bin AIVOICEBUS_ME=air/question.ended AIVOICEBUS_URL=http://n AIVOICEBUS_ANSWERS=p/a" {
 		t.Fatal(got)
 	}
 }

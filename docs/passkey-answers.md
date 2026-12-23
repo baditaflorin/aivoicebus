@@ -89,8 +89,9 @@ What the page is told: `kept` (checked, the session is paused), `waking`, then `
 `refused` with the reason. `closed` means the session went on by itself.
 
 **A paused session cannot be woken.** Claude's desktop app stops the process of idle sessions, soon when memory is short (a median of 18 idle
-minutes on one busy Mac). The page is told, and the answer is kept, for up to 8 hours after the turn ended. When the app runs the session again,
-because somebody opens or continues it, the `SessionStart` hook takes up the wait and the answer goes in, unless the session was given something else to do first.
+minutes on one busy Mac), and only a message starts it again; opening the session does not. The page is told, and the answer is kept, for up to 8
+hours after the turn ended. Any word written to the session there starts it, and its `SessionStart` hook wakes it for the answer at once. The text then
+adds that what the person wrote since counts more. While a hold is on, closing questions go to the question tool, and a session that waits in it is not paused.
 
 What it costs: a waiting hook is a shell asleep on a named pipe (nothing polls). One listener a machine, `question-hook --listen`, looks at the
 mesh every 5 seconds, every second while the person is signed in; a hook starts it, and it ends when no question is left. Not on Windows.
