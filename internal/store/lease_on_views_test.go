@@ -169,7 +169,7 @@ func TestLeaseRetentionOnViewsScopedRetractionNoticesAndTruth(t *testing.T) {
 			if len(thread) != 2 || thread[0].Retracted == nil || !thread[0].Retracted.Leak || thread[1].Body != ms[len(ms)-1].Body {
 				t.Fatal("retraction lost cold truth or the ordinary reply", thread)
 			}
-			notices := s.Inbox("person/reader", false)
+			notices := withoutUnread(s.Inbox("person/reader", false))
 			if len(notices) != 1 || notices[0].From != msg.NoticeFrom || notices[0].Re != root.ID {
 				t.Fatal("reader lost its scoped retraction notice", notices)
 			}
@@ -180,7 +180,7 @@ func TestLeaseRetentionOnViewsScopedRetractionNoticesAndTruth(t *testing.T) {
 			} else if !reflect.DeepEqual(got, golden) {
 				t.Fatalf("retraction notice/receipt/raw parity changed: got%+v want%+v", got, golden)
 			}
-			if err := s.Ack(notices[0].ID, "person/reader"); err != nil || len(s.Inbox("person/reader", false)) != 0 {
+			if err := s.Ack(notices[0].ID, "person/reader"); err != nil || len(withoutUnread(s.Inbox("person/reader", false))) != 0 {
 				t.Fatal("acknowledged notice reappeared", err)
 			}
 			onViewsAssertNotPinned(t, s, mode, root.ID)

@@ -34,6 +34,9 @@ const minOverrideWhy = 10
 // the command may take. A variable so a test need not wait minutes.
 var leaseRenewEvery = func(ttl time.Duration) time.Duration { return ttl / 3 }
 
+// leaseRecheck is how often a renewal that too few nodes back is looked at again.
+var leaseRecheck = 2 * time.Second
+
 // leaseRun is `lease run KEY [--ttl 30m] [--note TEXT] -- CMD [ARGS...]`: take the lease or refuse,
 // run CMD, and release the lease when CMD ends, whatever ended it but a kill -9 (then the ttl
 // does). Lost or unverifiable ownership stops CMD; otherwise its exit code is preserved.
@@ -48,6 +51,8 @@ func leaseRun(c *client.Client, noNode error, me string, args []string, s Stream
 	ttl := fl.String("ttl", "30m", "how long the lease survives a run that dies (it is extended while the command runs)")
 	note := fl.String("note", "", "what you are doing, for the others")
 	settle := fl.Duration("settle", time.Second, "how long to wait for a lease taken elsewhere at the same moment")
+	wait := fl.Bool("wait", false, "when the lease is held, get in line for it and run CMD when it is this run's turn")
+	span := fl.Duration("for", defaultLineFor, "with --wait: how long to wait at most (then nothing runs: exit 6)")
 	override := fl.String("override-hold", "", "run CMD although the lease is held or cannot be checked: who agreed and why (recorded in the audit log, the holder is told)")
 	if slices.ContainsFunc(before, func(a string) bool { return a == "-h" || a == "-help" || a == "--help" }) {
 		// The flags and exit 0 whatever else is given: a script probes for `lease run` with this, as
@@ -82,8 +87,16 @@ func leaseRun(c *client.Client, noNode error, me string, args []string, s Stream
 	if overriding && len([]rune(strings.TrimSpace(*override))) < minOverrideWhy {
 		return outbox.Usagef("lease run --override-hold needs a reason of at least %d characters: who agreed, and why the lease does not apply", minOverrideWhy)
 	}
+	if overriding && *wait {
+		return outbox.Usagef("lease run: --wait waits for the lease and --override-hold runs without it: give one of them")
+	}
+	if *wait {
+		if err := errors.Join(checkLineKey(key), checkLineFor(*span)); err != nil {
+			return err
+		}
+	}
 	argv := args[dash+1:]
-	if len(msg.LeaseBody(key, leaseRenewalNote(*note, "0000000000"))) > msg.MaxBody {
+	if len(msg.LeaseBody(key, msg.RenewalNote(*note, "0000000000"))) > msg.MaxBody {
 		return outbox.Usagef("lease run --note is too long to leave room for renewal provenance (maximum body %d bytes)", msg.MaxBody)
 	}
 	if f, ok := s.In.(*os.File); ok && term.IsTerminal(f) {
@@ -99,20 +112,36 @@ func leaseRun(c *client.Client, noNode error, me string, args []string, s Stream
 	// The lease is taken or refused here; a refusal that --override-hold waives runs CMD without one.
 	var holder *msg.Lease
 	var lease msg.Message
-	var live []msg.Lease
 	why := noNode
-	if why == nil {
-		live, why = c.Leases()
-	}
-	if why == nil {
-		for _, h := range msg.Holders(live) {
-			if h.Key == key {
-				holder = &msg.Lease{Key: h.Key, By: h.By, ID: h.ID, At: h.At, Until: h.Until, Note: h.Note}
+	switch {
+	case why != nil:
+	case *wait:
+		// In line even when the key looks free, so that two runs that start together keep their order. A run
+		// that is told to wait outlives the session that started it: the lease is the run's own.
+		w := &waiter{c: c, me: me, key: key, note: *note, ttl: *ttl, settle: *settle, until: time.Now().Add(*span), sig: sigc, s: s}
+		if lease, why = w.wait(); why != nil {
+			if err := w.ended(why, *span); err != why {
+				return err
 			}
 		}
-		if holder == nil {
-			lease, holder, why = sendLease(c, me, key, *note, *ttl, "", *settle, s)
+	default:
+		var st keyState
+		if st, why = lookAtKey(c, me, key, claimAgree); why != nil {
+			break
 		}
+		if holder = st.holder; holder != nil {
+			break
+		}
+		warnAlike(key, st.alike, s)
+		if first := lineFirst(key, me, st.line); first != "" {
+			if !overriding {
+				fmt.Fprintf(s.Err, "error: %s; %s did not run: run it again with `--wait` to get in line, or with `--override-hold \"who agreed and why\"` (audited)\n", view.Sanitise(first), argv[0])
+				return exitError{exitLeaseHeld}
+			}
+			why = errors.New(first)
+			break
+		}
+		lease, holder, why = sendLease(c, me, key, *note, *ttl, "", "", *settle, s)
 	}
 	held := false // this run holds the lease and must release it
 	if why != nil || holder != nil {
@@ -135,7 +164,7 @@ func leaseRun(c *client.Client, noNode error, me string, args []string, s Stream
 			if id == "" {
 				continue
 			}
-			if _, err := cleanup.Retract(id, me, false, false); err != nil {
+			if err := cleanup.Release(id, me); err != nil {
 				fmt.Fprintf(s.Err, "aivoicebus: lease run: its lease on %s was not released (%v): it ends when its ttl does\n", key, view.Sanitise(err.Error()))
 			}
 		}
@@ -184,7 +213,8 @@ func leaseRun(c *client.Client, noNode error, me string, args []string, s Stream
 		release()
 		return fmt.Errorf("lease run: stopped %s because ownership of %s could not be maintained: %w", argv[0], key, why)
 	}
-	for last := lease.ID; ; {
+	var next *msg.Message // the renewal under way: written, and not yet backed by most nodes
+	for {
 		select {
 		case sig := <-sigc:
 			// CMD has its own group, including its children, so forward ^C too.
@@ -193,21 +223,36 @@ func leaseRun(c *client.Client, noNode error, me string, args []string, s Stream
 			// Bound all failover, POST and settlement I/O by the existing
 			// claim's expiry, leaving time to stop work before it becomes free.
 			bounded := leaseClientUntil(c, lease.Exp.Add(-margin))
-			next, other, err := sendLease(bounded, me, key, *note, *ttl, last, 0, s)
-			// At most the previous and attempted replacement are ours to clean up.
-			owned = []string{last, next.ID}
+			if next == nil {
+				m, err := writeClaim(bounded, me, key, *note, *ttl, lease.ID, s)
+				if err != nil {
+					return stop(err)
+				}
+				// At most the previous and attempted replacement are ours to clean up.
+				next, owned = &m, []string{lease.ID, m.ID}
+			}
+			n, err := judgeClaim(bounded, key, next.ID, lease.ID)
 			switch {
 			case err != nil:
-				return stop(err)
-			case other != nil:
-				return stop(fmt.Errorf("%s", view.Sanitise(leaseLine(*other, me))))
+				return stop(fmt.Errorf("could not settle lease ownership: %w", err))
+			case n.Verdict == msg.ClaimLost:
+				return stop(fmt.Errorf("%s", view.Sanitise(leaseLine(n.Rival, me))))
+			case n.Verdict == msg.ClaimMissing:
+				return stop(errors.New("the nodes do not have the renewal just written")) // nextstep: a reason inside the sentence stop writes
+			case n.Verdict == msg.ClaimPending:
+				// Too few nodes back the renewal so far (it is replicating, or one is restarting). The claim
+				// it replaces still holds the key and stays until then, and for as long as that lasts CMD may go on.
+				left := time.Until(lease.Exp.Add(-margin))
+				if left <= 0 {
+					return stop(noMajority(n.For, len(c.URLs)))
+				}
+				timer.Reset(min(leaseRecheck, left))
 			default:
-				if _, err := bounded.Retract(last, me, false, false); err != nil {
+				if err := bounded.Release(lease.ID, me); err != nil {
 					return stop(fmt.Errorf("could not withdraw the previous lease: %w", err))
 				}
-				last = next.ID
-				lease = next
-				owned = []string{last}
+				lease, next = *next, nil
+				owned = []string{lease.ID}
 				timer.Reset(nextRenewal())
 			}
 		case err := <-done:
@@ -250,6 +295,10 @@ func refuseLease(key, cmd, me string, holder *msg.Lease, why error, s Streams) e
 func overrideHold(c *client.Client, me, key, cmd, reason string, holder *msg.Lease, why error, s Streams) {
 	reason = view.OneLine(reason, 200)
 	state, shown := "the nodes could not be asked", fmt.Sprintf("%s could not be checked: no node answered", key)
+	if why != nil && !client.IsUnreachable(why) && !errors.Is(why, client.ErrNoURL) {
+		state = view.OneLine(why.Error(), 200)
+		shown = state
+	}
 	if holder != nil {
 		state = "held by " + holder.By + " until " + holder.Until.UTC().Format(time.RFC3339)
 		if holder.Note != "" {

@@ -159,3 +159,54 @@ func TestAskStillPicksItsOwnSessionWithAWiderWindow(t *testing.T) {
 		t.Errorf("ask is its own check: %d %q", code, e)
 	}
 }
+
+// A message to everyone needs a reason: every session that starts today is shown it.
+func TestSendToEveryoneNeedsAReason(t *testing.T) {
+	s := deadSession(t)
+	for _, extra := range [][]string{nil, {"--dry-run"}} {
+		code, out, e := run(t, "", append(append([]string{"send", "--to", "all"}, extra...), "the nodes restart at 15:00Z")...)
+		if code == 0 || out != "" || !strings.Contains(e, "@repo=alpha (1)") || !strings.Contains(e, "--why") {
+			t.Fatalf("%v: %d %q %q", extra, code, out, e)
+		}
+	}
+	if n := s.Stats().Messages; n != 0 {
+		t.Fatalf("a refused send stored %d message(s)", n)
+	}
+	code, out, e := run(t, "", "send", "--to", "all", "--why", "every session drops its wait", "the nodes restart at 15:00Z")
+	if code != 0 {
+		t.Fatalf("with a reason: %d %q %q", code, out, e)
+	}
+	id, _ := sentID(t, out)
+	if m := held(t, s, id); m.Body != "the nodes restart at 15:00Z\nto everyone because: every session drops its wait" {
+		t.Errorf("body: %q", m.Body)
+	}
+	// An fyi is only counted, and --force lifts every guardrail.
+	for _, args := range [][]string{{"--prio", "fyi", "merged"}, {"--force", "stop writing to the share"}} {
+		if code, _, e := run(t, "", append([]string{"send", "--to", "all"}, args...)...); code != 0 {
+			t.Errorf("%v: %d %q", args, code, e)
+		}
+	}
+}
+
+// Who works in the repository of a session that is gone is named wherever they are, and also when the
+// message is sent to it anyway.
+func TestAGoneSessionNamesWhoWorksInItsRepositoryOnAnyMachine(t *testing.T) {
+	deadSession(t)
+	session(t, "far/codex.peer", "repo=alpha")
+	run(t, "", "inbox")
+	session(t, "desk/claude.me", "")
+	_, _, e := run(t, "", "send", "--to", "lap/claude.dead", "the PR is ready")
+	if !strings.Contains(e, "in repo alpha now: ") || !strings.Contains(e, "far/codex.peer") || !strings.Contains(e, "--to @repo=alpha") {
+		t.Errorf("the refusal: %s", e)
+	}
+	for within, want := range map[string]string{"0": "note: lap/claude.dead was last seen", "2h": "warning: lap/claude.dead has read nothing"} {
+		code, _, e := run(t, "", "send", "--to", "lap/claude.dead", "--queue", "--read-within", within, "the PR is ready")
+		if code != 0 || !strings.Contains(e, want) || strings.Count(e, "far/codex.peer") != 1 {
+			t.Errorf("sent anyway, --read-within %s: %d %s", within, code, e)
+		}
+	}
+	// of a session nobody ever saw, the plan already says that the message waits for it to start
+	if code, _, e := run(t, "", "send", "--to", "lap/claude.never", "--queue", "the PR is ready"); code != 0 || strings.Contains(e, "note: ") || !strings.Contains(e, "it waits for one to start") {
+		t.Errorf("sent to a session that never was: %d %s", code, e)
+	}
+}

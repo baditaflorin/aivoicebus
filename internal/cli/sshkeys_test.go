@@ -130,3 +130,32 @@ func TestSSHKeyAutoPublicationIsCachedAndRotates(t *testing.T) {
 		t.Fatalf("rotation: %+v %v", leases, err)
 	}
 }
+
+// The session-start hook runs `publish --auto` on every machine. One with no key at the default path has nothing to
+// share: that must not be recorded as a failure (`retro` was 90% this on one Mac). A person who asks still hears why.
+func TestSSHKeyAutoPublicationWithoutAKeyIsNotAFailure(t *testing.T) {
+	mesh(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("AIVOICEBUS_ME", "alice/codex.1")
+	t.Setenv("AIVOICEBUS_SSH_PUBLIC_KEY", "")
+	if code, _, e := run(t, "", "ssh-keys", "publish", "--auto"); code != 0 || e != "" {
+		t.Fatalf("publish --auto with no key: exit %d, %q; want a silent 0", code, e)
+	}
+	if b, _ := os.ReadFile(filepath.Join(config.Dir(), "usage.jsonl")); strings.Contains(string(b), `"friction"`) {
+		t.Fatalf("a machine with no key was recorded as a failure: %s", b)
+	}
+	if code, _, e := run(t, "", "ssh-keys", "publish"); code == 0 || !strings.Contains(e, "id_ed25519.pub") {
+		t.Fatalf("publish by hand with no key: exit %d, %q; want an error that names the file", code, e)
+	}
+	// A key that is there and cannot be read as one is still a failure.
+	if err := os.MkdirAll(filepath.Join(home, ".ssh"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".ssh", "id_ed25519.pub"), []byte("not a key\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := run(t, "", "ssh-keys", "publish", "--auto"); code == 0 {
+		t.Fatal("publish --auto hid a broken key file")
+	}
+}

@@ -80,6 +80,7 @@ func init() {
 		"ask":       askCmd,
 		"claim":     claimCmd,
 		"decline":   declineCmd,
+		"deliver":   deliverCmd,
 		"queue":     queueCmd,
 		"wait":      waitCmd,
 		"ping":      pingCmd,
@@ -207,7 +208,7 @@ func screenForAgent(m msg.Message) string {
 	if why == "" || config.Released(m.ID) {
 		return ""
 	}
-	config.NoteHeld(m.ID, why)
+	config.NoteHeld(m.ID, why, msg.HeldUntil(m))
 	return why
 }
 

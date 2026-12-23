@@ -9,10 +9,11 @@ import (
 	"time"
 )
 
-// What aivoicebus puts into agents' context on this machine: every hook output, MCP tool result
-// and agent-facing CLI read is one line of usage.jsonl (mode 0600; at most usageKeep bytes, then
-// usage.jsonl.1), so `aivoicebus usage` can say what the bus costs a session. Counts only: never
-// the text. The same file keeps friction lines (NoteFriction): what got in a session's way, as a
+// What aivoicebus prints for agents on this machine: every hook output, MCP tool result and
+// agent-facing CLI read is one line of usage.jsonl (mode 0600; at most usageKeep bytes, then
+// usage.jsonl.1). A command's output may go through a pipe before the agent sees it, so this is a
+// ceiling: `aivoicebus tokens` uses it only for a session that has no transcript to measure
+// (internal/transcript). Counts only: never the text. The same file keeps friction lines (NoteFriction): what got in a session's way, as a
 // cause word, for `aivoicebus retro`.
 
 const (
@@ -20,7 +21,7 @@ const (
 	usageKeep = 2 << 20
 )
 
-// UsageLine is one record: who got how many characters, from what ("hook:start", "mcp:aivoicebus_wait", "cli:inbox").
+// UsageLine is one record: for whom how many characters were printed, by what ("hook:start", "mcp:aivoicebus_wait", "cli:inbox").
 // A line with a Friction word counts no context: it says that What failed for Me, and why.
 type UsageLine struct {
 	At       time.Time `json:"at"`
@@ -39,7 +40,7 @@ var (
 	refWord   = regexp.MustCompile(`^[0-9a-f]{10}$`)
 )
 
-// NoteUsage records that what gave me chars characters of context. Best effort: a failure to
+// NoteUsage records that what printed chars characters for me. Best effort: a failure to
 // write is not the caller's problem.
 func NoteUsage(me, what string, chars int) {
 	if chars > 0 {

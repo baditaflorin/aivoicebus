@@ -2,6 +2,7 @@ package store
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -408,6 +409,123 @@ func TestAnOfferIsNeverStoredOrReplicated(t *testing.T) {
 			if got.Offer != nil {
 				t.Errorf("message %s is held with an offer: %+v", got.ID, got.Offer)
 			}
+		}
+	}
+}
+
+// labelled reads me's inbox with labels and reports whether task id is in it.
+func labelled(s *Store, me, labels, id string) bool {
+	for _, m := range s.InboxFor(me, false, msg.ParseLabels(labels)) {
+		if m.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// A session that said it has a job of its own is offered nothing, however ready it is, and is not
+// counted among those the task could still go to; a task sent to it by name reaches it.
+func TestASessionWithItsOwnJobIsOfferedNoTask(t *testing.T) {
+	s, clock := retractStore(t)
+	const side, other = "lap/claude.s1", "lap/claude.o2"
+	labelled(s, side, "offers=none", "")
+	s.NoteTitle(side, "side: port the parser")
+	end := s.HoldRead(side, clock.Add(20*time.Second), &msg.WaitScope{})
+	defer end(false)
+	task := offerTask(t, s, "lap")
+	if labelled(s, side, "offers=none", task.ID) {
+		t.Fatal("a session with a job of its own was offered a machine's task")
+	}
+	got := offered(s, other, task.ID)
+	if got == nil || got.Offer == nil || got.Offer.Left != 0 {
+		t.Fatalf("the next session is not offered it at once as the only one that could take it: %+v", got)
+	}
+	if named := offerTask(t, s, side); !labelled(s, side, "offers=none", named.ID) {
+		t.Error("a task sent to the session by name does not reach it")
+	}
+	again, err := s.Send(msg.Message{From: offerBoss, To: "lap", Kind: msg.KindTask, Body: "and the next one"})
+	if err != nil || !labelled(s, side, "tool=claude", again.ID) {
+		t.Error("the session dropped the label and is still offered nothing")
+	}
+}
+
+// Everybody about has a job of their own: the sender is told that, not that nobody is there.
+func TestTheSenderHearsThatEverySessionHasItsOwnJob(t *testing.T) {
+	s, clock := retractStore(t)
+	const side = "lap/claude.s1"
+	task := offerTask(t, s, "lap")
+	*clock = clock.Add(msg.EscalateAfter)
+	labelled(s, side, "offers=none", "")
+	var told string
+	for _, m := range s.InboxFor(offerBoss, false, nil) {
+		if msg.IsLapse(m) && m.Re == task.ID {
+			told = m.Body
+		}
+	}
+	if !strings.Contains(told, "1 live session(s) it reaches take no such task") {
+		t.Errorf("what the sender is told: %q", told)
+	}
+}
+
+// A worker that runs named commands only is offered those and nothing else; a sealed task, which only
+// it can tell apart, comes to it after everybody else had it.
+func TestANamedCommandsWorkerIsOfferedOnlyRunTasks(t *testing.T) {
+	s, clock := retractStore(t)
+	const wk, sess, labels = "lap/worker", "lap/claude.a1", "offers=run"
+	labelled(s, wk, labels, "")
+	end := s.HoldRead(wk, clock.Add(20*time.Second), &msg.WaitScope{})
+	defer end(false)
+	s.InboxFor(sess, false, nil)
+	send := func(body string) msg.Message {
+		m, err := s.Send(msg.Message{From: offerBoss, To: "lap", Kind: msg.KindTask, Body: body})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	if m := send("look at the failing build"); labelled(s, wk, labels, m.ID) || offered(s, sess, m.ID) == nil {
+		t.Error("a plain task went to the worker, or not to the session")
+	}
+	if m := send(msg.RunTag + `{"cmd":"df"}`); offered(s, sess, m.ID) != nil || !labelled(s, wk, labels, m.ID) {
+		t.Error("a [run] task did not go to the worker that listens for it")
+	}
+	m := send(msg.SealedPrefix + "xyz")
+	if labelled(s, wk, labels, m.ID) || offered(s, sess, m.ID) == nil {
+		t.Error("a sealed task went to the worker before the session")
+	}
+	decline(t, s, sess, m, "not mine")
+	if !labelled(s, wk, labels, m.ID) {
+		t.Error("a sealed task nobody else took is not offered to the worker")
+	}
+}
+
+// Of the sessions a person has open, the one they have just written in is offered the task, on this
+// node and on one that heard of it from a peer; a few minutes later it is one like the others.
+func TestTheSessionThePersonWritesInIsOfferedFirst(t *testing.T) {
+	const here, open = "lap/claude.h1", "lap/claude.t2"
+	for _, gossiped := range []bool{false, true} {
+		s, clock := retractStore(t)
+		for _, me := range []string{here, open} {
+			s.InboxFor(me, false, nil)
+			s.NoteTitle(me, "work on "+me)
+		}
+		if gossiped {
+			s.MergePresence([]msg.RosterEntry{{Me: here, Seen: *clock, Prompted: *clock}})
+		} else {
+			s.NotePrompt(here)
+		}
+		task := offerTask(t, s, "lap")
+		*clock = clock.Add(msg.OfferPromptedWithin)
+		if offered(s, open, task.ID) != nil {
+			t.Fatalf("gossiped %v: another open session was offered the task while the person writes in %s", gossiped, here)
+		}
+		if gossiped {
+			*clock = clock.Add(time.Second)
+			if offered(s, open, task.ID) == nil {
+				t.Errorf("the other session is not offered it %s after the person last wrote", msg.OfferPromptedWithin)
+			}
+		} else if offered(s, here, task.ID) == nil {
+			t.Error("the session the person writes in is not offered it")
 		}
 	}
 }

@@ -50,6 +50,23 @@ func TestSendSaysHowToUndoItOnStderrAndKeepsStdoutOneLine(t *testing.T) {
 	}
 }
 
+// The next step after a question is printed, so that nobody polls the inbox for the answer.
+func TestAQuestionSaysHowItsAnswerComes(t *testing.T) {
+	meshStore(t)
+	t.Setenv("AIVOICEBUS_ME", "imac/claude.1")
+	code, out, e := run(t, "", "send", "--to", "air/codex", "--kind", "question", "which port?")
+	f := strings.Fields(out)
+	if code != 0 || len(f) != 4 {
+		t.Fatalf("%d %q %q", code, out, e)
+	}
+	if !strings.Contains(e, "aivoicebus wait --thread "+f[3]+" --for 10m\n") {
+		t.Errorf("a question does not say how to wait for its answer: %q", e)
+	}
+	if _, _, e = run(t, "", "send", "--to", "air/codex", "the port is 80"); strings.Contains(e, "aivoicebus wait") {
+		t.Errorf("a note that asks nothing names a wait: %q", e)
+	}
+}
+
 func TestSendThatOnlyWarnsAboutACredentialShapeAlsoSaysHowToFlagIt(t *testing.T) {
 	meshStore(t)
 	t.Setenv("AIVOICEBUS_ME", "imac/claude.1")

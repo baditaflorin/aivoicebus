@@ -214,3 +214,97 @@ func TestAWorkerAloneKeepsATaskUntilItsSenderIsAllowed(t *testing.T) {
 		t.Error("the worker did not run the task once its sender was allowed")
 	}
 }
+
+// `decline --session` is one refusal for all of them: what this session is offered now goes on, the next
+// task goes past it with no message at all, and --off brings it back.
+func TestASessionDeclinesForEveryTaskAtOnce(t *testing.T) {
+	mesh(t)
+	present(t, sa)
+	present(t, sb)
+	first := sendTask(t, boss, "lap", "roll the release out")
+	present(t, sa) // offered it
+	code, out, e := run(t, "", "decline", "--session", "side", "job:", "the", "parser")
+	if code != 0 || !strings.Contains(out, "offered no task from now on") || !strings.Contains(out, "declined task "+first) || strings.Contains(out, "does not know this") {
+		t.Fatalf("decline --session: %d %q %q", code, out, e)
+	}
+	if ds := declinesIn(threadOf(t, first)); len(ds) != 1 || msg.DeclineNote(ds[0]) != "side job: the parser" {
+		t.Fatalf("declines: %+v", ds)
+	}
+	second := sendTask(t, boss, "lap", "and restart the proxy")
+	t.Setenv("AIVOICEBUS_ME", sa)
+	if _, q, _ := run(t, "", "queue"); strings.Contains(q, second) {
+		t.Errorf("the session that takes none is offered a task:\n%s", q)
+	}
+	t.Setenv("AIVOICEBUS_ME", sb)
+	if _, q, _ := run(t, "", "queue"); !strings.Contains(q, second) || !strings.Contains(q, "(first;") {
+		t.Errorf("the other session is not the first to be offered it:\n%s", q)
+	}
+	if ds := declinesIn(threadOf(t, second)); len(ds) != 0 {
+		t.Errorf("passing the session by cost a message: %+v", ds)
+	}
+	t.Setenv("AIVOICEBUS_ME", sa)
+	if code, _, e := run(t, "", "decline", "--session", second); code != exitUsage || !strings.Contains(e, "takes no task id") {
+		t.Errorf("--session with an id: %d %q", code, e)
+	}
+	if code, out, e := run(t, "", "decline", "--session", "--off"); code != 0 || !strings.Contains(out, "offered tasks again") {
+		t.Fatalf("--off: %d %q %q", code, out, e)
+	}
+	third := sendTask(t, boss, "lap", "and look at the disk")
+	t.Setenv("AIVOICEBUS_ME", sa)
+	if _, q, _ := run(t, "", "queue"); !strings.Contains(q, third) {
+		t.Errorf("after --off the session is offered nothing:\n%s", q)
+	}
+	t.Setenv("AIVOICEBUS_OFFERS", "none")
+	if code, _, e := run(t, "", "decline", "--session", "--off"); code == 0 || !strings.Contains(e, "AIVOICEBUS_OFFERS is set") {
+		t.Errorf("--off against the environment: %d %q", code, e)
+	}
+}
+
+// A worker with named commands only says so to the nodes, and no plain task is refused by it.
+func TestANamedCommandsWorkerRefusesNoPlainTask(t *testing.T) {
+	workerSetup(t, "desk")
+	writeRunSpec(t, "echoer", echoerSpec)
+	id := sendTask(t, boss, "lap", "look at the failing build")
+	if code, out, _ := runWorker(t, "--run"); code != 0 || strings.Contains(out, id) {
+		t.Fatalf("the worker saw a task it cannot run: %d\n%s", code, out)
+	}
+	if ds := declinesIn(threadOf(t, id)); len(ds) != 0 {
+		t.Errorf("declines: %+v", ds)
+	}
+	t.Setenv("AIVOICEBUS_ME", sa)
+	if _, q, _ := run(t, "", "queue"); !strings.Contains(q, id) || !strings.Contains(q, "(first;") {
+		t.Errorf("the session is not the first to be offered it:\n%s", q)
+	}
+}
+
+// That a task was taken is a state: the sender's inbox does not show a claim that says nothing else, a
+// standing-by wait is not ended by it, and `status` answers when asked. A claim with words of its own is
+// a message like any other.
+func TestATakenTaskIsAStateNotAMessage(t *testing.T) {
+	mesh(t)
+	present(t, sa)
+	id := sendTask(t, boss, "lap", "roll the release out")
+	present(t, sa)
+	if code, _, e := run(t, "", "claim", id, "--settle", "0s"); code != 0 {
+		t.Fatalf("claim: %s", e)
+	}
+	t.Setenv("AIVOICEBUS_ME", boss)
+	if _, out, _ := run(t, "", "inbox"); strings.Contains(out, "taking this") || !strings.Contains(out, "no unread messages") {
+		t.Errorf("the sender is shown the bare claim:\n%s", out)
+	}
+	if code, out, _ := run(t, "", "wait", "--for", "1s", "--every", "1s"); code != exitTimeout {
+		t.Errorf("a standing-by wait was ended by the bare claim: %d\n%s", code, out)
+	}
+	if _, out, _ := run(t, "", "status", id); !strings.Contains(out, "taken by "+sa) {
+		t.Errorf("status does not say who took it:\n%s", out)
+	}
+	second := sendTask(t, boss, "lap", "and restart the proxy")
+	present(t, sa)
+	if code, _, e := run(t, "", "claim", second, "--settle", "0s", "only the first half"); code != 0 {
+		t.Fatalf("claim: %s", e)
+	}
+	t.Setenv("AIVOICEBUS_ME", boss)
+	if _, out, _ := run(t, "", "inbox"); !strings.Contains(out, "only the first half") {
+		t.Errorf("a claim with words of its own is kept from the sender:\n%s", out)
+	}
+}

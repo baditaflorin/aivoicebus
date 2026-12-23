@@ -21,6 +21,7 @@ var allowed = map[string][]string{
 	"attach":     {"config"}, // config: the node list, so a link to a node is recognised
 	"secrets":    {},
 	"credstore":  {},
+	"transcript": {},
 	"config":     {},
 	"sound":      {"config"}, // config: the settings file, quiet hours, and where the trackpad helper is kept
 	"assets":     {},
@@ -49,7 +50,7 @@ var allowed = map[string][]string{
 	"forward":    {"client", "config", "msg", "outbox", "view"},
 	"worker":     {"client", "config", "msg", "outbox", "tasks", "view"},
 	"outbox":     {"client", "config", "identity", "msg", "release", "secrets", "view"},
-	"cli":        {"agentcfg", "assets", "attach", "client", "config", "credstore", "discovery", "forward", "hook", "identity", "listen", "mcp", "msg", "needs", "outbox", "person", "release", "secrets", "server", "share", "sound", "sshkeys", "status", "store", "tasks", "term", "updater", "version", "view", "wants", "worker"},
+	"cli":        {"agentcfg", "assets", "attach", "client", "config", "credstore", "discovery", "forward", "hook", "identity", "listen", "mcp", "msg", "needs", "outbox", "person", "release", "secrets", "server", "share", "sound", "sshkeys", "status", "store", "tasks", "term", "transcript", "updater", "version", "view", "wants", "worker"},
 }
 
 func TestPackageDependenciesPointOneWay(t *testing.T) {
