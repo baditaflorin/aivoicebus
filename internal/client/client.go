@@ -6,6 +6,7 @@ package client
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -111,6 +112,9 @@ type Client struct {
 	Warn     io.Writer // where partial-write warnings go; nil means stderr
 	// NoSign sends messages unsigned (a node replaying or relaying what others wrote, tests).
 	NoSign bool
+	// Key, when set, signs what this client sends instead of the key files of the machine it runs on: for a program
+	// that is a machine of its own on the mesh (the answers relay). NoSign does not turn it off.
+	Key ed25519.PrivateKey
 
 	// Labels are declared with every inbox read, so selector messages
 	// ("@repo=x") reach this session and the roster shows what it works on.
@@ -186,7 +190,7 @@ func FromEnv() (*Client, error) {
 // WithLane is a client like c that reads the test lane (see Lane): its own settings and nothing it
 // learned from the nodes, so c itself keeps reading without it.
 func (c *Client) WithLane() *Client {
-	return &Client{URLs: c.URLs, Token: c.Token, Timeout: c.Timeout, Deadline: c.Deadline, Warn: c.Warn, NoSign: c.NoSign, Labels: c.Labels,
+	return &Client{URLs: c.URLs, Token: c.Token, Timeout: c.Timeout, Deadline: c.Deadline, Warn: c.Warn, NoSign: c.NoSign, Key: c.Key, Labels: c.Labels,
 		Title: c.Title, HedgeDelay: c.HedgeDelay, WriteQuorum: c.WriteQuorum, Lane: true}
 }
 
@@ -594,6 +598,10 @@ func (c *Client) send(m msg.Message) (msg.Message, error) {
 	if m.FromModel == "" {
 		m.FromModel = msg.CleanModel(config.Model(m.From)) // and the model it runs
 	}
+	if m.Sig == "" && c.Key != nil {
+		m.Verified, m.Private = "", false
+		m.Sign(c.Key, nil) // no box key: nobody seals a message to it
+	}
 	if m.Sig == "" && !c.NoSign {
 		if priv, box, err := config.MachineKeys(); err == nil {
 			m.Verified, m.Private = "", false
@@ -836,9 +844,12 @@ func Check(ms []msg.Message) {
 		}
 		// The person's own mark, the last line of the body: judged on the text as it was signed, then taken
 		// off the body, so every surface shows the words and one tag, never the raw line.
-		m.Person, m.PersonBad = "", ""
+		m.Person, m.PersonBad, m.PersonBy, m.PersonOver, m.PersonUnchecked = "", "", "", false, false
 		if v := person.Judge(*m); v.Marked {
-			m.Body, m.Person, m.PersonBad = v.Text, v.Name, v.Bad
+			m.Body, m.Person, m.PersonBad, m.PersonBy, m.PersonOver, m.PersonUnchecked = v.Text, v.Name, v.Bad, v.By, v.Over, v.Unchecked
+			if m.Person != "" { // no mark covers the title and the model: neither may speak next to the person's tag
+				m.FromTitle, m.FromModel = "", ""
+			}
 		}
 	}
 }

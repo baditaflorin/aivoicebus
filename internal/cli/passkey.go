@@ -72,7 +72,7 @@ func personPasskey(args []string, s Streams) error {
 			return err
 		}
 		if len(ks) == 0 {
-			fmt.Fprintln(s.Out, "no passkey is enrolled here: this machine takes no answers from a web page")
+			fmt.Fprintln(s.Out, "no passkey is enrolled here: this machine takes no answers and no messages of yours from a web page")
 		}
 		for _, k := range ks {
 			fmt.Fprintf(s.Out, "%-24s %s  %s  enrolled %s\n", k.Name, formatFP(k.ID), k.Origin, k.Added)
@@ -111,7 +111,7 @@ func personPasskey(args []string, s Streams) error {
 		return err
 	}
 	fp := formatFP(k.ID)
-	fmt.Fprintf(s.Out, "enrol passkey %s\nfrom page     %s\nfingerprint   %s\nFrom now on one touch of it on that page lets the page answer the questions of your sessions here for up to 20 minutes.\nIts dialog does not show those answers, so this trusts the page to send what you chose.\n", k.Name, k.Origin, fp)
+	fmt.Fprintf(s.Out, "enrol passkey %s\nfrom page     %s\nfingerprint   %s\nFrom now on one touch of it on that page lets the page answer the questions of your sessions here for up to 20 minutes,\nand one touch there signs one message that your sessions here read as yours.\nIts dialog does not show those answers or that message, so this trusts the page to send what you chose.\n", k.Name, k.Origin, fp)
 	got, err := askLine(s, "Type the fingerprint the page shows: ")
 	switch {
 	case errors.Is(err, errNoTerminal):

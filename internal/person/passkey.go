@@ -184,6 +184,8 @@ func validNonce(s string) bool {
 	return err == nil && len(b) == 32
 }
 
+var errChallenge = errors.New("the sign-in was changed after it was signed")
+
 // verifyAssertion checks a WebAuthn assertion (https://www.w3.org/TR/webauthn-3/#sctn-verifying-assertion) for
 // an ES256 key. The signature counter is not looked at: a passkey that is synced between devices keeps it at 0.
 func verifyAssertion(k Passkey, challenge, clientData, authData, sig []byte) error {
@@ -211,7 +213,7 @@ func verifyAssertion(k Passkey, challenge, clientData, authData, sig []byte) err
 	case c.Type != "webauthn.get":
 		return errors.New("it is not a signature the person was asked for")
 	case c.Challenge != base64.RawURLEncoding.EncodeToString(challenge):
-		return errors.New("the sign-in was changed after it was signed")
+		return errChallenge
 	case c.Origin != k.Origin || c.CrossOrigin:
 		return errors.New("it was signed on another page than the enrolled one")
 	case len(authData) < 37 || !bytes.Equal(authData[:32], rpHash[:]):
