@@ -115,8 +115,8 @@ func Gist(m msg.Message, n int) string {
 // read the rest.
 func Brief(w io.Writer, ms []msg.Message, maxBody int) { BriefWith(w, ms, maxBody, nil) }
 
-// BriefWith is Brief where the messages headline picks (nil: none) are shown as their headline, the
-// first line and the command that reads the rest, when that is shorter than the cut body.
+// BriefWith is Brief where the messages headline picks (nil: none) are shown as their headline, one
+// line. What is cut, and where, is brief's to say (headline.go).
 func BriefWith(w io.Writer, ms []msg.Message, maxBody int, headline Headliner) {
 	cut := make([]msg.Message, len(ms))
 	copy(cut, ms)
@@ -124,16 +124,7 @@ func BriefWith(w io.Writer, ms []msg.Message, maxBody int, headline Headliner) {
 		// Rendered, then sanitised, then cut: the budget counts what a reader sees (invisible
 		// padding cannot push real text out) and a link is never half-shown.
 		body := sanitise(attach.Render(cut[i].ID, sealedText(cut[i])))
-		shown := body
-		if r := []rune(shown); len(r) > maxBody {
-			shown = string(r[:graphemeCut(r, maxBody)]) + fmt.Sprintf(" […cut; full text: aivoicebus thread %s]", cut[i].ID)
-		}
-		if headline != nil && headline(cut[i], body) {
-			if h, ok := headlineOf(body, cut[i].ID); ok && utf8.RuneCountInString(h) < utf8.RuneCountInString(shown) {
-				shown = h
-			}
-		}
-		cut[i].Body = shown
+		cut[i].Body = brief(cut[i], body, maxBody, headline)
 	}
 	messages(w, cut, ms)
 }

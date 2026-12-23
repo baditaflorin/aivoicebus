@@ -122,7 +122,7 @@ func TestThreadViewNamesTheChainUnderTheBanner(t *testing.T) {
 
 func TestTheNoticeOfAnAmendmentIsNotCutWithItsBody(t *testing.T) {
 	atAmendTime(t)
-	m := amended("00aa11bb33", "00aa11bb22", "00aa11bb22", strings.Repeat("long ", 100))
+	m := amended("00aa11bb33", "00aa11bb22", "00aa11bb22", strings.Repeat("long ", 300))
 	var b strings.Builder
 	Brief(&b, []msg.Message{m}, 40)
 	got := b.String()

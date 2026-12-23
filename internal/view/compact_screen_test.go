@@ -37,7 +37,7 @@ func fullBody(t *testing.T, m msg.Message) string {
 func compactLine(t *testing.T, m msg.Message) string {
 	t.Helper()
 	lines := strings.Split(strings.TrimSuffix(compactOf([]msg.Message{m}), "\n"), "\n")
-	if len(lines) != 3 { // banner, the message, the pointer
+	if len(lines) != 2 && (len(lines) != 3 || !strings.Contains(lines[1], "…")) { // banner, the message, and the pointer when it was cut
 		t.Fatalf("a compact view of one message has %d lines: %q", len(lines), lines)
 	}
 	return lines[1]
