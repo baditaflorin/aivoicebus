@@ -59,8 +59,10 @@ func TestTheCanaryReportCountsWhatWasDecidedAndWhatCameAfter(t *testing.T) {
 		logLine{At: minute(35), Point: TurnEnd, ID: "d", Moment: "break", Sent: minute(15)},
 		logLine{At: minute(36), Point: TurnEnd, ID: "e", Moment: "break", Sent: noon.Add(-3 * time.Hour)}, // backlog
 		logLine{At: minute(55), Point: AfterTool, ID: "f", Moment: "now", Sent: minute(55), Shown: true},  // six calls after it
+		logLine{At: minute(58), Point: OnPrompt, ID: "g", Moment: "now", Sent: minute(56), Shown: true},   // it worked meanwhile
+		logLine{At: minute(179), Point: OnPrompt, ID: "h", Moment: "now", Sent: minute(60), Shown: true},  // idle for two hours
 	)
-	want := Canary{Setting: "shadow", Since: r.Since, Decisions: 6, Shown: 4, Backlog: 1, Now: Delays{4, 1, 3}, Break: Delays{1, 20, 20}, Sessions: 1,
+	want := Canary{Setting: "shadow", Since: r.Since, Decisions: 8, Shown: 6, Backlog: 1, Now: Delays{6, 2, 119}, NowIdle: 1, Break: Delays{1, 20, 20}, Sessions: 1,
 		ActiveHours: 64.0 / 60, Interruptions: 3, ClosestMin: 20, Followed: 2, Strayed: 1, ShadowAfter: 2, ToolCalls: 61, Started: 1, StartedP95: 3, AnySession: workID}
 	if fmt.Sprintf("%.4f %+v", r.ActiveHours, r) != fmt.Sprintf("%.4f %+v", want.ActiveHours, want) {
 		t.Errorf("\n got %+v\nwant %+v", r, want)
@@ -68,7 +70,7 @@ func TestTheCanaryReportCountsWhatWasDecidedAndWhatCameAfter(t *testing.T) {
 	var out strings.Builder
 	r.HookP95, r.ShellP95 = 6, 5
 	r.Print(&out)
-	for _, s := range []string{"6 in 1 session(s)", "p50 1.0 min", "1 of 2 deliveries had 3+ bus calls in the next 10 tool calls (50%)   target at most 10%: MISSED", "p95 6.0 ms now (an empty shell: p95 5.0 ms", "wait; 6 decisions of the 30"} {
+	for _, s := range []string{"8 in 1 session(s)", "p50 2.0 min", "too few to judge, it takes 10", "1 of them came while the session was idle", "1 of 2 deliveries had 3+ bus calls in the next 10 tool calls (50%)   target at most 10%: MISSED", "p95 6.0 ms now (an empty shell: p95 5.0 ms", "wait; 8 decisions of the 30"} {
 		if !strings.Contains(out.String(), s) {
 			t.Errorf("missing %q in\n%s", s, out.String())
 		}
@@ -88,6 +90,7 @@ func TestTheCanaryReportSaysWhatTheNumbersAllow(t *testing.T) {
 		{change(func(r *Canary) { r.HookP95, r.ShellP95, r.HookAdds = 40, 38, 0.2 }), "deliver on --share 25"}, // the machine, not the hook
 		{change(func(r *Canary) { r.HookP95, r.ShellP95, r.HookAdds = 60, 38, 15 }), "missed"},
 		{change(func(r *Canary) { r.Now.P50 = 2.1 }), "missed"},
+		{change(func(r *Canary) { r.Decisions, r.Now = 1, Delays{N: 1, P50: 9} }), "wait; 1"}, // one message says nothing
 		{change(func(r *Canary) { r.ClosestMin = 9 }), "missed"},
 		{change(func(r *Canary) { r.Setting = "on 25" }), "raise --share"},
 		{change(func(r *Canary) { r.Setting, r.Followed, r.Strayed = "on 25", 20, 3 }), "missed"},

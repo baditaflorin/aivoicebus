@@ -24,6 +24,7 @@ const (
 	strayCalls   = 3
 	strayWindow  = 10 // tool calls looked at after a delivery
 	minDecisions = 30 // decisions shadow needs before anything is shown
+	minDelays    = 10 // urgent messages and answers it takes to judge their median by
 )
 
 // Delays sums up how late the messages of one moment were.
@@ -41,6 +42,7 @@ type Canary struct {
 	Shown         int     `json:"shown"`             // of those, really shown; the rest only in shadow
 	Backlog       int     `json:"backlog,omitempty"` // sent before their session was followed: not in the delays
 	Now           Delays  `json:"now"`
+	NowIdle       int     `json:"now_idle,omitempty"` // of those, for a session that made no tool call meanwhile: nothing wakes one
 	Break         Delays  `json:"break"`
 	Sessions      int     `json:"sessions"`
 	ActiveHours   float64 `json:"active_hours"`
@@ -122,6 +124,9 @@ func ReadCanary(since time.Time) Canary {
 			r.Backlog++
 		} else if l.Moment == MomentNow.String() {
 			now = append(now, l.At.Sub(l.Sent))
+			if l.Point == OnPrompt && !slices.ContainsFunc(calls[l.S], func(c toolCall) bool { return c.at.After(l.Sent) && c.at.Before(l.At) }) {
+				r.NowIdle++
+			}
 		} else {
 			brk = append(brk, l.At.Sub(l.Sent))
 		}
@@ -271,7 +276,14 @@ func (r Canary) Print(w io.Writer) {
 	if r.Backlog > 0 {
 		fmt.Fprintf(w, "                          %d of them were sent before their session was followed and are not in the delays\n", r.Backlog)
 	}
-	fmt.Fprintf(w, "  urgent and answers      n=%d, p50 %.1f min, p90 %.1f min   target p50 at most %.0f min: %s\n", r.Now.N, r.Now.P50, r.Now.P90, targetNow.Minutes(), verdict(r.Now.N > 0, r.Now.P50 <= targetNow.Minutes()))
+	late := verdict(r.Now.N > 0, r.Now.P50 <= targetNow.Minutes())
+	if r.Now.N > 0 && r.Now.N < minDelays {
+		late = fmt.Sprintf("too few to judge, it takes %d", minDelays)
+	}
+	fmt.Fprintf(w, "  urgent and answers      n=%d, p50 %.1f min, p90 %.1f min   target p50 at most %.0f min: %s\n", r.Now.N, r.Now.P50, r.Now.P90, targetNow.Minutes(), late)
+	if r.NowIdle > 0 {
+		fmt.Fprintf(w, "                          %d of them came while the session was idle and waited for its person: nothing wakes one\n", r.NowIdle)
+	}
 	fmt.Fprintf(w, "  questions and notes     n=%d, p50 %.1f min, p90 %.1f min\n", r.Break.N, r.Break.P50, r.Break.P90)
 	rate := 0.0
 	if r.ActiveHours > 0 {
@@ -310,7 +322,7 @@ func (r Canary) slow() bool {
 
 // next says what the numbers allow.
 func (r Canary) next() string {
-	late := r.Now.N > 0 && r.Now.P50 > targetNow.Minutes()
+	late := r.Now.N >= minDelays && r.Now.P50 > targetNow.Minutes()
 	switch mode, _, _ := strings.Cut(r.Setting, " "); {
 	case mode == config.DeliverOff:
 		return "next: `aivoicebus deliver shadow` starts it"
