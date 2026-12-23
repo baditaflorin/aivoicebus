@@ -68,7 +68,7 @@ func TestTheCanaryReportCountsWhatWasDecidedAndWhatCameAfter(t *testing.T) {
 	var out strings.Builder
 	r.HookP95, r.ShellP95 = 6, 5
 	r.Print(&out)
-	for _, s := range []string{"6 in 1 session(s)", "p50 1.0 min", "1 of 2 deliveries had 3+ bus calls in the next 10 tool calls (50%)   target at most 10%: MISSED", "p95 6.0 ms now", "wait; 6 decisions of the 30"} {
+	for _, s := range []string{"6 in 1 session(s)", "p50 1.0 min", "1 of 2 deliveries had 3+ bus calls in the next 10 tool calls (50%)   target at most 10%: MISSED", "p95 6.0 ms now (an empty shell: p95 5.0 ms", "wait; 6 decisions of the 30"} {
 		if !strings.Contains(out.String(), s) {
 			t.Errorf("missing %q in\n%s", s, out.String())
 		}
@@ -85,6 +85,8 @@ func TestTheCanaryReportSaysWhatTheNumbersAllow(t *testing.T) {
 		{good, "deliver on --share 25"},
 		{change(func(r *Canary) { r.Decisions = 29 }), "wait; 29"},
 		{change(func(r *Canary) { r.HookP95 = 21 }), "missed"},
+		{change(func(r *Canary) { r.HookP95, r.ShellP95, r.HookAdds = 40, 38, 0.2 }), "deliver on --share 25"}, // the machine, not the hook
+		{change(func(r *Canary) { r.HookP95, r.ShellP95, r.HookAdds = 60, 38, 15 }), "missed"},
 		{change(func(r *Canary) { r.Now.P50 = 2.1 }), "missed"},
 		{change(func(r *Canary) { r.ClosestMin = 9 }), "missed"},
 		{change(func(r *Canary) { r.Setting = "on 25" }), "raise --share"},

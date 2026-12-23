@@ -88,8 +88,8 @@ func deliverReport(since string, asJSON bool, s Streams) error {
 		return outbox.Usagef("deliver report --since: %v", err)
 	}
 	r := hook.ReadCanary(time.Now().Add(-d))
-	if r.AnySession != "" && config.LoadDeliver().Mode != config.DeliverOff {
-		r.HookP95, r.ShellP95 = timeDeliverHook(r.AnySession)
+	if r.AnySession != "" && config.LoadDeliver().Mode != config.DeliverOff && hook.WatcherRuns(3*time.Second) {
+		timeDeliverHook(&r)
 	}
 	if asJSON {
 		return writeJSON(s.Out, r)
@@ -99,12 +99,12 @@ func deliverReport(since string, asJSON bool, s Streams) error {
 }
 
 // timeDeliverHook runs the hook after a tool call as Claude Code does, for a session with nothing waiting, in
-// turns with a shell that does nothing, and returns the 95th percentile of each in milliseconds.
-func timeDeliverHook(session string) (hookMs, shellMs float64) {
+// turns with a shell that does nothing.
+func timeDeliverHook(r *hook.Canary) {
 	var hooks, shells []float64
 	run := func(command string) float64 {
 		cmd := exec.Command("/bin/sh", "-c", command)
-		cmd.Dir, cmd.Env = "/", append(os.Environ(), "CLAUDE_CODE_SESSION_ID="+session, "AIVOICEBUS_OFF=")
+		cmd.Dir, cmd.Env = "/", append(os.Environ(), "CLAUDE_CODE_SESSION_ID="+r.AnySession, "AIVOICEBUS_OFF=")
 		start := time.Now()
 		_ = cmd.Run()
 		return float64(time.Since(start).Microseconds()) / 1000
@@ -113,7 +113,8 @@ func timeDeliverHook(session string) (hookMs, shellMs float64) {
 		hooks = append(hooks, run(agentcfg.DeliverHookCommand("claude", false)))
 		shells = append(shells, run(":"))
 	}
-	return hook.P95(hooks), hook.P95(shells)
+	r.HookP95, r.ShellP95 = hook.Percentile(hooks, 95), hook.Percentile(shells, 95)
+	r.HookAdds = hook.Percentile(hooks, 50) - hook.Percentile(shells, 50)
 }
 
 func printDeliver(s Streams, home string) {

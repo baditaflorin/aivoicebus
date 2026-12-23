@@ -134,11 +134,11 @@ func runDeliver(p Point, args []string, stdin io.Reader, out io.Writer) {
 	if set.Mode == config.DeliverOff {
 		return
 	}
+	defer ensureWatcher()
 	in, ok := readDeliverInput(stdin)
 	if !ok {
 		return // a subagent, or nothing this can place: it is the session that has mail, not its helpers
 	}
-	defer ensureWatcher()
 	id, tool, mode, now := in.SessionID, toolArg(args), set.For(in.SessionID), clock()
 	defer func() {
 		logDeliver(logLine{At: now, S: id, Mode: mode, Point: p, Ms: float64(time.Since(start).Microseconds()) / 1000})

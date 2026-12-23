@@ -83,6 +83,17 @@ func ensureWatcher() {
 	}
 }
 
+// WatcherRuns starts the watcher when it is not running and reports whether it runs within wait.
+func WatcherRuns(wait time.Duration) bool {
+	ensureWatcher()
+	for end := time.Now().Add(wait); !watcherAlive(); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(end) {
+			return false
+		}
+	}
+	return true
+}
+
 // runWatcher is `aivoicebus hook --event watch`.
 func runWatcher() {
 	if os.MkdirAll(config.DeliverDir(), 0o700) != nil {

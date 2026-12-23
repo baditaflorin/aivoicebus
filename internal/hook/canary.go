@@ -54,9 +54,10 @@ type Canary struct {
 	Started       int     `json:"started"`     // tool calls whose hook started the program
 	StartedP95    float64 `json:"started_p95"` // milliseconds it then took, without starting it
 
-	// Filled by the caller, who can run the installed hook: milliseconds, p95.
+	// Filled by the caller, who can run the installed hook, in turns with a shell that does nothing: milliseconds.
 	HookP95  float64 `json:"hook_p95_ms,omitempty"`
 	ShellP95 float64 `json:"shell_p95_ms,omitempty"`
+	HookAdds float64 `json:"hook_adds_ms,omitempty"` // what the hook takes over that shell, in the median
 
 	// AnySession is a followed session, for the caller's timing.
 	AnySession string `json:"-"`
@@ -166,7 +167,7 @@ func ReadCanary(since time.Time) Canary {
 			}
 		}
 	}
-	r.Started, r.StartedP95 = len(ran), P95(ran)
+	r.Started, r.StartedP95 = len(ran), Percentile(ran, 95)
 	return r
 }
 
@@ -185,13 +186,13 @@ func delaysOf(ds []time.Duration) Delays {
 	return Delays{len(ds), ds[len(ds)/2].Minutes(), ds[len(ds)*9/10].Minutes()}
 }
 
-// P95 is the 95th percentile of xs, 0 for none.
-func P95(xs []float64) float64 {
+// Percentile is the pth percentile of xs, 0 for none.
+func Percentile(xs []float64, p int) float64 {
 	if len(xs) == 0 {
 		return 0
 	}
 	xs = slices.Sorted(slices.Values(xs))
-	return xs[len(xs)*95/100]
+	return xs[len(xs)*p/100]
 }
 
 func readDeliverLog(path string, since time.Time) []logLine {
@@ -288,7 +289,11 @@ func (r Canary) Print(w io.Writer) {
 		r.Strayed, r.Followed, strayCalls, strayWindow, percent(r.Strayed, r.Followed), targetStray, verdict(r.Followed > 0, percent(r.Strayed, r.Followed) <= targetStray))
 	fmt.Fprintf(w, "                          after a message shadow did not show: %d of %d (%d%%)\n", r.ShadowStrayed, r.ShadowAfter, percent(r.ShadowStrayed, r.ShadowAfter))
 	if r.HookP95 > 0 {
-		fmt.Fprintf(w, "  hook after a tool call  p95 %.1f ms now (an empty shell: %.1f ms)   target at most %.0f ms: %s\n", r.HookP95, r.ShellP95, HookTarget, verdict(true, r.HookP95 <= HookTarget))
+		v := verdict(true, r.HookP95 <= HookTarget)
+		if r.HookP95 > HookTarget && !r.slow() {
+			v = "over it, as an empty shell is: the machine is loaded, not the hook"
+		}
+		fmt.Fprintf(w, "  hook after a tool call  p95 %.1f ms now (an empty shell: p95 %.1f ms; the hook adds %.1f ms in the median)   target at most %.0f ms: %s\n", r.HookP95, r.ShellP95, r.HookAdds, HookTarget, v)
 	}
 	fmt.Fprintf(w, "                          it started the program for %d of %d tool calls (%d%%); that run took p95 %.1f ms, its start not counted\n", r.Started, r.ToolCalls, percent(r.Started, r.ToolCalls), r.StartedP95)
 	fmt.Fprintln(w, r.next())
@@ -297,14 +302,19 @@ func (r Canary) Print(w io.Writer) {
 // HookTarget is the most the hook after a tool call may take, p95, in milliseconds.
 const HookTarget = 20.0
 
+// slow reports whether the hook misses its target by its own doing: on a loaded machine a shell that does
+// nothing can take longer than the target.
+func (r Canary) slow() bool {
+	return r.HookP95 > HookTarget && (r.ShellP95 <= HookTarget || r.HookAdds > 2)
+}
+
 // next says what the numbers allow.
 func (r Canary) next() string {
-	slow := r.HookP95 > HookTarget
 	late := r.Now.N > 0 && r.Now.P50 > targetNow.Minutes()
 	switch mode, _, _ := strings.Cut(r.Setting, " "); {
 	case mode == config.DeliverOff:
 		return "next: `aivoicebus deliver shadow` starts it"
-	case slow || late || r.ClosestMin > 0 && r.ClosestMin < interruptEvery.Minutes() || r.Followed >= strayWindow && 100*r.Strayed > targetStray*r.Followed:
+	case r.slow() || late || r.ClosestMin > 0 && r.ClosestMin < interruptEvery.Minutes() || r.Followed >= strayWindow && 100*r.Strayed > targetStray*r.Followed:
 		return "next: a target is missed; `aivoicebus deliver off` turns it off"
 	case r.Decisions < minDecisions:
 		return fmt.Sprintf("next: wait; %d decisions of the %d the step needs", r.Decisions, minDecisions)
