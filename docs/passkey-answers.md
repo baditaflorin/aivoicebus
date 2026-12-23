@@ -33,8 +33,8 @@ A refused answer is told to the page with its reason, and the question stays ope
 
 ## What these answers may not decide, and how far that is enforced
 
-An answer from the page may approve a merge or a deploy that its question names, also to production: whoever takes over the page while a
-sign-in lasts can approve one too. It must never authorise deleting data, spending money, anything else irreversible, or wider access. The agent sees an
+An answer from the page may approve a merge, a deploy or a load of data that its question names, also to production: whoever takes over the
+page while a sign-in lasts can approve one too. A load that replaces what is there stays in the app, and so does anything else about production. It must never authorise deleting data, spending money, anything else irreversible, or wider access. The agent sees an
 ordinary answer to its question, so this is not enforced by the signature. Two things stand in its way, and neither is a proof:
 
 - The hook keeps a question in the agent's app when its words, options or descriptions sound like one of these (`notFromAPage` in
