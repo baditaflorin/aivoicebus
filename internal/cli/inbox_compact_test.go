@@ -121,8 +121,8 @@ func TestUsageIsTheCardAndFullIsTheWholeHowTo(t *testing.T) {
 	if code != 0 || card != assets.UsageCard() {
 		t.Fatalf("usage: %d, %d bytes", code, len(card))
 	}
-	if n := strings.Count(card, "\n"); n > 60 || len(card) > 3600 || len(card) < 2000 {
-		t.Errorf("the card is %d lines and %d bytes: about 60 lines and 3 KB at most", n, len(card))
+	if n := strings.Count(card, "\n"); n > 60 || len(card) > 2700 || len(card) < 2000 {
+		t.Errorf("the card is %d lines and %d bytes: 60 lines and 2.7 KB at most", n, len(card))
 	}
 	for _, want := range []string{
 		"aivoicebus whoami", "aivoicebus send --to TARGET", "aivoicebus reply --re ID", "--wait-reply", "aivoicebus ack ID", "@here,tool=claude", "@repo=NAME", "over `all`",

@@ -381,6 +381,9 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 	if len(plan.Suspect) > 0 {
 		fmt.Fprintln(s.Err, "if that went out: aivoicebus retract --leak "+out.ID)
 	}
+	if *kind == msg.KindQuestion && *waitReply == 0 && ws.state == "" && dl == nil { // the next step, so that nobody polls the inbox for it
+		fmt.Fprintf(s.Err, "the answer comes by itself on your next prompt; to wait for it now, in one command: aivoicebus wait --thread %s --for 10m\n", out.Thread)
+	}
 	if dl != nil {
 		said := body
 		if *private {
