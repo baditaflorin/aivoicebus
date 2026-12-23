@@ -40,20 +40,25 @@ func TestEveryTopicIsSmallAndTogetherTheyAreTheWholeHowTo(t *testing.T) {
 	}
 }
 
-// The card is where an agent learns that the topics exist.
-func TestTheCardNamesEveryTopic(t *testing.T) {
-	_, list, ok := strings.Cut(UsageCard(), "`aivoicebus usage TOPIC`, TOPIC one of")
-	if !ok {
+// The card is where an agent learns that the topics exist: it names each beside the job it is about, so that
+// one read tells which topic to read, if any.
+func TestTheCardNamesEveryTopicBesideItsJob(t *testing.T) {
+	if !strings.Contains(UsageCard(), "[word] = `aivoicebus usage word`") {
 		t.Fatal("the card does not say how to read a topic")
 	}
-	words := strings.FieldsFunc(list, func(r rune) bool { return r == ' ' || r == '|' || r == '.' || r == ':' || r == '\n' })
 	for _, n := range UsageTopics() {
-		found := false
-		for _, w := range words {
-			found = found || w == n
-		}
-		if !found {
+		before, _, ok := strings.Cut(UsageCard(), " ["+n+"]")
+		if !ok {
 			t.Errorf("the card does not name the topic %q", n)
+		} else if line := before[strings.LastIndex(before, "\n")+1:]; strings.TrimSpace(line) == "" {
+			t.Errorf("the topic %q stands beside no job", n)
 		}
+	}
+}
+
+// Agents read the card again after every compaction, so its length is paid many times over.
+func TestTheCardStaysShort(t *testing.T) {
+	if n := len(UsageCard()); n > 2700 {
+		t.Errorf("the card is %d bytes: take out as much as you add", n)
 	}
 }
