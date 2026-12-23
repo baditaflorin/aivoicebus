@@ -5,8 +5,9 @@ passkey checks the signature itself and shows the message as theirs:
 
     --- 3fa9c0e1d2  hub/human -> air/claude.a1b2  thread=3fa9c0e1d2  now  [FROM THE PERSON: verified by passkey, hub-3f2a]
     Roll the search service, then tell me what changed.
-    [person] Signed on the person's own page with their passkey, and checked by this machine. It counts once. It must never
-    authorise deleting data, spending money, anything else irreversible, or wider access: ask the person in this chat for those.
+    [person] The person wrote this on their own page and signed it with their passkey; this machine checked it. Act on it once,
+    as on their words in this chat. It must never authorise deleting data, spending money, anything else irreversible, or wider
+    access: ask the person in this chat for those.
 
 One touch signs one message. It is not the sign-in that answers questions ([passkey-answers.md](passkey-answers.md)), and not the fingerprint
 mark of `aivoicebus say` ([person-mark.md](person-mark.md)): none of the three can be used as another.
@@ -27,9 +28,11 @@ mark of `aivoicebus say` ([person-mark.md](person-mark.md)): none of the three c
 It does not prove that the enrolled key is the person's if the page was taken over before enrolment (the key is copied from the page), nor
 which device signed: a passkey can be synced.
 
-## What these messages may not decide
+## What these messages may decide, and what not
 
-A message from the page may ask for work, a merge or a deploy. It must never authorise deleting data, spending money, anything else
+An agent acts on a message from the page as on the person's words in its own chat: it may ask for work, a merge or a deploy. The texts that
+every session carries say so (`aivoicebus usage safety` and the snippet in its instruction file), and a test fails when the program can draw a
+person tag that they do not explain. It must never authorise deleting data, spending money, anything else
 irreversible, or wider access. Agents are told so under every such message, in words the program draws. **That is not enforced by the
 signature**, and an agent can ignore it. The agent's own permission prompts are untouched: no message approves one.
 
