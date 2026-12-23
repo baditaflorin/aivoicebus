@@ -2,6 +2,7 @@ package msg
 
 import (
 	"regexp"
+	"time"
 )
 
 // HoldReason says why a message should not reach an agent, or "" when it may: a signature that
@@ -31,6 +32,21 @@ func HoldReason(m Message) string {
 		}
 	}
 	return ""
+}
+
+// HeldUntil is when a held message stops waiting for the person, the zero time for never. It decides only
+// that: an expired message is kept from agents like any other. It rests on when a node took the message,
+// never on what the sender chose: a sender picks a ttl down to a minute, so a forged message could
+// otherwise slip out of the person's sight. A longer ttl counts, since the message is delivered until then.
+func HeldUntil(m Message) time.Time {
+	if m.At.IsZero() || !IsBulletin(m.To) {
+		return time.Time{}
+	}
+	end := m.At.Add(m.DefaultLife())
+	if m.Exp != nil && m.Exp.After(end) {
+		return *m.Exp
+	}
+	return end
 }
 
 // screened is every text of m a view puts in front of a reader, as the reader takes it in

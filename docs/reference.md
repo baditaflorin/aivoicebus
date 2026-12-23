@@ -803,6 +803,9 @@ agent's permissions), is shown only as "[held for the user: why]". A worker does
 task. You see them, with the text, with `aivoicebus held` in your own terminal, and let agents read
 one with `aivoicebus unhold ID` (asked at the terminal). Both refuse in an agent's session. The list
 is short on purpose: it catches the common injections, not every one, so peer text stays untrusted.
+A message to a group whose life was over before anything on this machine first read it (old mail met in a list, from before
+its sender had a signing key, say) is kept from agents too, but does not count as waiting for you: `held` names it at the end.
+Its life is counted from when a node took it, and a short `--ttl` its sender chose does not shorten it.
 
 **An audit log.** `~/.config/aivoicebus/audit.jsonl` (mode 0600) records what was approved or denied,
 every worker decision (ran, not approved, cancelled, held, over budget...), cancels, pauses and

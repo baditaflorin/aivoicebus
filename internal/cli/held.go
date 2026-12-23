@@ -37,7 +37,22 @@ func heldCmd(args []string, s Streams) error {
 		return err
 	}
 	fmt.Fprintln(s.Out, view.StyleOf(s.Out).UntrustedBanner())
+	var late []string
 	for _, h := range hs {
+		var ms []msg.Message
+		if h.Kind != "share" && !h.Expired {
+			ms, _ = c.Thread(h.ID)
+			for _, m := range ms { // one noted before expiry was looked at is settled here
+				if end := msg.HeldUntil(m); m.ID == h.ID && !end.IsZero() && end.Before(h.At) {
+					config.NoteHeld(h.ID, h.Reason, end)
+					h.Expired = true
+				}
+			}
+		}
+		if h.Expired {
+			late = append(late, h.ID)
+			continue
+		}
 		state := "held"
 		if config.Released(h.ID) {
 			state = "released"
@@ -45,10 +60,6 @@ func heldCmd(args []string, s Streams) error {
 		fmt.Fprintf(s.Out, "\n%s  %s  %s: %s\n", h.ID, view.When(h.At, time.Now()), state, h.Reason)
 		if h.Kind == "share" {
 			heldShare(h, s.Out)
-			continue
-		}
-		ms, err := c.Thread(h.ID)
-		if err != nil {
 			continue
 		}
 		for _, m := range ms {
@@ -59,6 +70,9 @@ func heldCmd(args []string, s Streams) error {
 				}
 			}
 		}
+	}
+	if len(late) > 0 {
+		fmt.Fprintf(s.Out, "\nexpired before anything on this machine read them, still kept from agents, nothing to do (aivoicebus thread ID shows one): %s\n", strings.Join(late, " "))
 	}
 	fmt.Fprintln(s.Out, "\nLet agents see one: aivoicebus unhold ID")
 	return nil
