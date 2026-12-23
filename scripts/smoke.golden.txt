@@ -231,7 +231,6 @@ error: refused: air/codex.zz99 has not been seen by the nodes, and a session cou
   keep it for that session anyway:   run it again with --queue (or --force)
 [exit 1]
 $ aivoicebus send --to air/codex.zz99 --dry-run --queue the PR is ready
-note: air/codex.zz99 has not been seen by the nodes; live on air now: air/codex (just now)
 dry run: nothing was sent
   from      imac/claude
   to        air/codex.zz99

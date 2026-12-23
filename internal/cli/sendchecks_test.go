@@ -205,4 +205,8 @@ func TestAGoneSessionNamesWhoWorksInItsRepositoryOnAnyMachine(t *testing.T) {
 			t.Errorf("sent anyway, --read-within %s: %d %s", within, code, e)
 		}
 	}
+	// of a session nobody ever saw, the plan already says that the message waits for it to start
+	if code, _, e := run(t, "", "send", "--to", "lap/claude.never", "--queue", "the PR is ready"); code != 0 || strings.Contains(e, "note: ") || !strings.Contains(e, "it waits for one to start") {
+		t.Errorf("sent to a session that never was: %d %s", code, e)
+	}
 }

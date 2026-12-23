@@ -469,7 +469,8 @@ func Prepare(c *client.Client, r Request, warn io.Writer) (Plan, error) {
 				}
 				return p, Tag("target-not-seen", errors.New(text))
 			default: // --queue or --force: it goes, and the sender still hears who is there now
-				if _, unread := UnreadTarget(roster, to, me, now, r.ReadWithin); !unread { // that warning, below, says more
+				// The warning below says more; and of a session never seen the plan already says that the message waits for it.
+				if _, unread := UnreadTarget(roster, to, me, now, r.ReadWithin); st.Known && !unread {
 					fmt.Fprintln(warn, "note: "+st.Note(now, LiveWithin))
 				}
 			}
