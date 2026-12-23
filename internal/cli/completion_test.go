@@ -65,7 +65,7 @@ func TestCompletionScriptsForEachShell(t *testing.T) {
 // stop at the flags, quickly, writing nothing to the home directory and reaching no node.
 func TestDashHIsHarmlessForEveryListedCommand(t *testing.T) {
 	for _, tp := range helpTopics {
-		if tp.name == "__complete" || tp.name == "help" || tp.name == "hook" || tp.name == "mcp" {
+		if tp.name == "__complete" || tp.name == "help" || tp.name == "hook" || tp.name == "question-hook" || tp.name == "mcp" {
 			continue
 		}
 		t.Run(tp.name, func(t *testing.T) {
@@ -124,6 +124,9 @@ func TestHelpExamplesUseRealFlags(t *testing.T) {
 		}
 		for _, ex := range examples {
 			for _, w := range strings.Fields(strings.SplitN(ex, "#", 2)[0]) {
+				if w == "--" { // what follows is the command it runs
+					break
+				}
 				if strings.HasPrefix(w, "--") && !known[strings.SplitN(w, "=", 2)[0]] {
 					t.Errorf("%s example uses %s, which %s does not take: %q", name, w, name, ex)
 				}

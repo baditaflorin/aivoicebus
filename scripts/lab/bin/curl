@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Lab stand-in for curl. On a node with a `drop-self` file, a request to that node's own address never connects,
+# as behind a firewall that drops what arrives on lo. Every other request, and every one from this machine, is
+# the real curl's.
+if [ -n "${LAB_ROOT:-}" ] && [ -f "$LAB_ROOT/drop-self" ]; then
+  own=$(sed -n 's/^ADDR=//p' "$LAB_ROOT/etc/aivoicebus/node.env" 2>/dev/null)
+  for a in "$@"; do
+    case "$a" in "http://$own/"*)
+      case " $* " in *time_connect*) printf 0.000000 ;; esac
+      exit 28 ;;
+    esac
+  done
+fi
+real=$(PATH=${PATH//"$LAB/bin:"/}; command -v curl)
+exec "$real" "$@"

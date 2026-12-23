@@ -330,7 +330,7 @@ func (w *Worker) handle(ctx context.Context, m msg.Message, entry string, base E
 			w.log(base)
 			return false
 		}
-		w.progress(m, fmt.Sprintf("[worker on %s] approved by the person: running it now.", msg.HostOf(w.Me)))
+		w.progress(m, msg.WorkerApproved(msg.HostOf(w.Me)))
 		var err error
 		if wt, err = newWorktree(ctx, w.Write.Repo, w.Write.Root, m.ID); err != nil {
 			w.say("task %s: no worktree: %v", m.ID, err)
@@ -405,7 +405,7 @@ func (w *Worker) handle(ctx context.Context, m msg.Message, entry string, base E
 func (w *Worker) claimNote() string {
 	host := msg.HostOf(w.Me)
 	if w.Write == nil {
-		return "the worker on " + host + " is running it now"
+		return msg.WorkerRunning(host)
 	}
 	return fmt.Sprintf("awaiting-approval: the worker on %s took it, and runs it only after the person there approves it (up to %s); it answers here either way", host, w.Write.Within)
 }

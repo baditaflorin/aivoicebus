@@ -25,7 +25,11 @@ func BlankLetter(r rune) bool {
 // is shown as "ignore"), anything drawn as a blank or a line break made one space (a phrase cannot
 // be split over two lines), and each character folded to the ASCII it passes for, in lower case
 // (fullwidth, Cyrillic and accented look-alikes). It is for matching only, never for display.
-func ScreenText(s string) string {
+func ScreenText(s string) string { return screenText(s, false) }
+
+// screenText is ScreenText, with a letter that is a capital in s kept as one when capitals is set: a rule
+// that looks for a name needs them.
+func screenText(s string, capitals bool) string {
 	var b strings.Builder
 	space := false
 	for _, r := range StripEscapes(s) {
@@ -43,6 +47,9 @@ func ScreenText(s string) string {
 		if space {
 			b.WriteByte(' ')
 			space = false
+		}
+		if capitals && unicode.IsUpper(r) {
+			f = strings.ToUpper(f)
 		}
 		b.WriteString(f)
 	}

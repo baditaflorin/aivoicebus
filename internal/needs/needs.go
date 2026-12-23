@@ -125,7 +125,7 @@ func UpdateDone(m msg.Message, rel string) bool {
 func Classify(m msg.Message) string {
 	line, _, _ := strings.Cut(strings.TrimSpace(m.Body), "\n")
 	switch {
-	case msg.IsEscalation(m):
+	case msg.IsEscalation(m), msg.IsLapse(m):
 		return KindEscalated
 	case msg.IsStuck(m.Body):
 		return KindStuck
@@ -182,6 +182,9 @@ func item(host string, m msg.Message, o Options) Item {
 		it.AgeSec = max(int64(o.Now.Sub(m.At).Seconds()), 0)
 	}
 	it.Commands = commands(kind, m.ID)
+	if msg.IsLapse(m) { // the node made this line up: there is no thread under its own id, only the task's
+		it.Commands = []Command{{"read", "aivoicebus thread " + m.Re}, {"done", "aivoicebus done " + m.ID}}
+	}
 	return it
 }
 
@@ -198,6 +201,9 @@ func subject(kind string, m msg.Message) string {
 	}
 	if _, replaced := view.Shown(m); replaced {
 		return view.Gist(m, SubjectRunes)
+	}
+	if msg.IsExpiredLapse(m) {
+		return view.OneLine("task "+view.OneLine(m.Re, msg.MaxRef)+" expired: nobody took it, so it was not done", SubjectRunes)
 	}
 	if kind == KindEscalated {
 		s := "nobody took task " + view.OneLine(m.Re, msg.MaxRef)

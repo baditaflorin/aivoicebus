@@ -120,9 +120,10 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 	thread := fs.String("thread", "", "thread id (default: new, or the reply's)")
 	prio := fs.String("prio", "", strings.Join(msg.PrioNames(), " | ")+" (default ask, or fyi when the text says FYI/DONE/no action needed and asks nothing): fyi is only counted at session start, urgent is shown first")
 	kind := fs.String("kind", "", strings.Join(msg.KindNames(), " | ")+": a question to several sessions stops being delivered once someone answers it (an answer needs --re)")
-	ttl := fs.String("ttl", "", "how long the message stays relevant, e.g. 90m, 2h, 3d; expired messages are not delivered. Default: 1d for fyi and 3d otherwise when it can reach several sessions, never for one session")
+	ttl := fs.String("ttl", "", "how long the message stays relevant, e.g. 90m, 2h, 3d; expired messages are not delivered. Default: 1d when it can reach several sessions (3d for a task or for a person), never for one session")
 	queue := fs.Bool("queue", false, "send a selector message even if none of the sessions it matches was seen in the last 30m (none in 24h: it waits for one that starts later), or one to a session not seen for 30m; with a session named without its machine (claude.f324), keep it for the one session of that name when it is not live")
 	readWithin := fs.Duration("read-within", outbox.ReadWithin, "warn (it still sends) when the one session named has read nothing for longer than this, naming who else is live in its repo or the repo's owner; 0: never")
+	why := fs.String("why", "", "with --to all: why every session needs this; without it a message to all is refused, with the narrower targets there are now (an fyi, only counted at session start, needs none)")
 	dry := fs.Bool("dry-run", false, "check the message and say who it would reach and what it would cost, without sending")
 	force := fs.Bool("force", false, "send despite the guardrails (urgent to many sessions, a long body to many sessions, one session not seen for 30m, a selector none of whose sessions was)")
 	file := fs.String("file", "", "send a file: it is encrypted here, held for 5 minutes (read once) by the pipe or by a node (--via), and the message carries the link; the reader runs: aivoicebus get ID")
@@ -260,7 +261,7 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 			return err
 		}
 		return sendAttachment(c, outbox.Request{To: *to, Re: *re, Thread: *thread, Prio: *prio, TTL: *ttl, Kind: *kind,
-			Queue: *queue, Force: *force, Body: body, TrustRole: *trustRole, Authored: authored, ReadWithin: *readWithin, Test: *test}, sendOpts{file: *file, tail: *tail, via: *via, openLink: *openLink, meta: metas.m, keep: *keep, wait: *wait, dry: *dry, waitReply: *waitReply}, s)
+			Queue: *queue, Force: *force, Why: *why, Body: body, TrustRole: *trustRole, Authored: authored, ReadWithin: *readWithin, Test: *test}, sendOpts{file: *file, tail: *tail, via: *via, openLink: *openLink, meta: metas.m, keep: *keep, wait: *wait, dry: *dry, waitReply: *waitReply}, s)
 	}
 	if body == "" || body == "-" {
 		b, _ := io.ReadAll(s.In)
@@ -279,7 +280,7 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 		return err
 	}
 	plan, err := outbox.Prepare(c, outbox.Request{To: *to, Body: body, Re: *re, Thread: *thread, Prio: *prio,
-		TTL: ttlText, Kind: *kind, Queue: *queue, Force: *force, TrustRole: *trustRole, TargetSaid: inferred, MaxTurns: *maxTurns, Deadline: *deadline, BudgetChars: *budgetChars,
+		TTL: ttlText, Kind: *kind, Queue: *queue, Force: *force, Why: *why, TrustRole: *trustRole, TargetSaid: inferred, MaxTurns: *maxTurns, Deadline: *deadline, BudgetChars: *budgetChars,
 		Authored: authored, ReadWithin: *readWithin, Test: *test, Successor: *orSuccessor && authored, SuccessorAsked: succSaid && *orSuccessor,
 		Wants: msg.Wants{DoneWhen: *doneWhen, Key: *wantKey, Supersedes: *supersedes}}, s.Err)
 	if err != nil {
@@ -366,6 +367,7 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 	fmt.Fprintln(sentOut, "sent", out.ID, "thread", out.Thread)
 	repeat := out.ID != plan.Msg.ID // the node already held these very words from this sender (store dupWindow)
 	if repeat {
+		config.NoteFriction(identity.Me(), "cli:"+name, "resent", out.ID)
 		ago := "moments"
 		if d := time.Since(out.At).Round(time.Second); d >= time.Second {
 			ago = d.String()
@@ -378,6 +380,9 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 	fmt.Fprintln(s.Err, "undo: aivoicebus retract "+out.ID) // on stderr with the notes: stdout stays one line a script can read the id from
 	if len(plan.Suspect) > 0 {
 		fmt.Fprintln(s.Err, "if that went out: aivoicebus retract --leak "+out.ID)
+	}
+	if *kind == msg.KindQuestion && *waitReply == 0 && ws.state == "" && dl == nil { // the next step, so that nobody polls the inbox for it
+		fmt.Fprintf(s.Err, "the answer comes by itself on your next prompt; to wait for it now, in one command: aivoicebus wait --thread %s --for 10m\n", out.Thread)
 	}
 	if dl != nil {
 		said := body
@@ -471,6 +476,7 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 				return fmt.Errorf("moving the task on to %s: %w", next, err)
 			}
 			fmt.Fprintf(s.Err, "%s: took %s back and gave it to %s as %s\n", why, old, view.Name(next, msg.MaxIdentity), cur.ID)
+			config.NoteFriction(me, "cli:"+name, "moved-on", old)
 			if nextWhy != "" {
 				mv.why = nextWhy
 				fmt.Fprintf(s.Err, "  %s: %s\n", view.Name(next, msg.MaxIdentity), nextWhy)
@@ -495,10 +501,12 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 			}
 			progress := claimProgress(s)
 			got, err := waitFor(c, me, tasks.Filter{Thread: cur.Thread, Progress: func(m msg.Message) {
-				if takenBy == "" {
-					takenBy, takenAt = m.From, m.At
+				if !msg.SaysNobodyTook(m) { // a decline or a node's "still untaken" takes nothing: the task can still move on
+					if takenBy == "" {
+						takenBy, takenAt = m.From, m.At
+					}
+					lastWordAt, lastHeard = m.At, time.Now()
 				}
-				lastWordAt, lastHeard = m.At, time.Now()
 				progress(m)
 			}}, window, 3*time.Second)
 			if err == nil {
@@ -526,6 +534,9 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 				fmt.Fprintf(s.Err, "no answer in %s; later: aivoicebus wait --thread %s\n", waitReply.String(), cur.Thread)
 				if *asJSON {
 					_ = writeJSON(s.Out, result(cur, nil, "timeout"))
+				}
+				if exp, ok := cur.ExpiresAt(); ok && cur.Kind == msg.KindTask && takenBy == "" && time.Now().After(exp) {
+					return outbox.Tag("task-expired-waiting", exitError{exitTimeout}) // for `aivoicebus retro`
 				}
 				return exitError{exitTimeout}
 			}
@@ -862,20 +873,30 @@ func planView(p outbox.Plan, deadline string) any {
 		utf8.RuneCountInString(m.Body), append([]string{}, p.Notes...), deadline}
 }
 
-// who lists the sessions the answering node has heard from, with the labels
-// each declared. Sessions not seen within --within (default 24h) are hidden, and
-// the output says how many, so a stale entry is never mistaken for a live one.
-// `who @repo=x` lists only those a message to that selector would reach, which
-// previews a send before it goes out.
+// rosterHiddenReserve is the room the compact roster leaves for the line about hidden sessions.
+const rosterHiddenReserve = 100
+
+// who says who is there, from what the answering node has heard: by default one line per machine
+// naming the sessions to write to (view.Roster, under view.RosterBudget), with --full every session
+// with its labels. Sessions not seen within --within (default 24h) are hidden, and the output says
+// how many, so a stale entry is never mistaken for a live one. `who @repo=x` lists only those a
+// message to that selector would reach, which previews a send before it goes out.
 func who(args []string, s Streams) error {
 	fs := newFlagSet("who")
 	within := fs.String("within", "24h", "only sessions seen this recently (90m, 24h, 3d)")
 	all := fs.Bool("all", false, "include sessions not seen within --within")
+	full := fs.Bool("full", false, "print every session with its labels and capabilities (long; the default is a line a machine)")
 	asJSON := fs.Bool("json", false, "print the sessions as JSON (with --tools: the same list; the capabilities are in the labels)")
 	tools := fs.Bool("tools", false, "group the sessions by tool and repo instead of listing them")
 	has := fs.String("has", "", "which machines have a fact: "+strings.Join(msg.FactNames, ", "))
 	if err := parseFlags(fs, args, s); err != nil {
 		return err
+	}
+	a := fs.Args()
+	if len(a) > 1 { // flags after the selector: who @repo=x --full
+		if err := parseFlags(fs, a[1:], s); err != nil {
+			return err
+		}
 	}
 	var fact msg.FactQuery
 	if *has != "" {
@@ -895,7 +916,7 @@ func who(args []string, s Streams) error {
 		}
 	}
 	var sel msg.Selector
-	if a := fs.Args(); len(a) > 0 {
+	if len(a) > 0 {
 		if role, ok := msg.IsRoleAlias(strings.ToLower(a[0])); ok { // @build: who holds the role, and who a send would reach
 			c, err := client.FromEnv()
 			if err != nil {
@@ -920,7 +941,8 @@ func who(args []string, s Streams) error {
 	st := view.StyleOf(s.Out)
 	cutoff := now.Add(-span)
 	hidden, shown := 0, 0
-	rows := []msg.RosterEntry{} // what --json prints and --tools groups
+	rows := []msg.RosterEntry{} // what --json prints, --tools groups and the compact roster draws
+	compact := !*full && !*asJSON && !*tools && *has == ""
 	show := func(e msg.RosterEntry) {
 		if !*all && e.Seen.Before(cutoff) {
 			hidden++
@@ -928,7 +950,7 @@ func who(args []string, s Streams) error {
 		}
 		shown++
 		e = msg.RosterEntry{Me: e.Me, Seen: e.Seen, Labels: e.Labels, Title: e.Title, Listening: e.Listening, Waits: e.Waits, LabelsAt: e.LabelsAt}
-		if *asJSON || *tools || *has != "" {
+		if compact || *asJSON || *tools || *has != "" {
 			rows = append(rows, e)
 			return
 		}
@@ -998,6 +1020,18 @@ func who(args []string, s Streams) error {
 		}{out, hidden})
 	case *tools:
 		printToolGroups(s.Out, rows)
+	case compact:
+		window, selector, more := "in the last "+*within, "", "More: who @machine=NAME | who @repo=NAME | who --full (every session, all labels and capabilities)"
+		if *all {
+			window = "ever"
+		}
+		if sel != nil {
+			selector, more = sel.String(), "`who SELECTOR --full` lists every match with all its labels."
+		}
+		r := view.Roster{Sessions: rows, Now: now, Live: outbox.LiveWithin, Me: identity.Me(), Style: st}
+		for _, line := range r.Lines(selector, window, more, rosterHiddenReserve) {
+			fmt.Fprintln(s.Out, line)
+		}
 	}
 	recent := "in the last " + *within
 	switch {

@@ -132,6 +132,8 @@ type RosterEntry struct {
 	// sends, on every node the message reaches, while those nodes may hold older labels, so which
 	// labels are newest is judged by this; zero (an older node) falls back to Seen.
 	LabelsAt time.Time `json:"labels_at,omitempty"`
+	// Prompted is when the person last wrote in the session, as far as its hook said (ParamPrompt).
+	Prompted time.Time `json:"prompted_at,omitzero"`
 }
 
 // MergeRosters combines the rosters several nodes reported into one: each session
@@ -167,6 +169,9 @@ func MergeRosters(lists ...[]RosterEntry) []RosterEntry {
 				cur.Waits = e.Waits
 			}
 			cur.Listening = cur.Listening || e.Listening
+			if e.Prompted.After(cur.Prompted) {
+				cur.Prompted = e.Prompted
+			}
 			byMe[e.Me] = cur
 		}
 	}

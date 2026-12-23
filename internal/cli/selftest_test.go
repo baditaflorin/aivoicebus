@@ -318,13 +318,13 @@ func TestMeshShowsADashForANodeThatAdvertisesNothing(t *testing.T) {
 
 func TestFeatureListCutsWhatAHostileNodeSendsToTheTable(t *testing.T) {
 	var many []string
-	for i := 0; i < 30; i++ {
+	for i := 0; i < 45; i++ {
 		many = append(many, fmt.Sprintf("feature-%02d", i))
 	}
 	many = append(many, "evil\x1b[2Jfeature-with-a-very-long-name-that-goes-on-and-on")
 	got := featureList(&msg.Health{Features: many})
-	if parts := strings.Split(got, ","); len(parts) != 26 || parts[25] != "+6 more" {
-		t.Errorf("at most 25 features, and the rest counted: %q", got)
+	if parts := strings.Split(got, ","); len(parts) != 41 || parts[40] != "+6 more" {
+		t.Errorf("at most 40 features, and the rest counted: %q", got)
 	}
 	if got := featureList(&msg.Health{Features: msg.NodeFeatures()}); strings.Contains(got, "more") {
 		t.Errorf("this release's own features all show: %q", got)

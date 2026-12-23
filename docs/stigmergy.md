@@ -42,7 +42,7 @@ counted the rest (cheaper at 20 items, but it hid what the other 19 were, and ca
 
 ## The one piece still missing: salience decay and top-N sensing
 
-An open want costs the same line at every session start for its whole life (3 days by default), however old it is and
+An open want costs the same line at every session start for its whole life (a day by default, three for a task or a person), however old it is and
 however many sessions already told the person. **Proposal, no code yet.** Give each open item a salience
 `s = w(prio) * 0.5^(age / h(prio))`, with weights urgent 4, ask 2, fyi 1 and half-lives of 24 h, 6 h and 1 h (a task the
 person has not touched for two half-lives is a quarter as loud as when it arrived). A session start senses only the items

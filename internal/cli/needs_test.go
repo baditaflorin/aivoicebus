@@ -19,7 +19,7 @@ func TestWhoShowsWhatEachSessionCanDo(t *testing.T) {
 	session(t, "air/codex.caps2", "repo=web,tool=codex")
 	run(t, "", "inbox")
 
-	_, out, _ := run(t, "", "who")
+	_, out, _ := run(t, "", "who", "--full")
 	for _, want := range []string{
 		"can: prod repo:baditaflorin/go-common branch:main tool:claude",
 		"can: repo:web tool:codex",

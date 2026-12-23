@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/baditaflorin/aivoicebus/internal/assets"
 	"github.com/baditaflorin/aivoicebus/internal/outbox"
 )
 
@@ -20,13 +21,14 @@ var completionSubs = map[string][]string{
 	"worker":    {"allow", "install", "uninstall", "status"},
 	"forward":   {"ensure", "status", "stop"},
 	"secret":    {"save", "list", "rm", "curl", "path"},
-	"lease":     {"take", "release", "list"},
+	"lease":     {"take", "wait", "release", "list", "run"},
 	"room":      {"join", "leave", "invite", "say", "wait", "who"},
 	"approver":  {"init", "show"},
-	"person":    {"init", "show", "list", "trust", "untrust", "test"},
+	"person":    {"init", "show", "list", "trust", "untrust", "test", "passkey", "questions"},
 	"trust-key": {"add", "list", "rm"},
 	"release":   {"keygen", "seal-key", "pubkey", "pack", "verify", "nodes"},
 	"share":     {"put", "get", "ls", "notes", "add"},
+	"usage":     assets.UsageTopics(),
 }
 
 // completionSubSubs are the words after a subcommand, where there are fixed ones.
@@ -84,7 +86,7 @@ func completeCmd(args []string, s Streams) error {
 // flagsOf runs `aivoicebus PATH... -h` in this process with no input and keeps the flag names. Only
 // the commands `help` lists qualify (a test proves -h is harmless for each of them).
 func flagsOf(path []string) []string {
-	if !listed(path[0]) || path[0] == "hook" || path[0] == "mcp" { // internal: run by the tools, not by people
+	if !listed(path[0]) || path[0] == "hook" || path[0] == "question-hook" || path[0] == "mcp" { // internal: run by the tools, not by people
 		return nil
 	}
 	fn, ok := commands[path[0]]

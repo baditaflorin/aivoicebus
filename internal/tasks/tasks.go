@@ -39,9 +39,9 @@ func Find(c *client.Client, id string) (msg.Message, []msg.Message, error) {
 			case m.Kind != msg.KindTask:
 				return msg.Message{}, nil, outbox.Usagef("%s is not a task (it is a %s); answer it with: aivoicebus reply --re %s", id, KindWord(m.Kind), id)
 			case m.Retracted != nil: // a withdrawn task is nobody's to take
-				return msg.Message{}, nil, fmt.Errorf("task %s was withdrawn by its sender, so nothing was claimed: ask the sender for a fresh one if the work is still wanted", id)
+				return msg.Message{}, nil, outbox.Tag("task-withdrawn", fmt.Errorf("task %s was withdrawn by its sender, so nothing was claimed: ask the sender for a fresh one if the work is still wanted", id))
 			case m.Exp != nil && time.Now().After(*m.Exp):
-				return msg.Message{}, nil, fmt.Errorf("task %s expired at %s, so nothing was claimed: ask the sender for a fresh one if the work is still wanted", id, m.Exp.Local().Format("15:04"))
+				return msg.Message{}, nil, outbox.Tag("task-expired", fmt.Errorf("task %s expired at %s, so nothing was claimed: ask the sender for a fresh one if the work is still wanted", id, m.Exp.Local().Format("15:04")))
 			}
 			return m, ms, nil
 		}
@@ -122,7 +122,7 @@ func Claim(c *client.Client, me string, who Caller, id, body string, settle time
 		return r, nil
 	}
 	if body = strings.TrimSpace(body); body == "" {
-		body = "taking this"
+		body = msg.ClaimBody
 	}
 	if BeforeSend != nil {
 		BeforeSend()
@@ -158,10 +158,15 @@ const (
 	OnlyAll     = "all"
 	OnlyTasks   = msg.WaitOnlyTasks
 	OnlyReplies = msg.WaitOnlyReplies
+	// OnlyAddressed is every message but a plain note to everyone that names neither this machine
+	// nor this repository (PassingNote): that one waits in the inbox.
+	OnlyAddressed = "addressed"
 )
 
 // ValidOnly reports whether o is one of the Only words ("" is all).
-func ValidOnly(o string) bool { return o == "" || o == OnlyAll || o == OnlyTasks || o == OnlyReplies }
+func ValidOnly(o string) bool {
+	return o == "" || o == OnlyAll || o == OnlyTasks || o == OnlyReplies || o == OnlyAddressed
+}
 
 // Filter says which arriving messages end a wait. With Progress set, a claim (someone took the
 // task) does not end it: it is reported through Progress and marked read, and the wait goes on
@@ -179,16 +184,21 @@ type Filter struct {
 	Person       func(msg.Message) bool
 	// Stop, when set, picks claims and progress messages that end the wait like an answer instead
 	// of going to Progress (a wait for a conversation state stops on a state message).
-	Stop func(msg.Message) bool
+	Stop  func(msg.Message) bool
+	names []string // what names the waiting session, its machine and repository: set by Wait
 }
 
 // Match reports whether m is what the wait is for.
-func (f Filter) Match(m msg.Message) bool { return f.Scope().Accepts(m) }
+func (f Filter) Match(m msg.Message) bool {
+	return f.Scope().Accepts(m) && (f.Only != OnlyAddressed || !PassingNote(m, f.names))
+}
 
-// Scope is what the wait accepts, as a held read tells the node (msg.FeatureWaitScope).
+// Scope is what the wait accepts, as a held read tells the node (msg.FeatureWaitScope). A wait
+// that lets passing notes by is told as one that takes anything: the session listens for whatever
+// is meant for it, and no node needs to know the difference.
 func (f Filter) Scope() msg.WaitScope {
 	w := msg.WaitScope{Thread: f.Thread, From: f.From, Only: f.Only}
-	if w.Only == OnlyAll {
+	if w.Only == OnlyAll || w.Only == OnlyAddressed {
 		w.Only = ""
 	}
 	return w
@@ -204,6 +214,7 @@ func Wait(ctx context.Context, c *client.Client, me string, f Filter, d, every t
 	ctx, cancel := context.WithTimeout(ctx, d)
 	defer cancel()
 	deadline, _ := ctx.Deadline()
+	f.names = []string{msg.HostOf(me), c.Labels["host"], c.Labels["repo"]}
 	// A node that holds reads open (msg.FeatureInboxWait) answers as soon as something arrives;
 	// with an older one this asks every `every`.
 	held, peek := false, false
@@ -235,7 +246,7 @@ func Wait(ctx context.Context, c *client.Client, me string, f Filter, d, every t
 			}
 			gen, hasGen = g, true
 		} else {
-			ms, err = c.Inbox(me, false)
+			ms, err = c.InboxStates(me, false)
 			if err != nil && !client.IsUnreachable(err) {
 				return nil, err
 			}
@@ -248,6 +259,13 @@ func Wait(ctx context.Context, c *client.Client, me string, f Filter, d, every t
 			}
 			if person && msg.PersonOnly(m) {
 				tell = f.Person(m) || tell
+				continue
+			}
+			if msg.IsLapse(m) && (f.Progress == nil && (f.Thread != "" || msg.IsUnreadNotice(m))) {
+				continue // the node saying nobody took or read it is no reply: it stays unread for the inbox
+			}
+			if f.Progress == nil && msg.StateOnly(m) && (f.Stop == nil || !f.Stop(m)) {
+				_ = c.AckVia(m.ID, me, msg.ViaCLI, 0) // a task was taken: `status` says so, and nobody is woken for it
 				continue
 			}
 			if (m.Kind == msg.KindClaim || m.Kind == msg.KindProgress) && f.Progress != nil && (f.Stop == nil || !f.Stop(m)) {

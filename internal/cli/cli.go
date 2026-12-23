@@ -37,6 +37,7 @@ func init() {
 		"serve":   serve,
 		"send":    send,
 		"inbox":   inbox,
+		"news":    newsCmd,
 		"ack":     ack,
 		"retract": retractCmd,
 		"amend":   amendCmd,
@@ -79,6 +80,7 @@ func init() {
 		"ask":       askCmd,
 		"claim":     claimCmd,
 		"decline":   declineCmd,
+		"deliver":   deliverCmd,
 		"queue":     queueCmd,
 		"wait":      waitCmd,
 		"ping":      pingCmd,
@@ -92,36 +94,39 @@ func init() {
 		"forward":   forwardCmd,
 		"run":       runCmd,
 
-		"trust-codex": trustCodexCmd,
-		"watch":       watchCmd,
-		"schedule":    scheduleCmd,
-		"approve":     approveCmd,
-		"cancel":      cancelCmd,
-		"pause":       pauseCmd,
-		"held":        heldCmd,
-		"needs":       needsCmd,
-		"done":        doneCmd,
-		"ask-human":   askHumanCmd,
-		"answer":      answerCmd,
-		"progress":    progressCmd,
-		"stuck":       stuckCmd,
-		"audit":       auditCmd,
-		"unhold":      unholdCmd,
-		"tokens":      tokensCmd,
-		"fleet":       fleetCmd,
-		"completion":  completionCmd,
-		"__complete":  completeCmd,
-		"token":       tokenCmd,
-		"resume":      resumeCmd,
-		"approver":    approverCmd,
-		"person":      personCmd,
-		"say":         sayCmd,
-		"deny":        denyCmd,
-		"incident":    incidentCmd,
-		"state":       stateCmd,
-		"proposal":    proposalCmd,
-		"share":       shareCmd,
-		"after":       afterCmd,
+		"trust-codex":   trustCodexCmd,
+		"watch":         watchCmd,
+		"schedule":      scheduleCmd,
+		"approve":       approveCmd,
+		"cancel":        cancelCmd,
+		"pause":         pauseCmd,
+		"held":          heldCmd,
+		"needs":         needsCmd,
+		"stats":         statsCmd,
+		"done":          doneCmd,
+		"ask-human":     askHumanCmd,
+		"answer":        answerCmd,
+		"progress":      progressCmd,
+		"stuck":         stuckCmd,
+		"audit":         auditCmd,
+		"unhold":        unholdCmd,
+		"tokens":        tokensCmd,
+		"retro":         retroCmd,
+		"fleet":         fleetCmd,
+		"completion":    completionCmd,
+		"__complete":    completeCmd,
+		"token":         tokenCmd,
+		"resume":        resumeCmd,
+		"approver":      approverCmd,
+		"question-hook": questionHookCmd,
+		"person":        personCmd,
+		"say":           sayCmd,
+		"deny":          denyCmd,
+		"incident":      incidentCmd,
+		"state":         stateCmd,
+		"proposal":      proposalCmd,
+		"share":         shareCmd,
+		"after":         afterCmd,
 	}
 }
 
@@ -154,6 +159,7 @@ func Run(args []string, s Streams) int {
 	}
 	cmd, ok := commands[args[0]]
 	if !ok {
+		config.NoteFriction(identity.Me(), "cli:unknown", "unknown-command", "") // not the word tried: it could be anything
 		fmt.Fprintln(s.Err, "error:", fmt.Errorf("unknown command %q: `aivoicebus help` lists the commands", args[0]))
 		return 1
 	}
@@ -168,6 +174,7 @@ func Run(args []string, s Streams) int {
 		config.NoteUsage(identity.Me(), "cli:"+args[0], counted.n)
 	}
 	code := exitCode(err)
+	noteFriction(args[0], args[1:], err, code)
 	err = withNextStep(err, args[0])
 	var ee exitError
 	switch {
@@ -188,7 +195,7 @@ func Run(args []string, s Streams) int {
 // (identity.AgentCaller: the variable, or an agent tool above this process): a Codex or Gemini
 // shell is an agent's session too.
 func agentReader(command string) bool {
-	if command == "hook" || command == "mcp" {
+	if command == "hook" || command == "question-hook" || command == "mcp" {
 		return true
 	}
 	agent, _ := identity.AgentCaller()
@@ -202,12 +209,12 @@ func screenForAgent(m msg.Message) string {
 	if why == "" || config.Released(m.ID) {
 		return ""
 	}
-	config.NoteHeld(m.ID, why)
+	config.NoteHeld(m.ID, why, msg.HeldUntil(m))
 	return why
 }
 
 // agentReads are the commands whose output an agent reads into its context.
-var agentReads = map[string]bool{"inbox": true, "wait": true, "thread": true, "queue": true, "status": true, "needs": true, "ping": true, "who": true, "usage": true, "ask": true, "share": true}
+var agentReads = map[string]bool{"inbox": true, "news": true, "wait": true, "thread": true, "queue": true, "status": true, "needs": true, "ping": true, "who": true, "usage": true, "ask": true, "share": true, "retro": true}
 
 type countingWriter struct {
 	w io.Writer

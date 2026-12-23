@@ -1,6 +1,10 @@
 package msg
 
-import "strings"
+import (
+	"fmt"
+	"regexp"
+	"strings"
+)
 
 // stuck: an agent says it is blocked instead of going silent. The thread's other side gets it as
 // a progress message (a wait shows it and goes on), and the person, or a listening peer, gets a
@@ -20,3 +24,22 @@ const StuckSummaryRunes = 80
 
 // IsStuck reports whether body is a stuck message.
 func IsStuck(body string) bool { return strings.HasPrefix(body, StuckPrefix) }
+
+// A stuck notice ends by naming the message its sender is stuck on and that message's thread, so
+// that a node can tell when the sender has moved on there. The words are those every release with
+// `stuck` has written, so notices already on the board are read too.
+var stuckWhere = regexp.MustCompile(` \(on [a-z]+(?: [a-z]+)* [0-9a-f]{10}, thread ([0-9a-f]{10})\)$`)
+
+// StuckWhere is that ending: the message's kind in words, its id and its thread.
+func StuckWhere(kind, id, thread string) string {
+	return fmt.Sprintf(" (on %s %s, thread %s)", kind, id, thread)
+}
+
+// StuckThread is the thread the stuck notice body says its sender was stuck in; ok is false for a
+// body that is not a stuck message or names none.
+func StuckThread(body string) (thread string, ok bool) {
+	if m := stuckWhere.FindStringSubmatch(body); m != nil && IsStuck(body) {
+		return m[1], true
+	}
+	return "", false
+}

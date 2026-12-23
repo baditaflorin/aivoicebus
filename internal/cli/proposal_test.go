@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/baditaflorin/aivoicebus/internal/client"
 	"github.com/baditaflorin/aivoicebus/internal/msg"
@@ -149,5 +150,28 @@ func TestARejectedProposalMakesNoTask(t *testing.T) {
 	}
 	if code, out, _ := run(t, "", "done", "--all"); code != 0 || strings.Contains(out, id) {
 		t.Errorf("done --all: %d %q", code, out)
+	}
+}
+
+// The person decides when they get to it, often long after the session that filed the proposal has
+// ended: the decision is still recorded, and an approved one still becomes its task.
+func TestAProposalOfASessionThatHasGoneCanStillBeDecided(t *testing.T) {
+	s := meshStore(t)
+	s.SetClock(func() time.Time { return time.Now().Add(-3 * time.Hour) })
+	one, _ := file(t, sa, "Compact the who output", "--evidence", "who prints 20000 characters")
+	two, _ := file(t, sa, "Retry a refused send", "--evidence", "three sends failed the same way")
+	s.SetClock(time.Now)
+	approver(t)
+	for _, args := range [][]string{{"approve", one}, {"reject", two, "not now"}} {
+		if code, out, e := run(t, "", append([]string{"proposal"}, args...)...); code != 0 {
+			t.Errorf("proposal %s: %d %q %q", args[0], code, out, e)
+		}
+	}
+	got := map[string]string{}
+	for _, p := range proposals(t, "--all") {
+		got[p.ID] = p.Status
+	}
+	if got[one] != proposalApproved || got[two] != proposalRejected {
+		t.Errorf("after deciding: %v", got)
 	}
 }

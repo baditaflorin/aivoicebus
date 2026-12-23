@@ -164,6 +164,12 @@ type Store struct {
 	// shares say the rest), and the declines the log carries, by the task they decline.
 	offered  map[string][]offerRec
 	declined map[string][]declineRef
+
+	// sentTasks and hostTasks are the tasks by the session that sent each, and by the machine whose
+	// person it would be told about (lapse.go).
+	sentTasks, hostTasks map[string][]int
+	// sentAsks are the messages to one session whose sender is told when nobody reads them (unread.go).
+	sentAsks map[string][]int
 }
 
 // testRef is the place of a record in the log: where the purge finds a test message to replace.
@@ -312,6 +318,9 @@ type seenInfo struct {
 	// newest of several live sessions in one repository is the successor of one that is gone. Local to
 	// this node and never gossiped, so another node may order two sessions differently. Zero: unknown.
 	since time.Time
+	// prompted is when the person last wrote in the session (NotePrompt): the one they are at is
+	// offered a task first. Gossiped, not kept over a restart: it is news for a few minutes.
+	prompted time.Time
 }
 
 // labelsAtOrAt is when the labels were declared, or the sighting for an entry from a release that
@@ -344,7 +353,7 @@ func Open(dir, node string, opts ...Option) (*Store, error) {
 		acks: map[string]map[string]bool{}, ackAt: map[string]map[string]msg.Receipt{}, changed: make(chan struct{}), retr: map[string]*claims{}, due: map[string]*dueList{}, countOnly: map[string]map[string]bool{}, forged: map[string]bool{}, noticeIDs: map[string]bool{}, arrived: map[string]time.Time{}, seen: map[string]seenInfo{}, held: map[string]map[uint64]heldRead{}, now: time.Now,
 		sends: map[string][]time.Time{}, refusedBy: map[string]int64{}, hostSends: map[string][]time.Time{}, pairSends: map[string][]time.Time{}, recent: map[[32]byte]recentSend{}, sendLimit: defaultSendLimit, machineLimit: machineLimit,
 		retracts: map[string][]time.Time{}, retractLimit: defaultRetractLimit, amendClaims: map[string][]amendClaim{}, amendsOf: map[string][]string{}, settles: map[string]map[string]time.Time{}, supers: map[string][]string{}, keyed: map[string][]string{}, keyOf: map[string]string{}, purgedRefs: map[testRef]bool{},
-		offered: map[string][]offerRec{}, declined: map[string][]declineRef{}}
+		offered: map[string][]offerRec{}, declined: map[string][]declineRef{}, sentTasks: map[string][]int{}, hostTasks: map[string][]int{}, sentAsks: map[string][]int{}}
 	for _, o := range opts {
 		o(s)
 	}
@@ -691,6 +700,8 @@ func (s *Store) addMsgLocked(m msg.Message) {
 	if !forged && msg.IsDecline(m) {
 		s.declined[m.Re] = append(s.declined[m.Re], declineRef{id: m.ID, from: m.From, at: m.At, note: msg.DeclineNote(m)})
 	}
+	s.indexLapseLocked(i, m)
+	s.indexAskLocked(i, m)
 	if m.At.After(s.lastSent[m.From]) {
 		s.lastSent[m.From] = m.At
 	}
@@ -704,12 +715,16 @@ func (s *Store) addMsgLocked(m msg.Message) {
 }
 
 // closedForLocked reports whether m need not be put in front of me: a question to several
-// sessions that someone other than its sender has answered, or a task to several sessions that a
-// session other than me took first (see msg.TaskOwner). An answer or claim its sender retracted
-// does not count, so retracting it opens the question or the task again.
+// sessions that someone other than its sender has answered, a task to several sessions that a
+// session other than me took first (see msg.TaskOwner), or a stuck notice to a person whose sender
+// has moved on (movedOnLocked). An answer or claim its sender retracted does not count, so
+// retracting it opens the question, the task or the notice again.
 func (s *Store) closedForLocked(m msg.Message, me string) bool {
 	if !msg.IsBulletin(m.To) {
 		return false
+	}
+	if s.movedOnLocked(m) {
+		return true
 	}
 	switch m.Kind {
 	case msg.KindQuestion:
@@ -1422,7 +1437,20 @@ func (s *Store) AckWith(a msg.Ack) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	a.At = s.now().UTC()
+	if s.receiptHeldLocked(a) {
+		return nil
+	}
 	return s.commitLocked(msg.Record{Ack: &a})
+}
+
+// receiptHeldLocked reports whether read receipt a would add nothing to the one held: the same reader
+// read the same message before, and in full unless a only counts it too. Such a receipt is not written.
+func (s *Store) receiptHeldLocked(a msg.Ack) bool {
+	if a.Via == "" || !msg.ValidID(a.ID) {
+		return false
+	}
+	cur, held := s.ackAt[a.ID][a.By]
+	return held && !cur.At.After(a.At) && (cur.Via != msg.ViaHookCount || a.Via == msg.ViaHookCount)
 }
 
 // ErrReservedID is what Send says of a message whose chosen id is one a retraction notice has: such
@@ -1663,13 +1691,15 @@ func (s *Store) InboxLane(me string, all bool, labels msg.Labels, lane bool) []m
 	defer s.mu.Unlock()
 	now := s.now().UTC()
 	s.sweepLocked(now)
-	s.seen[me] = seenInfo{at: now, labels: labels, labelsAt: now, title: s.seen[me].title, since: s.firstHeardLocked(me, now)} // a read that declares no title keeps the last one
+	s.seen[me] = seenInfo{at: now, labels: labels, labelsAt: now, title: s.seen[me].title, since: s.firstHeardLocked(me, now), prompted: s.seen[me].prompted} // a read that declares no title keeps the last one
 	s.pruneSeenLocked(now)
 	s.presenceDirty = true
 	s.flushPresenceLocked(now, false)
 	out := s.inboxLocked(me, all, labels, lane, true, now)
 	if !all { // first: a reader that lists only the first few must not miss them
 		out = append(s.managedNoticesLocked(me, now, s.noticesLocked(me, now)), out...)
+		out = append(out, s.lapsesLocked(me, now)...)
+		out = append(out, s.unreadNoticesLocked(me, now)...)
 	}
 	return out
 }
@@ -1680,7 +1710,12 @@ func (s *Store) InboxLane(me string, all bool, labels msg.Labels, lane bool) []m
 func (s *Store) Peek(me string) []msg.Message {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.inboxLocked(me, false, nil, false, false, s.now().UTC())
+	now := s.now().UTC()
+	out := s.inboxLocked(me, false, nil, false, false, now)
+	if msg.IsHuman(me) { // what waits for a person includes the tasks nobody took
+		out = append(out, s.lapsesLocked(me, now)...)
+	}
+	return out
 }
 
 // inboxLocked is what reaches me: unread unless all, never what I sent. read is me's own read, which
@@ -1967,7 +2002,7 @@ func (s *Store) Roster() []msg.RosterEntry {
 	byMe := map[string]msg.RosterEntry{}
 	now := s.now()
 	for k, v := range s.seen {
-		e := msg.RosterEntry{Me: k, Seen: v.at, Labels: v.labels, Title: v.title}
+		e := msg.RosterEntry{Me: k, Seen: v.at, Labels: v.labels, Title: v.title, Prompted: v.prompted}
 		e.Listening, e.Waits = s.listenLocked(k, now)
 		byMe[k] = e
 		if len(v.labels) > 0 {
@@ -1992,6 +2027,20 @@ func (s *Store) Roster() []msg.RosterEntry {
 		out = append(out, byMe[k])
 	}
 	return out
+}
+
+// NotePrompt remembers that the person has just written in session me (msg.ParamPrompt). The read
+// that says so follows at once and puts the session on the roster.
+func (s *Store) NotePrompt(me string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now().UTC()
+	cur, known := s.seen[me]
+	if !known {
+		cur.at, cur.since = now, now
+	}
+	cur.prompted = now
+	s.seen[me] = cur
 }
 
 // Empty reports whether the store holds no record at all: a node on a new disk,
@@ -2237,7 +2286,10 @@ func (s *Store) MergePresence(entries []msg.RosterEntry) int {
 		if len(e.Labels) > 0 && (len(cur.labels) == 0 || labelsAt.After(cur.labelsAtOrAt())) {
 			next.labels, next.labelsAt = e.Labels, labelsAt
 		}
-		if known && next.at.Equal(cur.at) && next.title == cur.title && next.labelsAt.Equal(cur.labelsAt) && len(next.labels) == len(cur.labels) {
+		if p := e.Prompted.UTC(); p.After(cur.prompted) && !p.After(now) {
+			next.prompted = p
+		}
+		if known && next.prompted.Equal(cur.prompted) && next.at.Equal(cur.at) && next.title == cur.title && next.labelsAt.Equal(cur.labelsAt) && len(next.labels) == len(cur.labels) {
 			continue
 		}
 		s.seen[e.Me] = next

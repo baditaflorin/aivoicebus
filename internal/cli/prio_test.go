@@ -94,7 +94,7 @@ func TestSendDryRunSaysWhatWouldHappenAndStoresNothing(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("%d %q %q", code, out, e)
 	}
-	for _, want := range []string{"dry run: nothing was sent", "priority  ask, question", "reaches   1 session(s)", "expires   in 3d"} {
+	for _, want := range []string{"dry run: nothing was sent", "priority  ask, question", "reaches   1 session(s)", "expires   in 1d"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q:\n%s", want, out)
 		}

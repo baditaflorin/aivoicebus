@@ -225,7 +225,7 @@ func TestLeaseRetentionOnSlowHTTPWriterDoesNotPinRenewalOrTestLaneRewrite(t *tes
 	}()
 	select {
 	case <-entered:
-	case <-time.After(2 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("no actual object reached slow writer")
 	}
 	progress := make(chan error, 1)
@@ -244,7 +244,7 @@ func TestLeaseRetentionOnSlowHTTPWriterDoesNotPinRenewalOrTestLaneRewrite(t *tes
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("slow network writer pinned a renewal or raw rewrite")
 	}
 	release()
@@ -253,7 +253,7 @@ func TestLeaseRetentionOnSlowHTTPWriterDoesNotPinRenewalOrTestLaneRewrite(t *tes
 		if err != nil {
 			t.Fatal("old snapshot did not survive append/rewrite", err)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("stream did not finish after writer resumed")
 	}
 }

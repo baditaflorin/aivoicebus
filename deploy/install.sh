@@ -19,7 +19,10 @@
 # Observers (a dashboard or exporter): if ~/.config/aivoicebus/observer-token exists (make it with
 # --gen-observer-token), every node also accepts that second, READ-ONLY token (replication
 # feed, roster, threads; it cannot send, ack, read an inbox or fetch a release). Without the
-# file the nodes accept the shared token only, and a previously installed observer token is removed.
+# file each node keeps what it has: installing from a second machine takes nothing away.
+# AIVOICEBUS_NODE_OBSERVER=0 removes the observer token from the nodes installed.
+# A node where aivoicebus.service does not run while something else answers on its address (another
+# unit, a container, a socket proxy) is left alone and reported; upgrade that one by hand.
 # Adding a node: put its line in deploy/nodes.conf, install it (--apply <node>), then refresh the
 # others' peer lists WITHOUT touching their binary or rollback copy: --apply --peers-only.
 # A re-install of the same binary no longer overwrites aivoicebus.prev (only a changed binary does).
@@ -40,6 +43,10 @@
 # has run (it leaves ~/.config/aivoicebus/shared-token-retired), the nodes get NO shared token:
 # their file is the replication token and the machine tokens, and ~/.config/aivoicebus/token here
 # is this machine's own machine token, used only to check on the nodes.
+# A node's token file is written from what THIS machine keeps. Before writing any (and in a dry run)
+# every node is asked whether it holds a machine token that would be dropped or replaced; if one does,
+# nothing is changed. AIVOICEBUS_DROP_TOKENS="NAME ..." allows exactly those names. It is not
+# covered by AIVOICEBUS_FORCE_TOKEN.
 # A node that cannot be reached is skipped with a message and the script ends with status 3, so a
 # caller (rotate-token.sh, machine-token.sh) never mistakes "skipped" for "done".
 # Idempotent: re-running upgrades the binary/unit and restarts one node at a time,
@@ -104,6 +111,36 @@ check_tokens() {
   return 0
 }
 
+# check_keeps: no node holds a machine token that the file written from here would drop or replace,
+# unless that is asked for (a revoke under way, or a name in AIVOICEBUS_DROP_TOKENS). A node's token
+# file is rewritten from what this machine keeps, so a machine that is behind (a token made or
+# replaced from another admin's machine) would lock those machines out without a word. Every node is
+# asked, not only the ones being written: the token set is the mesh's. An unreachable node cannot
+# be asked, and is not written either.
+check_keeps() {
+  local n name alias all out who why f allowed lost=""
+  all=$(node_tokens) || return 1
+  allowed=" ${AIVOICEBUS_DROP_TOKENS:-} "; allowed=${allowed//,/ }
+  for f in "$MACHINE_DIR"/.revoke-pending-*; do
+    if [ -e "$f" ]; then allowed="$allowed${f##*/.revoke-pending-} "; fi
+  done
+  for n in "${NODES[@]}"; do IFS=: read -r name alias _ <<<"$n"
+    if ! ssh_ok "$alias"; then echo "could not check which tokens $name holds (no ssh to it)" >&2; continue; fi
+    if ! out=$(printf '%s\n' "$all" | ssh -o BatchMode=yes -o ConnectTimeout=10 "$alias" "$(lost_tokens_cmd)"); then
+      echo "could not check which tokens $name holds. Nothing was changed." >&2; return 1
+    fi
+    while read -r who why; do
+      [ -n "$who" ] || continue
+      case "$allowed" in *" $who "*) continue ;; esac
+      lost="$lost  $name: $who ($why)"$'\n'
+    done <<<"$out"
+  done
+  [ -n "$lost" ] || return 0
+  printf 'Refusing to write the token files: nodes hold tokens that this machine would drop or replace, which locks those machines out. Nothing was changed.\n%s' "$lost" >&2
+  echo "'missing': $MACHINE_DIR has no file for that name. 'different': its file here is not the token the node holds. Put the current token there (from the machine it was made on), or, to drop or replace it on purpose, name it: AIVOICEBUS_DROP_TOKENS=\"NAME ...\"" >&2
+  return 1
+}
+
 # Validate caller input before --gen-token or any other credential/unit write.
 RETENTION_SET=${AIVOICEBUS_NODE_LEASE_RETENTION_ARGS+x}
 RETENTION_ARGS=${AIVOICEBUS_NODE_LEASE_RETENTION_ARGS:-}
@@ -136,8 +173,10 @@ case "$REQSIG" in "" | 0 | 1) ;; *) echo "AIVOICEBUS_NODE_REQUIRE_SIGNED is 1 (r
 [ "$(wc -c < "$TOKEN_FILE")" -ge 24 ] || { echo "token shorter than 24 chars" >&2; exit 1; }
 check_tokens
 
+OBSERVER="${AIVOICEBUS_NODE_OBSERVER:-}"
+case "$OBSERVER" in "" | 0) ;; *) echo "AIVOICEBUS_NODE_OBSERVER is 0 (remove the observer token from the nodes) or unset (install this machine's, or keep what each node has)" >&2; exit 2 ;; esac
 OBS=0
-if [ -s "$OBSERVER_FILE" ]; then
+if [ "$OBSERVER" != 0 ] && [ -s "$OBSERVER_FILE" ]; then
   [ "$(wc -c < "$OBSERVER_FILE")" -ge 24 ] || { echo "observer token shorter than 24 chars" >&2; exit 1; }
   cmp -s "$OBSERVER_FILE" "$TOKEN_FILE" && { echo "the observer token must differ from the shared token" >&2; exit 1; }
   OBS=1
@@ -175,8 +214,11 @@ if [ "$APPLY" = 1 ]; then
     if ssh_ok "$alias"; then retention_config "$alias" >/dev/null; fi
   done
 fi
+# Still before any node is written, and in a dry run too: would this run lock a machine out?
+if [ "$PEERS_ONLY" = 0 ] || [ "$TOKENS_ONLY" = 1 ]; then check_keeps || exit 1; fi
 
 SKIPPED=()
+FOREIGN=()
 for n in "${NODES[@]}"; do IFS=: read -r name alias ip <<<"$n"
   [ -z "$ONLY" ] || [ "$ONLY" = "$name" ] || continue
   peers=$(peers_for "$name")
@@ -189,11 +231,24 @@ for n in "${NODES[@]}"; do IFS=: read -r name alias ip <<<"$n"
     echo "   would: copy binary -> /usr/local/bin/aivoicebus (old one kept as aivoicebus.prev when it differs), unit -> /etc/systemd/system/aivoicebus.service,"
     echo "          token -> /etc/aivoicebus/token (600), node.env (NODE=$name ADDR=$ip:$PORT), enable --now, wait /healthz"
     [ "$OBS" = 0 ] || echo "          observer token -> /etc/aivoicebus/observer-token (600, read-only feed for the dashboard)"
+    [ "$OBSERVER" != 0 ] || echo "          observer token and its setup removed (AIVOICEBUS_NODE_OBSERVER=0)"
     continue
   fi
   if ! ssh_ok "$alias"; then
     echo "   UNREACHABLE, skipping (re-run later with: $0 --apply $name)"; SKIPPED+=("$name"); continue
   fi
+  # A node run another way (another unit, a container, a socket proxy) holds this address while aivoicebus.service does
+  # not run. Installing there would add a second node that cannot bind, and the first one would answer its health check.
+  unit=$(ssh -n "$alias" 'systemctl is-active aivoicebus 2>/dev/null; true' 2>/dev/null || true)
+  case "$unit" in
+    active | activating | reloading) ;;
+    *)
+      if [ "$(http_code "$TOKEN_FILE" "http://$ip:$PORT/healthz")" != 000 ] ||
+        ssh -n "$alias" "curl -s -o /dev/null --max-time 3 http://$ip:$PORT/healthz" >/dev/null 2>&1; then
+        echo "   $name: $ip:$PORT answers but aivoicebus.service does not run there, so this node is run another way (another unit, a container, a proxy). Nothing was changed on it; upgrade it by hand." >&2
+        FOREIGN+=("$name"); continue
+      fi ;;
+  esac
   # Never overwrite a running node's token file with a token the node does not accept as the
   # shared one: that is how a machine's own token, or a stale file on another admin's laptop,
   # would take every other machine's access away.
@@ -256,14 +311,14 @@ for n in "${NODES[@]}"; do IFS=: read -r name alias ip <<<"$n"
       0) ;;
       *) [ -z \"\$keepsig\" ] || echo \"\$keepsig\" >> /etc/aivoicebus/node.env ;;
     esac
-    if [ '$PEERS_ONLY' = 1 ]; then
+    if [ '$OBSERVER' = 0 ]; then
+      rm -f /etc/systemd/system/aivoicebus.service.d/observer.conf /etc/aivoicebus/observer-token
+    elif [ '$PEERS_ONLY' = 1 ] || [ '$OBS' = 0 ]; then
       [ -z \"\$keepobs\" ] || echo \"\$keepobs\" >> /etc/aivoicebus/node.env   # the observer setup stays as the node has it
-    elif [ '$OBS' = 1 ]; then
+    else
       install -d -m 755 /etc/systemd/system/aivoicebus.service.d
       printf '[Service]\nLoadCredential=observer:/etc/aivoicebus/observer-token\n' > /etc/systemd/system/aivoicebus.service.d/observer.conf
       echo 'OBSERVER_ARGS=--observer-token-file /run/credentials/aivoicebus.service/observer' >> /etc/aivoicebus/node.env
-    else
-      rm -f /etc/systemd/system/aivoicebus.service.d/observer.conf /etc/aivoicebus/observer-token
     fi
     chmod 600 /etc/aivoicebus/node.env
     $BINSTEP
@@ -271,14 +326,18 @@ for n in "${NODES[@]}"; do IFS=: read -r name alias ip <<<"$n"
     systemctl daemon-reload
     systemctl enable aivoicebus >/dev/null 2>&1
     systemctl restart aivoicebus
-    for i in \$(seq 1 ${AIVOICEBUS_HEALTH_WAIT:-40}); do curl -fsS http://$ip:$PORT/healthz >/dev/null 2>&1 && { echo '   healthy'; /usr/local/bin/aivoicebus version 2>&1 | sed 's/^/   /'; exit 0; }; sleep 1; done
+    $(node_up_cmd "$ip" "$PORT" "${AIVOICEBUS_HEALTH_WAIT:-40}")
+    if up; then echo '   healthy'; /usr/local/bin/aivoicebus version 2>&1 | sed 's/^/   /'; exit 0; fi
     echo '   NOT healthy; last log lines:'; journalctl -u aivoicebus -n 15 --no-pager
     $TOKFAIL
     exit 1"
 done
 echo
+if [ "${#FOREIGN[@]}" -gt 0 ]; then
+  echo "NOT DONE: run another way, left as they are: ${FOREIGN[*]}." >&2
+fi
 if [ "${#SKIPPED[@]}" -gt 0 ]; then
   echo "NOT DONE: skipped unreachable node(s): ${SKIPPED[*]}. Re-run when they are back." >&2
-  exit 3
 fi
+[ "$((${#SKIPPED[@]} + ${#FOREIGN[@]}))" = 0 ] || exit 3
 [ "$APPLY" = 1 ] && echo "done. Check: AIVOICEBUS_URL=$(node_urls) aivoicebus who" || echo "dry run only."

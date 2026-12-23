@@ -5,6 +5,7 @@
 #   deploy/rollout.sh dist/release                    # plan only
 #   deploy/rollout.sh dist/release --apply            # canary node, soak, then the rest
 #   deploy/rollout.sh dist/release --apply --canary node-b --soak 60
+#   deploy/rollout.sh dist/release --apply --skip node-c   # leave a node as it is (one run another way)
 #
 # Run it from a checkout of the RELEASE commit (git worktree add --detach <dir> <commit>), not
 # from main: the deploy scripts on main may have moved on since the release was cut.
@@ -40,10 +41,10 @@ cd "$(dirname "$0")/.."
 PORT="${AIVOICEBUS_PORT:-7777}"   # AIVOICEBUS_PORT: a node port other than 7777 (one already taken on the hosts)
 . deploy/ops.sh
 TOKEN_FILE="${AIVOICEBUS_TOKEN_FILE:-$HOME/.config/aivoicebus/token}"
-usage() { echo "usage: $0 <release dir> [--apply] [--canary NODE] [--soak SECONDS] [--expect VERSION] [--unsigned] [--force-lock]" >&2; exit 2; }
+usage() { echo "usage: $0 <release dir> [--apply] [--canary NODE] [--soak SECONDS] [--expect VERSION] [--skip NODE]... [--unsigned] [--force-lock]" >&2; exit 2; }
 [ $# -ge 1 ] || usage
 SRC="$1"; shift
-APPLY=0; CANARY=""; SOAK=30; EXPECT=""; UNSIGNED=0; FORCE_LOCK=""
+APPLY=0; CANARY=""; SOAK=30; EXPECT=""; UNSIGNED=0; FORCE_LOCK=""; SKIP=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --apply) APPLY=1 ;;
@@ -51,6 +52,7 @@ while [ $# -gt 0 ]; do
     --soak) SOAK="${2:?--soak needs seconds}"; shift ;;
     --expect) EXPECT="${2:?--expect needs a version}"; shift ;;
     --unsigned) UNSIGNED=1 ;;
+    --skip) SKIP="$SKIP ${2:?--skip needs a node name} "; shift ;;
     --force-lock) FORCE_LOCK=1 ;;
     *) usage ;;
   esac
@@ -78,7 +80,18 @@ for n in "${NODES[@]}"; do IFS=: read -r name _ _ <<<"$n"; [ "$name" = "$CANARY"
 [ -z "$CANARY" ] || [ ${#ORDER[@]} -gt 0 ] || { echo "no node named $CANARY in nodes.conf" >&2; exit 1; }
 for n in "${NODES[@]}"; do IFS=: read -r name _ _ <<<"$n"; [ "$name" = "$CANARY" ] || ORDER+=("$n"); done
 
+skipped() { case "$SKIP" in *" $1 "*) return 0 ;; esac; return 1; }
+for s in $SKIP; do
+  known=0; for n in "${ORDER[@]}"; do [ "${n%%:*}" != "$s" ] || known=1; done
+  [ "$known" = 1 ] || { echo "no node named $s in nodes.conf" >&2; exit 1; }
+  [ "$s" != "$CANARY" ] || { echo "$s cannot be both the canary and skipped" >&2; exit 1; }
+done
+KEPT=(); LEFT=""
+for n in "${ORDER[@]}"; do if skipped "${n%%:*}"; then LEFT="$LEFT ${n%%:*}"; else KEPT+=("$n"); fi; done
+[ ${#KEPT[@]} -gt 0 ] || { echo "every node is skipped: nothing to roll out" >&2; exit 1; }
+ORDER=("${KEPT[@]}")
 echo "rollout of release $EXPECT to ${#ORDER[@]} node(s): $(for n in "${ORDER[@]}"; do printf '%s ' "${n%%:*}"; done)"
+for s in $LEFT; do echo "  $s: left as it is (--skip)"; done
 if [ "$APPLY" = 0 ]; then
   for i in "${!ORDER[@]}"; do
     echo "  $((i + 1)). ${ORDER[$i]%%:*}: install, verify version $EXPECT and peer links$([ "$i" = 0 ] && echo ", soak ${SOAK}s and check for restarts"); roll back and stop on any failure"
@@ -151,11 +164,12 @@ rollback() {
     echo "   $name still runs the binary it had before; nothing to roll back (look at why it failed)"; return 0
   fi
   echo "   ROLLING BACK $name to the previous binary"
-  if remote "$alias" 'test -x /usr/local/bin/aivoicebus.prev &&
+  if remote "$alias" "$(node_up_cmd "$ip" "$PORT" 40)"'
+      test -x /usr/local/bin/aivoicebus.prev &&
       install -m 755 /usr/local/bin/aivoicebus.prev /usr/local/bin/aivoicebus &&
       { [ ! -e /etc/systemd/system/aivoicebus.service.prev ] || { install -m 644 /etc/systemd/system/aivoicebus.service.prev /etc/systemd/system/aivoicebus.service && systemctl daemon-reload; }; } &&
       systemctl restart aivoicebus &&
-      for i in $(seq 1 40); do curl -fsS http://'"$ip"':'"$PORT"'/healthz >/dev/null 2>&1 && exit 0; sleep 1; done; exit 1'; then
+      up'; then
     echo "   rolled back and healthy"
   else
     echo "   ROLLBACK FAILED on $name: log in and look (journalctl -u aivoicebus); aivoicebus.prev may be missing" >&2; return 1
@@ -230,4 +244,5 @@ watched
 if ! last=$(deploy/watch.sh --once --expect "$EXPECT" --state "$WSTATE" 2>&1); then
   stop_at "the watcher stopped the rollout after the last node: ${last##*TRIP: }"
 fi
-echo; echo "done: every node runs release $EXPECT. Previous binaries are kept as aivoicebus.prev (roll one back by hand if needed)."
+echo; if [ -n "$LEFT" ]; then echo "left as they are (--skip):$LEFT"; fi
+echo "done: every node${LEFT:+ but those} runs release $EXPECT. Previous binaries are kept as aivoicebus.prev (roll one back by hand if needed)."

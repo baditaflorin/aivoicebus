@@ -230,6 +230,7 @@ func NewHandler(s *store.Store, token string, opts ...Option) http.Handler {
 		return msg.RetractResult{}, false
 	}
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
+	mux.HandleFunc("/v1/stats", readonly(taskStats(s, js)))
 	mux.HandleFunc("/v1/decide", decideHandler(s)) // no token: a one-time code from a phone button (decide.go)
 	mux.HandleFunc("/v1/health", peerRead(func(w http.ResponseWriter, r *http.Request, _ Principal) { js(w, health()) }))
 	mux.HandleFunc("/metrics", readonly(func(w http.ResponseWriter, r *http.Request, _ Principal) {
@@ -374,6 +375,9 @@ func NewHandler(s *store.Store, token string, opts ...Option) http.Handler {
 			if _, bad := secrets.Strong(t); !bad {
 				s.NoteTitle(me, t) // before the read, which keeps the last title when none is declared: a titled session is offered a task first (offer.go)
 			}
+		}
+		if r.URL.Query().Get(msg.ParamPrompt) == "1" { // before the read, which may start an offer
+			s.NotePrompt(me)
 		}
 		// A long poll (wait=S&gen=G, see msg.FeatureInboxWait): when nothing has changed on this node
 		// since the reader's last look (gen), hold the read until something does, at most S seconds.

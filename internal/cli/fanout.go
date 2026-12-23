@@ -86,7 +86,11 @@ func fanOut(machines []string, tool, text, waitAll string, flags []string, s Str
 		go func(i int) {
 			defer wg.Done()
 			taken := ""
-			got, err := tasks.Wait(ctx, c, me, tasks.Filter{Thread: sent[i].Thread, Progress: func(m msg.Message) { taken = m.From }}, d, 3*time.Second)
+			got, err := tasks.Wait(ctx, c, me, tasks.Filter{Thread: sent[i].Thread, Progress: func(m msg.Message) {
+				if !msg.SaysNobodyTook(m) {
+					taken = m.From
+				}
+			}}, d, 3*time.Second)
 			if err == nil {
 				for _, m := range got {
 					_ = c.AckVia(m.ID, me, msg.ViaCLI, 0)

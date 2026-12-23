@@ -21,9 +21,10 @@ func hooksOf(entry any) []any {
 type hookSpec struct {
 	event   string
 	command string
-	timeout int    // in the unit the tool reads (seconds for Claude and Codex, milliseconds for Gemini)
-	name    string // a handler name, for tools that show one (Gemini CLI); "" for none
-	sound   bool   // an entry of `aivoicebus sound hooks install` (soundhooks.go), not of the session hooks
+	timeout int              // in the unit the tool reads (seconds for Claude and Codex, milliseconds for Gemini)
+	name    string           // a handler name, for tools that show one (Gemini CLI); "" for none
+	sound   bool             // an entry of `aivoicebus sound hooks install` (soundhooks.go), not of the session hooks
+	kind    func(h any) bool // when set, says which hooks are of this spec's kind (deliverhooks.go)
 }
 
 // hookSpecs: a session start reads and shows the inbox; a prompt submit is a silent,
@@ -63,10 +64,13 @@ func isSoundHook(h any) bool {
 	return isAiVoiceBus(h) && strings.Contains(commandOf(h), soundHookMarker)
 }
 
-func isSessionHook(h any) bool { return isAiVoiceBus(h) && !isSoundHook(h) }
+func isSessionHook(h any) bool { return isAiVoiceBus(h) && !isSoundHook(h) && !isDeliverHook(h) }
 
 // owns reports whether h is a hook of the kind this spec installs.
 func (sp hookSpec) owns(h any) bool {
+	if sp.kind != nil {
+		return sp.kind(h)
+	}
 	if sp.sound {
 		return isSoundHook(h)
 	}
@@ -162,10 +166,13 @@ func (sp hookSpec) ensure(hooks map[string]any) (bool, error) {
 
 // hookStatus describes the aivoicebus hooks in doc: "current" when every event has
 // exactly the canonical entry, "missing" when there is none at all, else "stale".
-func hookStatus(doc map[string]any) string {
+func hookStatus(doc map[string]any) string { return specsStatus(doc, hookSpecs) }
+
+// specsStatus is hookStatus for any entries.
+func specsStatus(doc map[string]any, specs []hookSpec) string {
 	hooks, _ := doc["hooks"].(map[string]any)
 	current, missing := 0, 0
-	for _, sp := range hookSpecs {
+	for _, sp := range specs {
 		entries, _ := hooks[sp.event].([]any)
 		found, canonical := 0, 0
 		for _, e := range entries {
@@ -186,9 +193,9 @@ func hookStatus(doc map[string]any) string {
 		}
 	}
 	switch {
-	case current == len(hookSpecs):
+	case current == len(specs):
 		return "current"
-	case missing == len(hookSpecs):
+	case missing == len(specs):
 		return "missing"
 	default:
 		return "stale"

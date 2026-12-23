@@ -44,7 +44,7 @@ func exitCode(err error) int {
 		return exitUsage
 	case errors.Is(err, outbox.ErrNotFound):
 		return exitNotFound
-	case client.IsUnreachable(err):
+	case client.IsUnreachable(err), errors.Is(err, errNoMajority): // of the lease commands: too few nodes answered
 		return exitUnreachable
 	case client.IsRejected(err):
 		return exitRejected

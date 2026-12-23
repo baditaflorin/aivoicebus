@@ -117,7 +117,7 @@ func (s *Store) offerTiersLocked(m msg.Message, steps []msg.OfferStep, now time.
 		if k == m.From || had[k] || msg.IsHuman(k) || msg.IsProbe(k) || msg.IsSystemSender(k) || !msg.MatchesLabeled(m.To, k, v.labels) {
 			continue
 		}
-		e := msg.RosterEntry{Me: k, Seen: v.at, Title: v.title}
+		e := msg.RosterEntry{Me: k, Seen: v.at, Labels: v.labels, Title: v.title, Prompted: v.prompted}
 		if t := s.lastSent[k]; t.After(e.Seen) { // a session that sends is about too
 			e.Seen = t
 		}

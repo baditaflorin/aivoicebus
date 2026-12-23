@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # Helpers shared by the operator scripts (install.sh, rotate-token.sh, machine-token.sh,
-# rollout.sh, add-node.sh). Sourced, not run. Needs bash, curl and ssh, and the caller to
+# rollout.sh, add-node.sh, remove-node.sh). Sourced, not run. Needs bash, curl and ssh, and the caller to
 # have sourced deploy/nodes.sh (NODES, node_urls) and set PORT.
 #
 # Tokens only ever travel on stdin or in a file: curl gets its Authorization header from a
@@ -19,6 +19,34 @@ all_reachable() {
     ssh_ok "$alias" || bad="$bad $name"
   done
   [ -z "$bad" ] || { echo "cannot reach:$bad. Nothing was changed. Bring them back (or take them out of deploy/nodes.conf on purpose) and run this again." >&2; return 1; }
+}
+
+# node_up_cmd <ip> <port> <tries>: shell for a node, defining up(), which ends 0 once aivoicebus serves on <ip>:<port>.
+# It asks /healthz as the node. A firewall on the node may drop a connection to its own address (it arrives on lo, not on
+# the interface a rule allows): then every request from the node times out without ever connecting while the node serves
+# everyone else. After three of those, an active unit with that socket listening counts; the caller's own checks from this
+# machine are what show that it answers.
+node_up_cmd() {
+  local ip="$1" port="$2" tries="$3" sock=""
+  if [[ "$ip" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then # as /proc/net/tcp writes it
+    sock=$(printf '%02X%02X%02X%02X:%04X' "${BASH_REMATCH[4]}" "${BASH_REMATCH[3]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[1]}" "$port")
+  fi
+  cat <<EOF
+up() {
+  t=0
+  for i in \$(seq 1 $tries); do
+    rc=0; tc=\$(curl -fsS --connect-timeout 2 --max-time 3 -o /dev/null -w '%{time_connect}' http://$ip:$port/healthz 2>/dev/null) || rc=\$?
+    [ \$rc != 0 ] || return 0
+    case "\$rc:\$tc" in 28:0.000000) t=\$((t + 1)) ;; *) t=0 ;; esac
+    if [ \$t -ge 3 ] && [ -n '$sock' ] && systemctl is-active aivoicebus >/dev/null 2>&1 && grep -q ' $sock 00000000:0000 0A ' /proc/net/tcp; then
+      echo '   (this node cannot reach its own address: taken as up because aivoicebus.service is active and listening)'
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
+}
+EOF
 }
 
 # http_code <token-file> <url> [curl args]: the HTTP status, "000" when nothing answered.
@@ -43,6 +71,26 @@ log_total() {
   local s=0 x
   for x in $(printf '%s' "$1" | grep -o '"log":{[^}]*}' | head -1 | grep -o ':[0-9][0-9]*' | tr -d :); do s=$((s + x)); done
   echo "$s"
+}
+
+# log_vector <health json>: the same version vector, one "origin count" line per origin, sorted.
+# remove-node.sh compares nodes by it origin by origin: a sum can hide a node that is ahead on one
+# origin and behind on another.
+log_vector() {
+  printf '%s' "$1" | grep -o '"log":{[^}]*}' | head -1 | sed 's/^"log":{//; s/}$//' | tr ',' '\n' |
+    sed -n 's/^"\([^"]*\)":\([0-9][0-9]*\)$/\1 \2/p' | sort
+}
+
+# vector_missing <have> <want>: what a node holding the vector <have> lacks of <want> (both as
+# log_vector prints them), one "origin missing-count" line per origin; nothing when it holds all of it.
+vector_missing() {
+  printf '%s\n--\n%s\n' "$1" "$2" | awk '$0 == "--" { w = 1; next } NF == 2 { if (w) want[$1] = $2; else have[$1] = $2 }
+    END { for (o in want) if (want[o] > have[o] + 0) print o, want[o] - have[o] }' | sort
+}
+
+# vector_max <vector>...: the per-origin maximum of the vectors given: what the nodes hold between them.
+vector_max() {
+  printf '%s\n' "$@" | awk 'NF == 2 && (!($1 in m) || $2 > m[$1]) { m[$1] = $2 } END { for (o in m) print o, m[o] }' | sort
 }
 
 # accepts <token-file> <ip>: the node accepts this token (/v1/who exists in every release).
@@ -168,6 +216,28 @@ links_of() {
   all=$(printf '%s' "$1" | grep -o '"url":"' | wc -l | tr -d ' ')
   repl=$(printf '%s' "$1" | grep -o '"auth":"replication"' | wc -l | tr -d ' ')
   echo "$repl/$all"
+}
+
+# lost_tokens_cmd: shell for a node. It reads on stdin the token file the node is about to get and
+# prints what the file it holds has that the new one would not keep, one "<name> missing" or
+# "<name> different" line each. Compared on the node: no token, and nothing made from one, comes
+# back, and nothing is written there. It looks at named lines only (machine tokens); the shared and
+# "+node:" lines have their own checks in install.sh.
+lost_tokens_cmd() {
+  cat <<'EOF'
+f=/etc/aivoicebus/token
+[ -e "$f" ] || { cat >/dev/null; exit 0; }
+awk '
+  function trim(s) { gsub(/^[ \t\r]+|[ \t\r]+$/, "", s); return s }
+  {
+    line = trim($0); i = index(line, ":"); first = substr(line, 1, 1)
+    if (i < 2 || first == "#" || first == "+") next
+    name = tolower(trim(substr(line, 1, i - 1))); tok = trim(substr(line, i + 1))
+    if (incoming) { named[name] = 1; kept[name, tok] = 1 }
+    else if (!((name, tok) in kept)) print name, ((name in named) ? "different" : "missing")
+  }
+' incoming=1 - incoming=0 "$f"
+EOF
 }
 
 # gen_token <file>: 48 random characters, mode 600, never printed.

@@ -15,6 +15,7 @@ import (
 	"github.com/baditaflorin/aivoicebus/internal/config"
 	"github.com/baditaflorin/aivoicebus/internal/identity"
 	"github.com/baditaflorin/aivoicebus/internal/msg"
+	"github.com/baditaflorin/aivoicebus/internal/outbox"
 	"github.com/baditaflorin/aivoicebus/internal/release"
 	"github.com/baditaflorin/aivoicebus/internal/version"
 	"github.com/baditaflorin/aivoicebus/internal/view"
@@ -39,16 +40,24 @@ func versionCmd(args []string, s Streams) error {
 	return nil
 }
 
-// usageCmd prints the card an agent reads before it sends; --full prints the whole how-to (what
-// this command printed before the one-line form).
+// usageCmd prints the card an agent reads before it sends; `usage TOPIC` one section of the how-to,
+// --full the whole of it.
 func usageCmd(args []string, s Streams) error {
 	fs := newFlagSet("usage")
-	full := fs.Bool("full", false, "print the whole how-to (about 30 KB) instead of the short card")
+	full := fs.Bool("full", false, "print the whole how-to (about 30 KB); `usage TOPIC` prints one section of it, under 3 KB")
 	if err := parseFlags(fs, args, s); err != nil {
 		return err
 	}
 	if *full || slices.Contains(fs.Args(), "--full") { // `usage send --full`: a word before the flag stops flag parsing
 		fmt.Fprint(s.Out, assets.Usage())
+		return nil
+	}
+	if fs.NArg() > 0 {
+		text, ok := assets.UsageTopic(fs.Arg(0))
+		if !ok {
+			return outbox.Usagef("usage: no topic %q; one of %s (or --full)", view.Name(fs.Arg(0), 40), strings.Join(assets.UsageTopics(), " "))
+		}
+		fmt.Fprint(s.Out, text)
 		return nil
 	}
 	fmt.Fprint(s.Out, assets.UsageCard())

@@ -91,7 +91,7 @@ func TestTheWorkerRunsATaskFromAnAllowedSenderAndAnswers(t *testing.T) {
 		t.Fatal("the task text reached a shell")
 	}
 	in := inboxOf(t, boss)
-	for _, want := range []string{"[claim]", "[end]", "[worker on lap] exit 0", "got: what is 6*7? $(touch", "id=" + id + " from=" + boss + " me="} {
+	for _, want := range []string{"[end]", "[worker on lap] exit 0", "got: what is 6*7? $(touch", "id=" + id + " from=" + boss + " me="} {
 		if !strings.Contains(in, want) {
 			t.Errorf("the sender's inbox lacks %q:\n%s", want, in)
 		}

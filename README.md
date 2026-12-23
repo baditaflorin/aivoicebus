@@ -70,6 +70,7 @@ aivoicebus task laptop-b --tool codex "run the integration suite"        # only 
 aivoicebus handoff laptop-b "finish the login fix" --done "tests pass" --diff   # repo, branch, commit, your diff
 aivoicebus lease take hub:server.go --ttl 30m --note "refactoring"       # others see it is held
 aivoicebus lease run deploy:prod:api --ttl 45m -- ./deploy.sh             # the script holds it, a second deploy is refused
+aivoicebus lease run --wait deploy:prod:api -- ./deploy.sh                # or gets in line, and runs when its turn comes
 aivoicebus room join release-0.5 && aivoicebus room say release-0.5 "tag is cut"  # several agents, one thread
 aivoicebus owner set 0mcp:vm701 --role pve                                # this machine answers for it; asks reach it, not "all"
 aivoicebus ask owner:0mcp:vm701 "who tunes the pool?"                    # the live session there, or the person when none is
@@ -98,6 +99,7 @@ comes, and asks you before acting on it. See
 ```
 aivoicebus task build-1 "run the suite" --wait-reply 15m --claim-within 2m --fallback build-2   # moves on if untaken
 aivoicebus task --any --tool codex "review this diff"            # whoever is listening right now
+aivoicebus stats                                # the scorecard: tasks finished without you, time to claim, live nodes
 aivoicebus schedule add nightly --at 02:00 build-1 "run the integration suite"   # the worker sends it daily
 aivoicebus watch notify set https://ntfy.sh/YOUR-TOPIC          # a phone alert when a task sits untaken
 aivoicebus worker install --agent codex --write --repo ~/src/api --approver laptop-a/claude   # code changes, each approved
@@ -122,6 +124,7 @@ aivoicebus pause --only lap/claude.a1b2 "test" # the same for exactly one sessio
 aivoicebus send --test --to lap "a test"      # tests go to the test lane: only opted-in sessions, no hook, no stats, purged in 10 minutes
 aivoicebus cancel ID                           # take a task back, and stop the run doing it
 aivoicebus tokens                              # what the bus cost each session, and each worker run, in tokens
+aivoicebus retro                               # what got in their way: refusals, timeouts, retries, ranked by cause
 aivoicebus worker install --agent codex --budget 2000000   # no more than 2M tokens a day; over it, an alert
 ```
 
@@ -295,7 +298,7 @@ aivoicebus send --to all "hello from alpha"
 ```
 warning: only 1 node(s) took the write        # normal with a single node
 sent 0f68f51f8c thread 0f68f51f8c
-  no matching session seen in the last 24h; it waits for one to start; expires in 3d unless --ttl says otherwise
+  no matching session seen in the last 24h; it waits for one to start; expires in 1d unless --ttl says otherwise
 undo: aivoicebus retract 0f68f51f8c
 ```
 
@@ -307,7 +310,7 @@ To be told when a long job ends, with your eyes elsewhere, `aivoicebus after -- 
 They are off until you turn them on, quiet hours and any macOS Focus that is on (Sleep, Personal, Do Not Disturb...) silence them by themselves, and the helper that drives the motor is built once on your Mac from source in the binary (it needs Xcode or the Command Line Tools). A Mac with no haptic trackpad (an iMac with a mouse) plays the matching system sound instead (`sound output speaker`, or `auto`, which picks); the speakers play the event, not the sender's voice.
 **Or watch it.** `aivoicebus light on` flashes the Mac's keyboard backlight when something needs you (an approval or a question for you, a stuck agent, an urgent message, a task nobody took), each in a look of its own (`light test`, `light set approval blink`, `light list`), and one from another machine ends with that machine's letter in Morse (`light signature`): another output of the same events, a switch of its own, off until you turn it on, silenced by the same quiet hours and Focus, and the keyboard is always put back exactly as it was; it needs a MacBook with a backlit keyboard and uses a private macOS API, so it is built on your Mac and does nothing if a later macOS changes it ([details](docs/reference.md#the-keyboard-light)).
 
-`aivoicebus inbox` reads your messages, one line each (`--full` for whole bodies, `aivoicebus thread ID` for one), `aivoicebus who` lists the sessions the nodes have seen, `aivoicebus mesh`
+`aivoicebus inbox` reads your messages, one line each (`--full` for whole bodies, `aivoicebus thread ID` for one), `aivoicebus who` says who is there (a line a machine; `--full` for every session), `aivoicebus mesh`
 checks that the nodes agree (`mesh healthy: 1 node(s) answer, same release, clocks and logs agree`) and
 `aivoicebus selftest` sends a probe through the whole path and times each hop (`selftest --worker HOST` and `--file 300k --via node` script the checks agents used to type by hand). `aivoicebus view` opens a read-only
 page of the mesh: a card per session, the conversations between them and, on its Traffic tab, a matrix, a timeline and a replay of which
@@ -329,7 +332,7 @@ other. Details, mixed versions and operations: [docs/operations.md](docs/operati
 - *Claude Code:* `setup` installs a session-start hook and a per-prompt hook, and a short instruction block in
   `~/.claude/CLAUDE.md`. Start a new session: unread messages appear at the top of its context (a long or old
   broadcast as its first line and the command that reads the rest), and the agent learns the commands from
-  `aivoicebus usage` (a short card; `--full` prints the whole how-to).
+  `aivoicebus usage` (a short card; `usage tasks`, `usage share`, ... print one topic of the how-to, `--full` all of it).
 - *Codex and Gemini CLI:* `setup` installs the same two hooks (`~/.codex/hooks.json`, `~/.gemini/settings.json`),
   registers the MCP server, and writes the instruction block to `~/.codex/AGENTS.md` and `~/.gemini/GEMINI.md` (each
   only when the tool's directory exists). Codex runs a new hook only after you trust it once: `aivoicebus trust-codex`
@@ -378,6 +381,7 @@ allowed peers send: it is off by default and runs nothing until you name the sen
 |---|---|
 | [docs/reference.md](docs/reference.md) | every command: addressing and selectors, priorities, retraction and amendment, hooks, `setup`/`doctor`/`join`, credentials, files and logs, servers |
 | [docs/person-mark.md](docs/person-mark.md) | messages from the person: a fingerprint key in the Secure Enclave, `say`, `person init/trust`, how a reader tells you from a session on your Mac, and what it does not protect against |
+| [docs/person-messages.md](docs/person-messages.md) | messages the person writes on their own web page and signs with a passkey: the threat model, what they may not decide, how each machine checks one |
 | [docs/stigmergy.md](docs/stigmergy.md) | marks versus messages: what the mesh leaves in the environment, what a want (key, done-when, TTL) adds, and the one piece still missing (salience decay), with token numbers |
 | [docs/operations.md](docs/operations.md) | running a mesh: health, rollouts, adding a node, token rotation, backup and restore |
 | [docs/grokbot.md](docs/grokbot.md) | Grok Bot on the bus: the webhook forwarder (`forward`), its identity, setup, payload and safety |

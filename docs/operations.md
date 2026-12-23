@@ -314,6 +314,14 @@ never downgraded; the rollout stops, so nodes after it are never touched. Rollin
 new wire features: a node that predates them stores a selector with alternatives (`a|b`) or an
 exclusion (`!=`) and delivers it to nobody, and `aivoicebus send` warns when it sees one.
 
+An install takes nothing from a node that this machine does not have. Without
+`~/.config/aivoicebus/observer-token` here, each node keeps its observer setup
+(`AIVOICEBUS_NODE_OBSERVER=0` removes it). A node where `aivoicebus.service` does not run while
+something else answers on its address (another unit, a container, a socket proxy) is left alone and
+reported: upgrade it by hand, and give `rollout.sh` `--skip NODE` so it goes on with the others. A node
+whose firewall drops connections to its own address cannot ask itself for `/healthz`; it is taken as
+up when the unit is active and listening, and `rollout.sh` then checks it from your machine as always.
+
 ## Adding a node
 
     deploy/add-node.sh node-d node-d_bastion 10.0.0.9              # the plan
@@ -328,6 +336,51 @@ network rules or any dashboard; it prints those steps for you: the firewall or V
 the other nodes and your clients reach the new node, the
 dashboard's `AIVOICEBUS_URL`, and a re-signed node list so machines learn the node by themselves
 (`aivoicebus release nodes --dir dist/nodes`, `deploy/publish-nodes.sh dist/nodes --apply`).
+
+## Removing a node
+
+    deploy/remove-node.sh node-d                  # the plan, checked against the live mesh
+    deploy/remove-node.sh node-d --apply          # out of nodes.conf and out of every other node's peer list
+    # ... the next steps it prints: the signed node list, AIVOICEBUS_URL where the node is configured ...
+    deploy/remove-node.sh node-d --stop           # may its service stop now?
+    deploy/remove-node.sh node-d --stop --apply   # stop it
+
+The mirror of adding one. It refuses to leave fewer than two nodes, and to remove the first node of
+`nodes.conf`, which keeps the release lock (put another node's line first while the lock is free).
+With `--apply` it takes the release lock, checks every remaining node answers ssh, and waits until
+every remaining node holds everything the leaving one holds: origin by origin of the version vector
+(`log` in `/v1/health`, the numbers `add-node.sh` sums), and every shared-space record it can serve,
+a log of its own that `/v1/health` does not count. Only then does it take the line out of `nodes.conf`
+(a `# removed` line keeps the node's alias and address), refresh the remaining nodes' peer lists one at
+a time, and verify: every remaining node answers with every peer link up and none to the leaving node,
+`aivoicebus selftest` through the remaining nodes goes through, they all hold whatever any of them holds,
+and `aivoicebus mesh` finds nothing wrong. The dry run reads the same things and changes nothing. It works on a
+mesh whose shared token is retired too: this machine's own token reads the rest, and the shared spaces' feed,
+which a machine token may not read, is asked for with the replication token kept here.
+
+After `--apply` the node keeps running, so a machine that still lists it keeps working, but nothing pulls
+from it any more. A message, ack or retraction written to it then also reached another node (clients
+write to two), the same guarantee that lets the mesh lose any one node; `--apply` and `--stop` count such
+records. A shared file goes to one node only: one put on the leaving node in that window makes `--stop`
+refuse and name the thread, because stopping would lose it.
+
+`--stop` refuses while the node is still listed, still a peer of a remaining node, or among the nodes of
+the signed node list a remaining node serves (a list that retires it is fine); then it disables and stops the service. Its data stays on the host.
+`--gone` takes out a node that no longer answers at all (its host died): nothing can be compared, so
+whatever only it held is lost, and it refuses while the node answers.
+
+What it does not do, and prints as next steps:
+
+- other copies of `deploy/nodes.conf` (another checkout, another admin's machine): one that still lists
+  the node puts it back into the peer lists the next time `install.sh` runs from it;
+- the signed node list (`aivoicebus release nodes`, then `deploy/publish-nodes.sh`), which needs the release key;
+- machines, dashboards and exporters whose `AIVOICEBUS_URL` names the node. Such a machine keeps trying the
+  node and, once it stops, counts it as down in `aivoicebus status` until its `AIVOICEBUS_URL` changes,
+  unless it runs a release that drops the nodes a signed list retires;
+- the network rule for the node's port.
+
+`rollout.sh` and the token scripts refuse while any node of `nodes.conf` does not answer ssh, so take a
+node out before its host goes away, or with `--gone` after.
 
 ## Tokens
 
@@ -348,6 +401,22 @@ otherwise (a node left on the old token would be cut off, and a revoke that skip
 would claim a token is gone while it still works), and checks the token it is about to push
 really is the shared one: a machine token, or a stale file on another admin's machine, is
 refused. Each node must come back with its peer links up before the next is touched.
+
+A node's token file is written from what the machine you run the script on keeps. If two
+admins deploy, one of them can be behind: a token was made or replaced on the other machine.
+Before it writes any token file (and in a dry run), `install.sh` asks every node whether it holds
+a machine token that would be dropped or replaced, and if one does it names it and changes
+nothing:
+
+    n1: laptop-b (missing)      no file for laptop-b in machine-tokens/ here
+    n1: laptop-a (different)    the file here is not the token the node holds
+
+Copy the current file from the machine that made it, safely (it is a secret). To drop or replace
+a token on purpose, name it: `AIVOICEBUS_DROP_TOKENS="laptop-b" deploy/install.sh --apply
+--tokens-only`. `AIVOICEBUS_FORCE_TOKEN` does not do that. `machine-token.sh revoke` already allows
+the name it revokes. To ask only, without changing anything: `deploy/install.sh --tokens-only`.
+What this does not catch: a token revoked on one machine and still kept on another is added back
+by the other's next run; delete the file there when you revoke.
 
 - **Shared**: unrestricted. Its holder can send, acknowledge and retract as any machine, read any
   inbox and take the whole log, so it is the one to get rid of ("Retiring the shared token").
@@ -492,6 +561,36 @@ the token to a decommissioned address. `aivoicebus mesh` warns 14 days before th
 runs out. Renew it any time: `aivoicebus release nodes --dir dist/nodes`, then
 `deploy/publish-nodes.sh dist/nodes --apply`.
 
+The list also retires nodes. `aivoicebus release nodes` reads the `# removed TIME name:alias:ip`
+lines that `deploy/remove-node.sh` leaves in `deploy/nodes.conf` (the newest 64; a node listed
+again is not retired) and signs them in as `retired`. A machine that learns the list stops using a
+node it retires, even one its `AIVOICEBUS_URL` names, so taking a node out of the mesh needs no
+edit on each machine: `status` no longer counts it, and `mesh` and `aivoicebus nodes` say it is
+retired. The list applies only to a machine whose `AIVOICEBUS_URL` names one of the list's nodes,
+so it never takes away every node a machine has: a machine configured for retired nodes alone
+keeps using them, and `status` says to point it at a node of the mesh (`aivoicebus join --url`).
+Releases before the field ignore it and keep trying the node. A machine learns a new list at a
+session start within a day (within 6 hours when it has none), or at once with
+`aivoicebus nodes --refresh`.
+
+## Watching the mesh
+
+`deploy/mesh-watch.sh` asks every node for `/healthz` and posts to an ntfy topic: once when a node
+has not answered for an hour, at once (the second run that sees it) when fewer than two answer, and
+once when each recovers. It reads only. It needs a host that reaches every node, ideally not one
+of them, and runs from `deploy/aivoicebus-mesh-watch.timer` every five minutes:
+
+    install -m 755 deploy/mesh-watch.sh /usr/local/bin/aivoicebus-mesh-watch
+    install -m 644 deploy/aivoicebus-mesh-watch.service deploy/aivoicebus-mesh-watch.timer /etc/systemd/system/
+    # /etc/default/aivoicebus-mesh-watch, mode 600 (the topic URL may carry a password):
+    #   MESH_WATCH_NODES="node-a=http://10.0.0.1:7777 node-b=http://10.0.0.2:7777"
+    #   MESH_WATCH_ALERT="https://ntfy.example/your-topic"
+    #   MESH_WATCH_PROXY="127.0.0.1:1055"     # only where the mesh is reached through SOCKS5
+    systemctl daemon-reload && systemctl enable --now aivoicebus-mesh-watch.timer
+
+The node names and addresses are written out, so change `MESH_WATCH_NODES` whenever you publish a
+new node list.
+
 ## A machine that has gone deaf
 
 The hooks are silent by design, so a machine whose token was retired (or whose nodes are all
@@ -523,7 +622,7 @@ installs that second hook; `aivoicebus doctor` reports a half-installed set.
 binary (fake ssh, scp and systemctl map each alias to a directory) and then drives the real
 CLI, hook and MCP server at them: replication, a frozen node, a lost disk, backup and
 restore, token rotation, machine tokens, the replication token and retiring the shared token, rollouts of a good, a broken, a crash-looping and a
-mislabelled release, adding a node, and the refusals (a node down, the wrong token, a revoke
+mislabelled release, adding a node, removing one (and one that died), and the refusals (a node down, the wrong token, a revoke
 that fails half way and is finished by running it again), and the release tooling: signing from
 the binaries' stamp at their commit, the release lock (two rollouts at once, a killed one, a
 stale one), a resumed rollout's canary soak, and the watcher stopping a rollout on a rejected
