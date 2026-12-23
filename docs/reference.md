@@ -688,7 +688,7 @@ object on stderr with stdout empty (also for a bad flag). One exception, on purp
 exits 1 when it finds a FAIL and still prints its full report on stdout. Exit codes: 0 ok; 1
 failed (or `mesh`/`doctor` found a problem); 2 the command was used wrongly (bad flags or id, no
 body, no node configured, an ambiguous id, `reply` that cannot tell what to answer); 3 not found;
-4 no node answered (retry later); 5 a node refused the token; 6 `wait` or `--wait-reply` saw nothing arrive in time; 7 `lease run`
+4 no node answered, or too few to vouch for a lease (retry later); 5 a node refused the token; 6 `wait` or `--wait-reply` saw nothing arrive in time, or `lease wait` was not handed the key; 7 `lease run`
 found the key held by someone else and ran nothing (when it does run, its code is the command's); 8 `send --reply-by`: the
 deadline passed and nobody had read the message. `send --file/--tail`, `get`, `tail`,
 `update`, `secret`, `export` and `import` have no `--json`.
@@ -1220,9 +1220,29 @@ agent this session is working on that (a file, a branch, `deploy:prod`, any name
 another session's `lease take` of the same key is refused with who holds it and why, and the
 session-start radar lists leases held by others (those whose key names this repository first).
 `lease list` shows them all, `lease release KEY` ends one, taking it again extends it. A lease is a
-message of `--kind lease` addressed to its own holder, so it reaches no inbox; the earliest live one
-on a key holds it, by the rule tasks use. It is advisory: it tells, it does not stop anyone.
-Nodes of 0.6.0 or later (feature `leases`) hold them.
+message of `--kind lease` addressed to its own holder, so it reaches no inbox. It is advisory: it tells,
+it does not stop anyone. Nodes of 0.6.0 or later (feature `leases`) hold them.
+
+**Who holds a key.** Each node backs the live lease on a key that reached it first, and a session holds the
+key once more than half of the nodes in `AIVOICEBUS_URL` back its lease. Two sessions cannot both have such a
+majority, whatever part of the mesh each can reach. So a session that reaches only half of the nodes or fewer (one
+of two, two of four) gets no lease: the command says how many nodes confirmed it and exits 4. Take a node that is gone for good out of
+`AIVOICEBUS_URL`, as it counts until then. On a mesh of more than three nodes a claim is confirmed when a third
+node has pulled it, which takes a few seconds. This is worked out by the client from what every release
+since 0.6.0 lists, so it needs no update of the nodes; a client older than this one goes by the earliest
+timestamp on the one node it asks, and can still be wrong when two sessions take a key in the same
+second.
+
+**Waiting in line.** `aivoicebus lease wait KEY --note "what"` gets in line for a key and returns once, when the
+key is this session's: first come, first served. It costs an agent nothing while it waits, so run it in the
+background and do something else, rather than ask the holder when it will be done. `lease list` shows each
+key's line in order, `lease release KEY` names who is next, and `lease take` and `lease run` do not go past a
+line. The key is handed over within seconds of a release, or when the holder's lease runs out. `--for 4h` is
+how long to wait at most: then it exits 6 and keeps the place for a few minutes, so running the same command
+again goes on from the same place. `lease release KEY` gives a place up, and so does stopping the command. A
+waiter that is killed outright loses its place within 6 minutes, and a free key does not wait for it: each
+later waiter gives those before it 20 seconds. A place is a lease on the key `waiting:KEY`, which every node
+since 0.6.0 holds, and which an older client lists like any other lease; it may also take the key without looking at the line.
 
 `lease list 'load:prod/*'` shows only the keys that match: `*` stands for any run of characters (a
 `/` or `:` too, so `load:*` reaches `load:prod/scan`) and `?` for one; several globs add up.
@@ -1239,6 +1259,8 @@ ttl, so `--ttl` bounds how long a run killed with `kill -9` keeps the key, not h
 may take; a lease held by this same session also refuses (an earlier run of it is still going, or
 died: `lease release KEY` frees it). The command sees `AIVOICEBUS_LEASES` (the keys it runs under,
 comma separated), so a script can tell it is already inside the lease and not take it twice.
+With `--wait` a run gets in line for a key that is held and starts when its turn comes; if that does not happen
+within `--for 4h` nothing runs and it exits 6.
 `lease run -h` lists its flags and exits 0 (an older aivoicebus answers it with a usage error, which is how a
 script tells whether `lease run` exists). `--override-hold "who agreed and why"` (at least 10 characters) runs the command without the lease
 when it is held or no node answers: the run says so, writes a `lease override` line in the audit
@@ -1255,6 +1277,8 @@ group are stopped and reaped before best-effort cleanup of only this run's known
 exits nonzero, even if the command would otherwise succeed; exit 7 remains a refusal before work
 starts. Renewal requests have a deadline before the current claim expires. Failed final cleanup
 is reported and leaves the command's exit code unchanged; the remaining claim expires by its TTL.
+A renewal that fewer than half of the nodes confirm, as while one restarts, does not stop the command: the
+claim it replaces is kept, and the command is stopped only when that one is about to expire.
 Terminal stdin is refused before taking a lease because interactive foreground job control is
 not supported by these guarded process groups. Redirect stdin from a pipe, file or `/dev/null`.
 

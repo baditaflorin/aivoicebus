@@ -79,6 +79,7 @@ feature_since() {
     inboxwait) echo 0.4.0 ;;  # holds an inbox read open (wait=S&gen=G) and calls the session listening meanwhile
     wants) echo 0.15.0 ;;     # a message with [key: K] or [supersedes: ID] last in its body replaces an earlier one of the same sender machine (and target) for every reader that has not read it
     settle) echo 0.15.0 ;;    # a settle ack by <machine>/human hides a message from every session on that machine (a message that must be answered is refused)
+    leases) echo 0.6.0 ;;     # holds a lease (--kind lease) and lists the live ones in the order they arrived
     waitscope) echo 0.13.1 ;; # a held read says what its wait takes (wscope=1&wthread=T): a wait for one thread is busy, not listening
     *) echo "compat: unknown feature $1" >&2; return 1 ;;
   esac
@@ -655,6 +656,62 @@ for k in "${!NAME[@]}"; do
   done
 done
 for i in "${!NAME[@]}"; do check "$(hfield "${PORT[$i]}" quarantined)" "${QN1[$i]}" "${NAME[$i]} quarantined nothing in this scenario (a trailer line is plain body text to every release)"; done
+
+scenario "a lease and its waiting line"
+# The line is made of leases, so nodes of older releases must keep it. A mesh of its own: this tree and the oldest
+# and newest old release that hold leases (a node without them makes every client refuse to take one).
+LQ=(); for ((i = N - 1; i >= 1; i--)); do has "$i" leases && LQ+=("$i"); done
+if [ ${#LQ[@]} -eq 0 ]; then
+  echo "  (no old release here holds leases)"
+else
+  mapfile -t LQ < <(for i in "${LQ[@]}"; do echo "${VER[$i]} $i"; done | sort -V | awk '{print $2}')
+  QBIN=("$NEW" "${BIN[${LQ[0]}]}"); QVER=(new "${VER[${LQ[0]}]}")
+  [ ${#LQ[@]} -gt 1 ] && { QBIN+=("${BIN[${LQ[-1]}]}"); QVER+=("${VER[${LQ[-1]}]}"); }
+  OLDCLI=${QBIN[-1]}; QBASE=$((BASE + N + 20)); QURLS=; QPID=()
+  for q in "${!QBIN[@]}"; do QURLS="$QURLS,http://127.0.0.1:$((QBASE + q))"; done; QURLS=${QURLS#,}
+  for q in "${!QBIN[@]}"; do
+    peers=$(tr , '\n' <<<"$QURLS" | grep -v ":$((QBASE + q))$" | paste -sd, -)
+    (umask 077; mkdir -p "$W/q$q")
+    "${QBIN[$q]}" serve --addr "127.0.0.1:$((QBASE + q))" --data "$W/q$q" --token-file "$W/tok" --node "q$q" --peers "$peers" >>"$W/q$q.log" 2>&1 &
+    QPID+=($!); PID+=($!)
+  done
+  for q in "${!QBIN[@]}"; do
+    up $((QBASE + q)) || die "the ${QVER[$q]} node of the lease mesh did not come up"
+    for _ in $(seq 1 60); do [ "$(post $((QBASE + q)) /v1/send '{"from":"seed/compat","to":"seed/nobody","body":"seed"}')" = 200 ] && break; sleep 0.5; done
+  done
+  echo "  nodes: ${QVER[*]}"
+  q() { local bin=$1 me=$2; shift 2; AIVOICEBUS_URL=$QURLS AIVOICEBUS_TOKEN=$TOK AIVOICEBUS_ME=$me "$bin" "$@"; } # a CLI against all of them
+  settled() { local _; for _ in $(seq 1 60); do grep -q "$2" "$1" 2>/dev/null && return 0; sleep 0.5; done; return 1; }
+  K=test:queue/compat
+  q "$OLDCLI" lq/old.h lease take "$K" >/dev/null 2>&1; check "$?" 0 "the ${QVER[-1]} CLI takes a free key"
+  q "$NEW" lq/new.t lease take "$K" >/dev/null 2>&1; check "$?" 1 "the new CLI is refused a key the ${QVER[-1]} CLI holds"
+  q "$NEW" lq/new.a lease wait "$K" --for 3m >"$W/wa.out" 2>"$W/wa.err" & WA=$!
+  settled "$W/wa.err" "place 1 of 1"; check "$?" 0 "a first waiter is in line"
+  q "$NEW" lq/new.b lease wait "$K" --for 3m >"$W/wb.out" 2>"$W/wb.err" & WB=$!
+  settled "$W/wb.err" "place 2 of 2"; check "$?" 0 "a second waiter is behind it"
+  for u in ${QURLS//,/ }; do
+    got=; for _ in $(seq 1 30); do got=$(AIVOICEBUS_URL=$u AIVOICEBUS_TOKEN=$TOK AIVOICEBUS_ME=lq/new.l "$NEW" lease list "$K" 2>/dev/null | grep -oE 'held by [a-z/.]+|^  [0-9]\. [a-z/.]+' | tr -s ' \n' ' '); [ "$got" = "held by lq/old.h 1. lq/new.a 2. lq/new.b " ] && break; sleep 0.5; done
+    check "$got" "held by lq/old.h 1. lq/new.a 2. lq/new.b " "the node at ${u##*:} lists the holder and both places in order"
+  done
+  q "$OLDCLI" lq/old.h lease release "$K" >/dev/null 2>&1; check "$?" 0 "the ${QVER[-1]} CLI releases it"
+  wait "$WA"; check "$? $(grep -c '^you hold' "$W/wa.out") $(wc -l <"$W/wa.out" | tr -d ' ')" "0 1 1" "the first waiter returns once, with the key"
+  sleep 4; check "$(wc -c <"$W/wb.out" | tr -d ' ')" 0 "the second waits on"
+  q "$OLDCLI" lq/old.t lease take "$K" >/dev/null 2>&1; check "$?" 1 "the ${QVER[-1]} CLI is refused the key the line handed over"
+  q "$NEW" lq/new.a lease release "$K" >/dev/null 2>&1
+  wait "$WB"; check "$? $(grep -c '^you hold' "$W/wb.out")" "0 1" "then the second has it"
+  q "$NEW" lq/new.b lease release "$K" >/dev/null 2>&1
+  # Six runs at once: mkdir fails when somebody else is inside.
+  for r in 1 2 3 4 5 6; do
+    # shellcheck disable=SC2016 # $1 is the inner shell's
+    q "$NEW" "lq/run.r$r" lease run "$K" --wait --for 3m -- sh -c 'mkdir "$1/in" || { echo two holders >>"$1/both"; exit 9; }; sleep 1; rmdir "$1/in"; echo ran >>"$1/ran"' x "$W" </dev/null >/dev/null 2>&1 & RP[$r]=$!
+  done
+  for r in 1 2 3 4 5 6; do wait "${RP[$r]}"; done
+  check "$(cat "$W/both" 2>/dev/null) $(wc -l <"$W/ran" | tr -d ' ')" " 6" "six waiting runs all ran, never two at once"
+  kill "${QPID[1]}"; wait "${QPID[1]}" 2>/dev/null
+  if [ ${#QBIN[@]} -gt 2 ]; then q "$NEW" lq/new.c lease take "$K" >/dev/null 2>&1; check "$?" 0 "two nodes of three are enough to take a key"; kill "${QPID[2]}"; wait "${QPID[2]}" 2>/dev/null; fi
+  q "$NEW" lq/new.d lease take "$K.2" >/dev/null 2>&1; check "$?" 4 "a minority of the nodes is not"
+  for q in "${!QBIN[@]}"; do kill "${QPID[$q]}" 2>/dev/null; check "$(grep -c -e '^panic:' -e 'fatal error:' "$W/q$q.log")" 0 "no panic in the ${QVER[$q]} node's log"; done
+fi
 
 scenario "node logs"
 for i in "${!NAME[@]}"; do check "$(grep -c -e '^panic:' -e 'fatal error:' "$W/${NAME[$i]}.log")" 0 "no panic in ${NAME[$i]}'s log"; done
