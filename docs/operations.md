@@ -406,6 +406,12 @@ would claim a token is gone while it still works), and checks the token it is ab
 really is the shared one: a machine token, or a stale file on another admin's machine, is
 refused. Each node must come back with its peer links up before the next is touched.
 
+A node run its own way (options on its line in `deploy/nodes.conf`) gets no token file from these
+scripts. A rotation and `machine-token.sh add` stop at it and say it was left as it is.
+`machine-token.sh revoke` goes on to the other nodes, exits non-zero naming the nodes that still
+take the token, and finishes on a later run once the `<host>:` line was taken out of that node's
+token file by hand and it was restarted.
+
 - **Shared**: unrestricted. Its holder can send, acknowledge and retract as any machine, read any
   inbox and take the whole log, so it is the one to get rid of ("Retiring the shared token").
   Until then, rotate it without a flag day:

@@ -203,7 +203,7 @@ FOREIGN=()
 
 # upgrade_binary <name> <alias> <ip>: --binary-only for one node.
 upgrade_binary() {
-  local name="$1" alias="$2" ip="$3" unit bin health state exec
+  local name="$1" alias="$2" ip="$3" unit bin health why
   unit=$(node_opt "$name" unit aivoicebus)
   bin=$(node_opt "$name" bin /usr/local/bin/aivoicebus)
   health=$(node_opt "$name" health "$ip:$PORT")
@@ -214,17 +214,9 @@ upgrade_binary() {
   if ! ssh_ok "$alias"; then
     echo "   UNREACHABLE, skipping (re-run later with: $0 --apply --binary-only $name)"; SKIPPED+=("$name"); return 0
   fi
-  # Replacing a file upgrades a node only when its unit is running and starts that very file.
-  state=$(ssh -n "$alias" "systemctl is-active $unit 2>/dev/null; true" 2>/dev/null || true)
-  case "$state" in
-    active | activating | reloading) ;;
-    *) echo "   $name: $unit does not run there. Nothing was changed on it." >&2; FOREIGN+=("$name"); return 0 ;;
-  esac
-  exec=$(ssh -n "$alias" "systemctl show $unit -p ExecStart --value 2>/dev/null; true" 2>/dev/null || true)
-  case "$exec" in
-    *"path=$bin ;"*) ;;
-    *) echo "   $name: $unit does not start $bin (bin= on its line in nodes.conf names the binary). Nothing was changed on it." >&2; FOREIGN+=("$name"); return 0 ;;
-  esac
+  if ! why=$(binary_swap_problem "$name" "$alias"); then
+    echo "   $name: $why. Nothing was changed on it." >&2; FOREIGN+=("$name"); return 0
+  fi
   scp -q "$BIN" "$alias:$bin.new"
   ssh -n "$alias" "set -e
     chmod 755 $bin.new
@@ -280,24 +272,9 @@ for n in "${NODES[@]}"; do IFS=: read -r name alias ip <<<"$n"
   # Never overwrite a running node's token file with a token the node does not accept as the
   # shared one: that is how a machine's own token, or a stale file on another admin's laptop,
   # would take every other machine's access away.
-  if { [ "$PEERS_ONLY" = 0 ] || [ "$TOKENS_ONLY" = 1 ]; } && [ -z "${AIVOICEBUS_FORCE_TOKEN:-}" ] && shared_retired; then
-    # No shared token to know the node by: it must already take a replication token kept here, or
-    # a stale node-token file on another admin's machine would cut this node off from its peers.
-    rc=0; node_token_known "$ip" || rc=$?
-    if [ "$rc" = 1 ] && [ "$(http_code "$TOKEN_FILE" "http://$ip:$PORT/healthz")" != 000 ]; then
-      echo "   $name does not take the replication token in $NODE_TOKEN_FILE. Refusing to overwrite its token file. AIVOICEBUS_FORCE_TOKEN=1 overrides, for a node whose tokens you are deliberately replacing." >&2; exit 1
-    fi
-  elif { [ "$PEERS_ONLY" = 0 ] || [ "$TOKENS_ONLY" = 1 ]; } && [ -z "${AIVOICEBUS_FORCE_TOKEN:-}" ]; then
-    trusted=0; answered=0
-    for probe in "$TOKEN_FILE" "$TOKEN_FILE.next"; do # the staged next token counts: a rotation may be half done
-      [ -s "$probe" ] || continue
-      rc=0; is_shared_token "$probe" "$ip" || rc=$?
-      [ "$rc" = 2 ] && trusted=1                           # an older node cannot say
-      [ "$rc" = 0 ] && trusted=1
-      [ "$(http_code "$probe" "http://$ip:$PORT/v1/who")" = 000 ] || answered=1
-    done
-    if [ "$trusted" = 0 ] && [ "$answered" = 1 ]; then
-      echo "   $name does not accept $TOKEN_FILE as the shared token (or it is a machine token). Refusing to overwrite its token file. AIVOICEBUS_FORCE_TOKEN=1 overrides, for a node whose token you are deliberately replacing." >&2; exit 1
+  if { [ "$PEERS_ONLY" = 0 ] || [ "$TOKENS_ONLY" = 1 ]; } && [ -z "${AIVOICEBUS_FORCE_TOKEN:-}" ]; then
+    if ! why=$(token_write_problem "$TOKEN_FILE" "$ip"); then
+      echo "   $name $why. Refusing to overwrite its token file. AIVOICEBUS_FORCE_TOKEN=1 overrides, for a node whose token you are deliberately replacing." >&2; exit 1
     fi
   fi
 

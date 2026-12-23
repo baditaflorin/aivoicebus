@@ -49,6 +49,52 @@ up() {
 EOF
 }
 
+# binary_swap_problem <name> <alias>: replacing a file upgrades a node only when its unit is running and
+# starts that very file (unit= and bin= on its line in nodes.conf name them). Says why not, and fails.
+# install.sh --binary-only asks before it writes, scripts/ship.sh before anything is built or published.
+binary_swap_problem() {
+  local unit bin state exec starts
+  unit=$(node_opt "$1" unit aivoicebus)
+  bin=$(node_opt "$1" bin /usr/local/bin/aivoicebus)
+  state=$(ssh -n -o BatchMode=yes "$2" "systemctl is-active $unit 2>/dev/null; true" 2>/dev/null || true)
+  case "$state" in
+    active | activating | reloading) ;;
+    *) echo "$unit does not run there (unit=NAME on its line in nodes.conf names another unit)"; return 1 ;;
+  esac
+  exec=$(ssh -n -o BatchMode=yes "$2" "systemctl show $unit -p ExecStart --value 2>/dev/null; true" 2>/dev/null || true)
+  case "$exec" in
+    *"path=$bin ;"*) return 0 ;;
+  esac
+  starts=$(printf '%s\n' "$exec" | sed -n 's/^{ path=\([^ ]*\) ;.*/\1/p' | head -n 1)
+  echo "$unit does not start $bin${starts:+ but $starts} (bin=/PATH on its line in nodes.conf names the binary)"
+  return 1
+}
+
+# token_write_problem <token-file> <ip>: why a full install must not replace the token file of the
+# node, or nothing. It must take the token as its shared one (the staged "<token-file>.next" counts: a
+# rotation may be half done), or, once that is retired, a replication token kept here. A node nothing
+# answers on has nothing to lose. PORT and the files named above are the caller's.
+token_write_problem() {
+  local f="$1" ip="$2" probe rc trusted=0 answered=0
+  if shared_retired; then
+    # No shared token to know the node by: it must already take a replication token kept here, or
+    # a stale node-token file on another admin's machine would cut this node off from its peers.
+    rc=0; node_token_known "$ip" || rc=$?
+    if [ "$rc" = 1 ] && [ "$(http_code "$f" "http://$ip:${PORT:-7777}/healthz")" != 000 ]; then
+      echo "does not take the replication token in $NODE_TOKEN_FILE"; return 1
+    fi
+    return 0
+  fi
+  for probe in "$f" "$f.next"; do
+    [ -s "$probe" ] || continue
+    rc=0; is_shared_token "$probe" "$ip" || rc=$?
+    [ "$rc" = 2 ] && trusted=1                           # an older node cannot say
+    [ "$rc" = 0 ] && trusted=1
+    [ "$(http_code "$probe" "http://$ip:${PORT:-7777}/v1/who")" = 000 ] || answered=1
+  done
+  [ "$trusted" = 1 ] || [ "$answered" = 0 ] || { echo "does not accept $f as the shared token (or it is a machine token)"; return 1; }
+}
+
 # http_code <token-file> <url> [curl args]: the HTTP status, "000" when nothing answered.
 http_code() {
   local f="$1" u="$2"; shift 2

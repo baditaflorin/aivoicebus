@@ -30,6 +30,9 @@
 #
 # Every node must be reachable before add or revoke starts: a revoke that skipped a node would
 # say "revoked" while that node still accepts the token. Both are safe to re-run after a failure.
+# A node run its own way (options on its line in nodes.conf) gets no token file from these scripts:
+# add stops at it; revoke goes on to the other nodes, stays unfinished while that node still takes
+# the token, and finishes on a later run once it was taken out there by hand.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . deploy/nodes.sh
@@ -49,14 +52,22 @@ if [ "$CMD" != list ]; then
   [[ "$HOST" =~ ^[a-z0-9][a-z0-9._-]{0,62}$ ]] || { echo "host '$HOST' must be lowercase letters, digits, . _ - (the part of an identity before the slash)" >&2; exit 1; }
 fi
 
-# roll_out gives every node the current token set, one at a time, and checks each answers
-# with its peers connected. Returns 1 at the first node that does not (never exits, so a
-# caller can record the failure).
+# roll_out [past-left] gives every node the current token set, one at a time, and checks each answers
+# with its peers connected. Returns 1 at the first node that does not. A node install.sh left alone
+# (status 3) is not unhealthy: it returns 3 and stops there, or with past-left goes on to the others.
+# It never exits, so a caller can record the failure.
 roll_out() {
-  local n name ip tf rc=0
+  local past="${1:-}" n name ip tf rc=0 r
   tf=$(mktemp); (umask 077; cat "${AIVOICEBUS_TOKEN_FILE:-$HOME/.config/aivoicebus/token}" >"$tf")
   for n in "${NODES[@]}"; do IFS=: read -r name _ ip <<<"$n"
-    if ! deploy/install.sh --apply --tokens-only "$name" || ! verify_node "$ip" "$tf"; then
+    r=0; deploy/install.sh --apply --tokens-only "$name" || r=$?
+    if [ "$r" = 3 ]; then
+      rc=3
+      [ -z "$past" ] || continue
+      echo "node $name was left as it is (above), so it did not get the new token file; stopping here. Nodes already done keep it." >&2
+      break
+    fi
+    if [ "$r" != 0 ] || ! verify_node "$ip" "$tf"; then
       echo "node $name did not come back healthy; stopping here. Run this command again once it is fixed." >&2
       rc=1; break
     fi
@@ -99,11 +110,23 @@ revoke)
   if [ -e "$DIR/.revoke-pending-$HOST" ] && [ ! -e "$DIR/$HOST" ]; then mv "$DIR/.revoke-pending-$HOST" "$DIR/$HOST"; fi # finish an interrupted revoke
   [ -e "$DIR/$HOST" ] || { echo "$HOST has no machine token" >&2; exit 1; }
   mv "$DIR/$HOST" "$DIR/.revoke-pending-$HOST"   # hidden from install.sh's glob while the nodes are updated
-  if roll_out; then
+  rc=0; roll_out past-left || rc=$?
+  # what each node now does with the token is what counts, whatever was or was not written to it
+  still=""
+  for n in "${NODES[@]}"; do IFS=: read -r name _ ip <<<"$n"
+    case "$(http_code "$DIR/.revoke-pending-$HOST" "http://$ip:$PORT/v1/who")" in
+      401) ;;
+      200) still="$still $name" ;;
+      *) still="$still $name(no-answer)" ;;
+    esac
+  done
+  if [ "$rc" != 1 ] && [ -z "$still" ]; then
     rm -f "$DIR/.revoke-pending-$HOST"
     echo; echo "revoked: no node accepts $HOST's token any more."
   else
-    echo "revoke did not finish: nodes after the failing one may still accept the token. Fix the failing node, then run this command again (the token is kept as $DIR/.revoke-pending-$HOST until then)." >&2
+    echo >&2
+    echo "revoke did not finish.${still:+ Still accepting the token of $HOST, or not answering:$still.}" >&2
+    echo "Fix a node that failed. A node run its own way is not written by these scripts: take the \"$HOST:\" line out of its token file and restart it. Then run this command again (the token is kept as $DIR/.revoke-pending-$HOST until then)." >&2
     exit 1
   fi
   ;;

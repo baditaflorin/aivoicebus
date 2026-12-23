@@ -159,14 +159,14 @@ q_ok() {
   [ "$q" -le "$b" ] || { echo "   $1 now holds $q quarantined record(s), $b before: a peer offered a record no client writes (AIVOICEBUS_ALLOW_QUARANTINED=1 once it is understood)" >&2; return 1; }
 }
 
-# rollback <name> <alias> <ip> <sum-before> [force]: put the previous binary and unit back, but only
-# if this rollout replaced the binary (otherwise there is nothing of ours to undo, and an older
+# rollback <name> <alias> <ip> <sum-before> [force] [wrote-unit]: put the previous binary back (and the
+# unit, when this run wrote it), but only if this rollout replaced the binary (otherwise there is nothing of ours to undo, and an older
 # aivoicebus.prev must not downgrade a node that was fine). force is for a canary that was ALREADY on
 # the release when this run started (an interrupted rollout run again): its binary is not replaced
 # by this run, yet it is the one that just failed, so it goes back to aivoicebus.prev, and if there is
 # no different previous binary the rollout says so loudly instead of leaving it quietly on the bad one.
 rollback() {
-  local name="$1" alias="$2" ip="$3" before="$4" force="${5:-0}" now prev unit bin health units=""
+  local name="$1" alias="$2" ip="$3" before="$4" force="${5:-0}" wrote="${6:-0}" now prev unit bin health units=""
   unit=$(unit_of "$name"); bin=$(bin_of "$name"); health=$(node_opt "$name" health "$ip:$PORT")
   now=$(binsum "$name" "$alias" || true)
   if [ "$force" = 1 ]; then
@@ -179,9 +179,9 @@ rollback() {
     echo "   $name still runs the binary it had before; nothing to roll back (look at why it failed)"; return 0
   fi
   echo "   ROLLING BACK $name to the previous binary"
-  # the unit goes back with the binary only where this rollout may have written it: a binary-only
-  # install left it alone, and an older aivoicebus.service.prev must not come back over it
-  binary_only "$name" || units='{ [ ! -e /etc/systemd/system/aivoicebus.service.prev ] || { install -m 644 /etc/systemd/system/aivoicebus.service.prev /etc/systemd/system/aivoicebus.service && systemctl daemon-reload; }; } &&'
+  # the unit goes back with the binary only where this run wrote it: after a binary-only install, or
+  # on a canary this run did not install, aivoicebus.service.prev may be from an older install
+  [ "$wrote" = 0 ] || units='{ [ ! -e /etc/systemd/system/aivoicebus.service.prev ] || { install -m 644 /etc/systemd/system/aivoicebus.service.prev /etc/systemd/system/aivoicebus.service && systemctl daemon-reload; }; } &&'
   if remote "$alias" "$(node_up_cmd "${health%:*}" "${health##*:}" 40 "$unit")
       test -x $bin.prev &&
       install -m 755 $bin.prev $bin &&
@@ -190,13 +190,15 @@ rollback() {
       up"; then
     echo "   rolled back and healthy"
   else
-    echo "   ROLLBACK FAILED on $name: log in and look (journalctl -u $unit); $bin.prev may be missing" >&2; return 1
+    echo "   ROLLBACK FAILED on $name: log in and look (journalctl -u $unit); $bin.prev may be missing" >&2
+    [ "$wrote" = 1 ] || binary_only "$name" || echo "   its unit was not touched (this run did not write it): if a unit an earlier run wrote is what fails, $unit.service.prev is beside it" >&2
+    return 1
   fi
 }
 
 # The node being worked on (the previous one, until the next starts), for rollback_cur.
-CUR_N=""; CUR_A=""; CUR_I=""; CUR_S=""; CUR_F=0
-rollback_cur() { [ -z "$CUR_N" ] || rollback "$CUR_N" "$CUR_A" "$CUR_I" "$CUR_S" "$CUR_F" || true; }
+CUR_N=""; CUR_A=""; CUR_I=""; CUR_S=""; CUR_F=0; CUR_W=0
+rollback_cur() { [ -z "$CUR_N" ] || rollback "$CUR_N" "$CUR_A" "$CUR_I" "$CUR_S" "$CUR_F" "$CUR_W" || true; }
 stop_at() { # stop_at <why>: undo the node in hand and end the run
   echo "   $1" >&2; rollback_cur
   echo "rollout stopped${CUR_N:+ at $CUR_N}; later nodes were not touched" >&2; exit 1
@@ -225,7 +227,7 @@ watched() {
 first=1
 for n in "${ORDER[@]}"; do IFS=: read -r name alias ip <<<"$n"
   watched   # a trip now is about the node before this one: it is the one rolled back
-  CUR_N="$name"; CUR_A="$alias"; CUR_I="$ip"; CUR_F=0
+  CUR_N="$name"; CUR_A="$alias"; CUR_I="$ip"; CUR_F=0; CUR_W=0
   echo; echo "== $name"
   CUR_S=$(binsum "$name" "$alias" || true)
   snap_base "$name" "$ip"
@@ -236,7 +238,7 @@ for n in "${ORDER[@]}"; do IFS=: read -r name alias ip <<<"$n"
     [ "$first" = 1 ] || continue
     CUR_F=1
   else
-    only=""; ! binary_only "$name" || only=--binary-only
+    only=""; if binary_only "$name"; then only=--binary-only; else CUR_W=1; fi   # a full install writes the unit
     if ! deploy/install.sh --apply ${only:+"$only"} "$name"; then stop_at "install failed on $name"; fi
     watched
     if ! verify_node "$ip" "$TOKEN_FILE" "$EXPECT"; then stop_at "verification failed on $name"; fi

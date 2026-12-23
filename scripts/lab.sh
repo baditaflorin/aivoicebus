@@ -758,8 +758,12 @@ section "a resumed rollout whose canary crash-loops stops before the other nodes
 AIVOICEBUS_BIN="$LAB/bins/flapping" deploy/install.sh --apply n1 >/dev/null 2>&1   # an interrupted run left n1 on it
 eventually "n1 is on the flapping release with its peers linked" 30 on_release 1 6.0.3
 pids=""; for i in 2 3 4 5; do pids="$pids $(node_pid $i)"; done
+# the unit kept beside n1's is from some earlier install: a run that does not install the canary must not put it back
+U1="$LAB/nodes/lab_n1/etc/systemd/system/aivoicebus.service"
+{ cat "$U1"; echo '# an older unit'; } >"$U1.prev"
 flap_rollout "$REL3"
 [ $rc != 0 ] && pass "rollout exits non-zero" || fail "a crash-looping canary 'passed'"
+if grep -q '^# an older unit' "$U1"; then fail "the forced rollback put an older unit back"; else pass "and leaves the unit this run did not write"; fi
 has "the soak saw the restarts" "restarted [0-9]* -> [0-9]* time" "$out"
 now=""; for i in 2 3 4 5; do now="$now $(node_pid $i)"; done
 [ "$pids" = "$now" ] && pass "nodes 2-5 were never touched" || fail "other nodes were restarted: $pids -> $now"
@@ -1050,6 +1054,8 @@ section "binary-only upgrades: unit, settings and token files stay; a node run i
 REL63=$(release_dir v630 6.3.0 "$LAB/bins/real630"); B63="$LAB/bins/real630"
 out=$(deploy/machine-token.sh add mz --apply 2>&1); has "a machine token for the deploying machine" "mz has its own token" "$out"
 MZ="$HOME/.config/aivoicebus/machine-tokens/mz"
+out=$(deploy/machine-token.sh add mr --apply 2>&1); has "and one to revoke while a node is run its own way" "mr has its own token" "$out"
+cp -p "$HOME/.config/aivoicebus/machine-tokens/mr" "$LAB/mr.token"
 # n4 becomes a node run its own way: another unit, another binary path, listening on another port,
 # with a proxy in front of it on the address the mesh uses.
 cp "$LAB/nodes.conf" "$LAB/nodes.conf.std"
@@ -1113,6 +1119,22 @@ out=$(deploy/publish-release.sh "$REL63" --apply 2>&1); rc=$?
 [ $rc = 3 ] && has "publish-release.sh says which node it could not reach, and fails" "not published to: n3" "$out" || fail "publish with a node down (exit $rc): $out"
 rm -f "$LAB/nodes/lab_n3/down"
 rm -f "$LAB"/nodes/*/srv/aivoicebus-release/aivoicebus-linux-amd64 "$LAB"/nodes/*/srv/aivoicebus-release/manifest.json "$LAB"/nodes/*/srv/aivoicebus-release/manifest.sig
+
+# these scripts write no token file on such a node: a revoke goes past it, and is not done while it takes the token
+out=$(deploy/machine-token.sh revoke mr --apply 2>&1); rc=$?
+[ $rc != 0 ] && has "revoke is not done while the node run its own way takes the token" "Still accepting the token of mr, or not answering: n4\." "$out" || fail "revoke with a node run its own way (exit $rc): $out"
+lacks "and does not call that node unhealthy" "did not come back healthy" "$out"
+[ "$(code "$LAB/mr.token" "$(url 5)/v1/who")" = 401 ] && pass "the node after it refuses the token" || fail "node 5 still takes the revoked token"
+sed -i '/^mr:/d' "$N4/etc/aivoicebus/token"; nodectl 4 stop aivoicebus-alt; nodectl 4 start aivoicebus-alt # by hand
+refused4() { [ "$(code "$LAB/mr.token" "$(url 4)/v1/who")" = 401 ]; }
+eventually "taken out by hand there, it refuses the token" 15 refused4
+out=$(deploy/machine-token.sh revoke mr --apply 2>&1); rc=$?
+[ $rc = 0 ] && has "running the revoke again finishes it" "no node accepts mr's token" "$out" || fail "revoke did not finish (exit $rc): $out"
+out=$(deploy/machine-token.sh add ms --apply 2>&1); rc=$?
+[ $rc != 0 ] && has "add stops at that node" "n4 was left as it is" "$out" || fail "add past a node run its own way (exit $rc): $out"
+lacks "without calling it unhealthy" "did not come back healthy" "$out"
+out=$(deploy/machine-token.sh revoke ms --apply 2>&1); rc=$?
+[ $rc = 0 ] && pass "and the half-added token can be revoked" || fail "revoke of the half-added token (exit $rc): $out"
 
 # n4 goes back to the usual unit for the sections below
 kill "$FWD" 2>/dev/null; wait "$FWD" 2>/dev/null

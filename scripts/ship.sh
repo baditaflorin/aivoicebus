@@ -5,7 +5,8 @@
 #   scripts/ship.sh <commit> --apply    # do it, stopping at the first failure
 #
 # Options: --canary NODE, --soak SECONDS, --skip NODE (as deploy/rollout.sh takes them),
-# --full-install, --notes FILE (default: docs/release-notes-<version>.md of the commit).
+# --full-install, --allow-new-flag NAME (a new serve flag the nodes' units need not pass),
+# --notes FILE (default: docs/release-notes-<version>.md of the commit).
 #
 #   build     on the build host: two byte-identical builds and both mixed-version gates
 #             (scripts/release-prepare.sh of the commit); the result is copied back and checked
@@ -27,6 +28,8 @@
 # It opens no signing key itself: release.sh and e2e-update.sh use it, and with a key that is not
 # sealed the whole run needs no terminal (docs/releasing.md, "Unattended releases"). It waives no
 # gate and forces no token.
+# What the rollout will ask of a node (its unit and binary, and with --full-install the shared
+# token) is asked in the preflight, before anything is built or published.
 set -euo pipefail
 START=$PWD
 cd "$(dirname "$0")/.."
@@ -35,11 +38,11 @@ REPO=baditaflorin/aivoicebus
 
 STEP=preflight
 die() { echo "ship.sh: $*" >&2; exit 1; }
-usage() { echo "usage: $0 <commit> [--apply | --dry-run] [--canary NODE] [--soak SECONDS] [--skip NODE]... [--full-install] [--notes FILE]" >&2; exit 2; }
+usage() { echo "usage: $0 <commit> [--apply | --dry-run] [--canary NODE] [--soak SECONDS] [--skip NODE]... [--full-install] [--allow-new-flag NAME]... [--notes FILE]" >&2; exit 2; }
 step() { STEP=$1; echo; echo "== $1: $2"; }
 abs() { case $1 in /*) printf '%s\n' "$1" ;; *) printf '%s\n' "$START/$1" ;; esac; }
 
-REF=""; APPLY=0; DRY=0; CANARY=""; SOAK=""; SKIP=(); FULL=0; NOTES_FILE=""
+REF=""; APPLY=0; DRY=0; CANARY=""; SOAK=""; SKIP=(); FULL=0; NOTES_FILE=""; ALLOW=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --apply) APPLY=1 ;;
@@ -48,6 +51,7 @@ while [ $# -gt 0 ]; do
     --soak) SOAK="${2:?--soak needs seconds}"; shift ;;
     --skip) SKIP+=("${2:?--skip needs a node name}"); shift ;;
     --full-install) FULL=1 ;;
+    --allow-new-flag) a=${2:?--allow-new-flag needs a flag name}; a=${a#-}; ALLOW+=("${a#-}"); shift ;;
     --notes) NOTES_FILE=$(abs "${2:?--notes needs a file}"); shift ;;
     -h | --help) sed -n '2,/^set -euo/p' "$0" | sed '$d'; exit 0 ;;
     -*) usage ;;
@@ -57,6 +61,7 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$REF" ] || usage
 [ "$APPLY$DRY" != 11 ] || usage
+[ "$FULL" = 0 ] || [ ${#ALLOW[@]} = 0 ] || { echo "ship.sh: --allow-new-flag is about a binary-only rollout: it does not go with --full-install" >&2; exit 2; }
 
 for v in AIVOICEBUS_SKIP_COMPAT AIVOICEBUS_FORCE_TOKEN AIVOICEBUS_ALLOW_QUARANTINED; do
   [ -z "${!v:-}" ] || die "$v is set. This command waives no check and forces no token: unset it (a release that needs it is made by hand, docs/releasing.md)"
@@ -77,10 +82,12 @@ PORT="${AIVOICEBUS_PORT:-7777}"
 . deploy/nodes.sh
 . deploy/ops.sh
 TOKEN_FILE="${AIVOICEBUS_TOKEN_FILE:-$HOME/.config/aivoicebus/token}"
-KEY="${AIVOICEBUS_SIGNING_KEY:-$HOME/.config/aivoicebus/release-signing.key}"
+KEY=$(abs "${AIVOICEBUS_SIGNING_KEY:-$HOME/.config/aivoicebus/release-signing.key}")
+export AIVOICEBUS_SIGNING_KEY="$KEY" # the one key: looked for here, used by release.sh sign and e2e-update.sh
 
 known() { local n; for n in "${NODES[@]}"; do [ "${n%%:*}" != "$1" ] || return 0; done; return 1; }
 skipped() { local s; for s in ${SKIP[@]+"${SKIP[@]}"}; do [ "$s" != "$1" ] || return 0; done; return 1; }
+allowed() { local a; for a in ${ALLOW[@]+"${ALLOW[@]}"}; do [ "$a" != "$1" ] || return 0; done; return 1; }
 releases() { git tag -l 'v[0-9]*' | sed -n 's/^v\([0-9]*\.[0-9]*\.[0-9]*\)$/\1/p'; }
 older_than() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n 1)" = "$1" ]; }
 sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
@@ -150,8 +157,23 @@ for n in "${NODES[@]}"; do
   ! older_than "$v" "$BASE" || BASE=$v
 done
 git rev-parse --verify --quiet "v$BASE^{commit}" >/dev/null || die "a node runs $BASE, and there is no tag v$BASE here"
-lock=$(deploy/release-lock.sh status 2>&1) || die "$lock"
-echo "   $lock"
+# what the rollout will ask of each node, asked now: found there, it is after the release is public
+bad=0
+for n in "${NODES[@]}"; do
+  IFS=: read -r name alias ip <<<"$n"
+  if skipped "$name"; then continue; fi
+  if ! why=$(binary_swap_problem "$name" "$alias"); then echo "ship.sh: $name: $why" >&2; bad=1; fi
+  if [ "$FULL" = 1 ] && ! node_custom "$name"; then
+    if ! why=$(token_write_problem "$TOKEN_FILE" "$ip"); then echo "ship.sh: --full-install: $name $why" >&2; bad=1; fi
+  fi
+done
+[ "$bad" = 0 ] || die "the rollout would stop at a node above (put its unit= or bin= on its line in $NODES_CONF; a full install needs the shared token)"
+rc=0; lock=$(deploy/release-lock.sh status 2>&1) || rc=$?
+case "$rc:$lock" in
+  0:*) echo "   $lock" ;;
+  3:*", STALE") echo "   $lock: the run that took it is gone, publish and rollout replace it" ;;
+  *) die "$lock" ;;
+esac
 if [ "$FULL" = 0 ] && ! git diff --quiet "v$BASE" "$COMMIT" -- deploy/aivoicebus.service; then
   die "deploy/aivoicebus.service changed since $BASE (the oldest release a node runs), so the binary alone is not enough: run again with --full-install, which needs the shared token on this machine"
 fi
@@ -268,9 +290,21 @@ new=$(serve_flags "$TOOL") || die "the new binary does not print serve's flags"
 MODE=binary-only
 if [ "$FULL" = 1 ]; then
   MODE=full
-elif [ "$old" != "$new" ]; then
-  diff <(printf '%s\n' "$old") <(printf '%s\n' "$new") >&2 || true
-  die "serve's flags changed since $BASE, so the units may need to change too. Read the difference above; run again with --full-install (it needs the shared token here)"
+else
+  # a line is a name and a kind: a flag that changed kind is both gone and new
+  gone=$(comm -23 <(printf '%s\n' "$old") <(printf '%s\n' "$new"))
+  added=$(comm -13 <(printf '%s\n' "$old") <(printf '%s\n' "$new") | cut -d' ' -f1)
+  for f in ${ALLOW[@]+"${ALLOW[@]}"}; do
+    grep -qxF -e "$f" <<<"$added" || die "--allow-new-flag $f: serve has no new flag of that name since $BASE"
+  done
+  unnamed=""
+  for f in $added; do allowed "$f" || unnamed="$unnamed $f"; done
+  if [ -n "$gone$unnamed" ]; then
+    diff <(printf '%s\n' "$old") <(printf '%s\n' "$new") >&2 || true
+    [ -z "$gone" ] || die "serve's flags changed since $BASE: one is gone or takes another kind of value, and a unit that passes it would not start. Run again with --full-install (it needs the shared token here)"
+    die "serve's flags changed since $BASE: it has new ones:$unnamed. If no node's unit or node.env needs them, name each one with --allow-new-flag NAME; otherwise --full-install (it needs the shared token here)"
+  fi
+  [ -z "$added" ] || echo "   new in serve, and not given to any node (--allow-new-flag):" $added
 fi
 echo "   the nodes get: $MODE"
 
@@ -328,12 +362,18 @@ for n in "${NODES[@]}"; do
   [ "$m" = "$(cat "$OUT/manifest.json")" ] || die "$name serves another manifest than the one of this release"
   echo "   $name: $VER, peers up, serves the release"
 done
-good=""
-for _ in $(seq 1 "${AIVOICEBUS_VERIFY_WAIT:-20}"); do # a node just restarted may be a few records behind
+# a node just restarted may be a few records behind: ask again after 2, 4, 8 ... (at most 30) seconds
+good=""; noport=""; delay=2; waited=0
+while :; do
   if mesh=$(env -u AIVOICEBUS_TOKEN AIVOICEBUS_URL="$(node_urls)" AIVOICEBUS_TOKEN_FILE="$TOKEN_FILE" "$TOOL" mesh 2>&1); then good=1; break; fi
-  sleep 2
+  # errno 49 is this machine out of local ports: every further try only keeps it that way
+  if grep -qi "assign requested address" <<<"$mesh"; then noport=1; break; fi
+  [ "$waited" -lt "${AIVOICEBUS_VERIFY_WAIT:-60}" ] || break
+  sleep "$delay"; waited=$((waited + delay))
+  delay=$((delay * 2)); [ "$delay" -le 30 ] || delay=30
 done
 printf '%s\n' "$mesh" | sed 's/^/   /'
+[ -z "$noport" ] || die "this machine cannot open another connection (can't assign requested address), so the mesh was not checked. The release is on every node; wait a few minutes and run this again"
 [ -n "$good" ] || [ ${#SKIP[@]} -gt 0 ] || die "aivoicebus mesh finds something wrong (above). The release is on every node"
 
 STEP=finished

@@ -28,7 +28,7 @@ echo "PREPARED $d"
 cd "$(dirname "$0")/.."
 case "$1" in
   stamp) echo "$(tr -d '[:space:]' <VERSION) $(git rev-parse HEAD)" ;;
-  sign) printf '{"version": "%s"}\n' "$(cat VERSION)" >"$2/manifest.json"; echo sig >"$2/manifest.sig" ;;
+  sign) echo "$AIVOICEBUS_SIGNING_KEY" >"$FIX/signed-with"; printf '{"version": "%s"}\n' "$(cat VERSION)" >"$2/manifest.json"; echo sig >"$2/manifest.sig" ;;
   github) [ -s "$NOTES" ] && mkdir -p "$FIX/published" && cp "$2/SHA256SUMS" "$2/manifest.json" "$2/manifest.sig" "$FIX/published/" ;;
 esac
 `,
@@ -45,15 +45,23 @@ echo "rollout $*" >>"$CALLS"
 [ "${ROLLOUT_RC:-0}" = 0 ] || exit "$ROLLOUT_RC"
 for f in "$FIX"/health/*; do printf '{"version":"%s","peers":[{"url":"x","ok":true}]}' "$v" >"$f"; done
 `,
-	"deploy/release-lock.sh": `echo "release lock: free"
+	"deploy/release-lock.sh": `echo "${LOCK_SAYS:-release lock: free}"
+exit ${LOCK_RC:-0}
 `,
 }
 
 var shipTools = map[string]string{
 	"ssh": `while [ $# -gt 0 ]; do case "$1" in -o) shift 2 ;; -*) shift ;; *) break ;; esac; done
 host=$1; shift
-[ "$host" = build-host ] || exit 0
-exec bash -c "$*"
+[ "$host" != build-host ] || exec bash -c "$*"
+# a node: $FIX/unit/<alias> says "unit binary" when it is not run the usual way
+read -r unit bin <<<"$(cat "$FIX/unit/$host" 2>/dev/null || echo aivoicebus /usr/local/bin/aivoicebus)"
+case "$*" in
+  "systemctl is-active $unit "*) echo active ;;
+  "systemctl is-active "*) echo inactive ;;
+  "systemctl show $unit -p ExecStart "*) echo "{ path=$bin ; argv[]=$bin serve ; ignore_errors=no }" ;;
+esac
+exit 0
 `,
 	"curl": `out= url= code=
 while [ $# -gt 0 ]; do
@@ -70,6 +78,8 @@ done
 host=${url#*://}; host=${host%%[:/]*}
 case "$url" in
   */v1/health) f=$FIX/health/$host ;;
+  */v1/token) f=$FIX/token-kind/$host ;;
+  */v1/who) f=$FIX/who/$host ;;
   */v1/release/manifest.json) f=$FIX/served ;;
   */releases/download/*) f=$FIX/old/${url##*/} ;;
   *) exit 22 ;;
@@ -99,7 +109,7 @@ case "\$1 \$2" in
   "version ") echo "aivoicebus $2 (commit $3, test)" ;;
   "serve -h") cat "\$FIX/flags-$2" >&2 ;;
   "release verify") [ -s "\$4/manifest.sig" ] ;;
-  "mesh ") echo "mesh: nothing wrong" ;;
+  "mesh ") echo >>"\$FIX/mesh-calls"; if [ -f "\$FIX/mesh-says" ]; then cat "\$FIX/mesh-says"; exit 1; fi; echo "mesh: nothing wrong" ;;
   *) exit 2 ;;
 esac
 EOF
@@ -176,6 +186,8 @@ func newShipFixture(t *testing.T) *shipFixture {
 	f.write(filepath.Join(f.fix, "flags-1.1.0"), "Usage of serve:\n  -addr string\n    \tlisten, reworded\n  -node string\n    \tid\n", 0o644)
 	for _, ip := range []string{"10.0.0.1", "10.0.0.2"} {
 		f.write(filepath.Join(f.fix, "health", ip), `{"version":"1.0.0","peers":[{"url":"x","ok":true}]}`, 0o644)
+		f.write(filepath.Join(f.fix, "token-kind", ip), `{"host":"","observer":false}`, 0o644)
+		f.write(filepath.Join(f.fix, "who", ip), `{}`, 0o644)
 	}
 	old := filepath.Join(f.fix, "old")
 	f.write(filepath.Join(old, "manifest.json"), `{"version": "1.0.0"}`, 0o644)
@@ -326,15 +338,139 @@ func TestShipRefusesBeforeDoingAnything(t *testing.T) {
 	refuse("a changed unit", "aivoicebus.service changed since 1.0.0", nil, unit, "--apply")
 }
 
+// What the rollout would stop at is asked of every node before anything is built or published.
+func TestShipRefusesANodeItCannotUpgradeBeforeBuilding(t *testing.T) {
+	f := newShipFixture(t)
+	f.write(filepath.Join(f.fix, "unit", "ssh-b"), "other-unit /opt/other/aivoicebus\n", 0o644)
+	refuse := func(line, wants string) {
+		t.Helper()
+		f.write(filepath.Join(f.root, "nodes.conf"), "a:ssh-a:10.0.0.1\n"+line+"\n", 0o644)
+		out, ok, calls := f.run(nil, f.release, "--apply")
+		if ok || !strings.Contains(out, wants) || !strings.Contains(out, "stopped at") && !strings.Contains(out, "would stop at a node") {
+			t.Errorf("%q: %v, wanted %q in:\n%s", line, ok, wants, out)
+		}
+		f.untouched(out, calls)
+	}
+	refuse("b:ssh-b:10.0.0.2", "b: aivoicebus does not run there (unit=NAME")
+	refuse("b:ssh-b:10.0.0.2 unit=other-unit", "b: other-unit does not start /usr/local/bin/aivoicebus but /opt/other/aivoicebus (bin=/PATH")
+
+	for _, c := range []struct {
+		line string
+		args []string
+	}{
+		{"b:ssh-b:10.0.0.2 unit=other-unit bin=/opt/other/aivoicebus", nil},
+		{"b:ssh-b:10.0.0.2", []string{"--skip", "b"}},
+	} {
+		f.write(filepath.Join(f.root, "nodes.conf"), "a:ssh-a:10.0.0.1\n"+c.line+"\n", 0o644)
+		if out, ok, _ := f.run(nil, append([]string{f.release}, c.args...)...); !ok || !strings.Contains(out, "dry run only") {
+			t.Errorf("%q %v: %v\n%s", c.line, c.args, ok, out)
+		}
+	}
+}
+
+// A full install writes the nodes' token files, so it needs the shared token: asked before publishing.
+func TestShipFullInstallNeedsTheSharedToken(t *testing.T) {
+	f := newShipFixture(t)
+	for _, ip := range []string{"10.0.0.1", "10.0.0.2"} {
+		f.write(filepath.Join(f.fix, "token-kind", ip), `{"host":"laptop","observer":false}`, 0o644)
+	}
+	out, ok, calls := f.run(nil, f.release, "--apply", "--full-install")
+	if ok || !strings.Contains(out, "--full-install: a does not accept") || !strings.Contains(out, "--full-install: b does not accept") {
+		t.Fatalf("a machine token and --full-install: %v\n%s", ok, out)
+	}
+	f.untouched(out, calls)
+	// the binary alone needs no shared token
+	if out, ok, _ = f.run(nil, f.release); !ok {
+		t.Fatalf("binary-only dry run with a machine token: %s", out)
+	}
+}
+
+func TestShipPassesAStaleReleaseLockOnly(t *testing.T) {
+	f := newShipFixture(t)
+	held := "LOCK_SAYS=release lock: held by x@y:1 (from z) for 'rollout 1.0.0', taken or renewed 200 min ago"
+	out, ok, calls := f.run([]string{"LOCK_RC=3", held}, f.release, "--apply")
+	if ok || !strings.Contains(out, "held by x@y:1") {
+		t.Fatalf("a held lock: %v\n%s", ok, out)
+	}
+	f.untouched(out, calls)
+	out, ok, _ = f.run([]string{"LOCK_RC=3", held + ", STALE"}, f.release)
+	if !ok || !strings.Contains(out, "publish and rollout replace it") {
+		t.Fatalf("a stale lock: %v\n%s", ok, out)
+	}
+}
+
+func TestShipSignsWithTheKeyItLookedFor(t *testing.T) {
+	f := newShipFixture(t)
+	f.write(filepath.Join(f.work, ".git", "a-key"), "a stand-in, never read", 0o600)
+	for _, c := range []struct{ env, want string }{
+		{"", "/home/.config/aivoicebus/release-signing.key"},
+		{"AIVOICEBUS_SIGNING_KEY=.git/a-key", "/work/.git/a-key"},
+	} {
+		if err := os.RemoveAll(f.ship); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.RemoveAll(filepath.Join(f.fix, "published"))
+		f.git("worktree", "prune")
+		out, ok, _ := f.run([]string{c.env}, f.release, "--apply")
+		got, _ := os.ReadFile(filepath.Join(f.fix, "signed-with"))
+		if key := strings.TrimSpace(string(got)); !ok || !strings.HasPrefix(key, "/") || !strings.HasSuffix(key, c.want) {
+			t.Errorf("%q: signed with %q, wanted one ending %q: %v\n%s", c.env, key, c.want, ok, out)
+		}
+	}
+}
+
+func TestShipVerifyBacksOffAndGivesUpWithoutPorts(t *testing.T) {
+	f := newShipFixture(t)
+	asked := func() int {
+		b, _ := os.ReadFile(filepath.Join(f.fix, "mesh-calls"))
+		_ = os.Remove(filepath.Join(f.fix, "mesh-calls"))
+		return strings.Count(string(b), "\n")
+	}
+	f.write(filepath.Join(f.fix, "mesh-says"), "b is behind\n", 0o644)
+	out, ok, _ := f.run(nil, f.release, "--apply")
+	if n := asked(); ok || n != 2 || !strings.Contains(out, "stopped at step 'verify'") {
+		t.Fatalf("a mesh that stays behind: %v, asked %d times\n%s", ok, n, out)
+	}
+	f.write(filepath.Join(f.fix, "mesh-says"), "dial tcp 10.0.0.1:7777: connect: can't assign requested address\n", 0o644)
+	out, ok, _ = f.run([]string{"AIVOICEBUS_VERIFY_WAIT=600"}, f.release, "--apply")
+	if n := asked(); ok || n != 1 || !strings.Contains(out, "cannot open another connection") {
+		t.Fatalf("no local ports left: %v, asked %d times\n%s", ok, n, out)
+	}
+}
+
 func TestShipStopsWhenServeFlagsChanged(t *testing.T) {
 	f := newShipFixture(t)
 	f.write(filepath.Join(f.fix, "flags-1.1.0"), "Usage of serve:\n  -addr string\n  -node string\n  -new-thing\n", 0o644)
 	out, ok, calls := f.run(nil, f.release, "--apply")
-	if ok || !strings.Contains(out, "serve's flags changed since 1.0.0") || slices.Contains(calls, "release sign") {
+	if ok || !strings.Contains(out, "serve's flags changed since 1.0.0: it has new ones: new-thing") || slices.Contains(calls, "release sign") {
 		t.Fatalf("changed flags: %v %q\n%s", ok, calls, out)
+	}
+	out, ok, calls = f.run(nil, f.release, "--apply", "--allow-new-flag", "other")
+	if ok || !strings.Contains(out, "serve has no new flag of that name") || slices.Contains(calls, "release sign") {
+		t.Fatalf("a flag that is not new: %v %q\n%s", ok, calls, out)
+	}
+	if out, ok, _ = f.run(nil, f.release, "--apply", "--full-install", "--allow-new-flag", "new-thing"); ok || !strings.Contains(out, "does not go with --full-install") {
+		t.Fatalf("both ways at once: %v\n%s", ok, out)
 	}
 	out, ok, calls = f.run(nil, f.release, "--apply", "--full-install")
 	if !ok || !slices.Contains(calls, "rollout --apply --soak 30") || slices.Contains(calls, "prepare") {
 		t.Fatalf("--full-install: %v %q\n%s", ok, calls, out)
+	}
+}
+
+// --allow-new-flag names a flag no unit has to pass; a flag that is gone would stop a unit that does.
+func TestShipAllowsANamedNewFlagButNoLostOne(t *testing.T) {
+	f := newShipFixture(t)
+	f.write(filepath.Join(f.fix, "flags-1.1.0"), "Usage of serve:\n  -addr string\n  -node string\n  -new-thing\n", 0o644)
+	out, ok, calls := f.run(nil, f.release, "--apply", "--allow-new-flag", "--new-thing")
+	if !ok || !slices.Contains(calls, "rollout --apply --soak 30 --binary-only") || !strings.Contains(out, "not given to any node") {
+		t.Fatalf("an allowed new flag: %v %q\n%s", ok, calls, out)
+	}
+
+	f = newShipFixture(t)
+	f.write(filepath.Join(f.fix, "flags-1.1.0"), "Usage of serve:\n  -addr string\n  -new-thing\n", 0o644)
+	out, ok, calls = f.run(nil, f.release, "--apply", "--allow-new-flag", "new-thing")
+	if ok || !strings.Contains(out, "one is gone or takes another kind of value") || slices.Contains(calls, "release sign") {
+		t.Fatalf("a lost flag: %v %q\n%s", ok, calls, out)
 	}
 }

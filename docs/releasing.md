@@ -136,15 +136,15 @@ there, without building, signing, rehearsing or publishing twice.
 
 | Step | What it does |
 |---|---|
-| preflight | only reads: the commit is merged and bumps `VERSION`, `docs/release-notes-<version>.md` is in it, `scripts/compat-releases.txt` lists the previous release, the build host and every node answer, no other release lock is held, the unit is the one the nodes have |
+| preflight | only reads: the commit is merged and bumps `VERSION`, `docs/release-notes-<version>.md` is in it, `scripts/compat-releases.txt` lists the previous release, the build host and every node answer, each node's unit runs and starts the binary the rollout will replace, no other release lock is held (a stale one is passed: publish and rollout replace it), the unit is the one the nodes have; with `--full-install` also that the token here is the shared one |
 | build | `scripts/release-prepare.sh` of that commit on the build host: two byte-identical builds (`reproduce.sh`) and the mixed-version gate with lease retention off and on; the result is copied back and its hashes and records checked |
-| compare | the names of `serve`'s flags against the oldest release a node runs: a change stops the run (the units may need to change) until you pass `--full-install` |
+| compare | the names of `serve`'s flags against the oldest release a node runs: a flag gone, or taking another kind of value, stops the run until you pass `--full-install`; so does a new one (the units may need it), unless you name it with `--allow-new-flag NAME` |
 | sign | `release.sh sign`; a release already published is not signed again |
 | rehearse | `e2e-update.sh` with the previous release as the older client (run it on an Apple Silicon Mac: its tampering cases are written for that binary) |
 | github | `release.sh github`, with the commit's release notes (`--notes FILE` for others) |
 | publish | `deploy/publish-release.sh --apply` |
 | rollout | `deploy/rollout.sh --apply`: canary, soak, rollback, the release lock; binary-only unless `--full-install` |
-| verify | every node runs the release with its peers up and serves its manifest, and `aivoicebus mesh` finds nothing wrong |
+| verify | every node runs the release with its peers up and serves its manifest, and `aivoicebus mesh` finds nothing wrong (asked again with growing pauses for up to `AIVOICEBUS_VERIFY_WAIT` seconds, 60; given up at once if this machine has no local port left) |
 
 Config is two git-ignored files: `deploy/release.conf` (`BUILD_HOST=<ssh alias>`, optionally
 `CANARY=` and `SOAK=`; copy `deploy/release.conf.example`) and `deploy/nodes.conf`. The build host
@@ -152,6 +152,12 @@ needs git, docker, curl and flock. `--canary`, `--soak` and `--skip` are passed 
 skipped node is not upgraded and not checked, and then `aivoicebus mesh` does not fail the run;
 `publish-release.sh` still wants every node, so `--skip` is for a node that answers but must not be
 upgraded. The files of a run are in `~/aivoicebus-release/ship-<version>-<commit>/`.
+
+`--full-install` writes the nodes' units and token files, so it needs the shared token on this
+machine; a machine on its own machine token cannot do it. For a release whose only change for a
+node is a new `serve` flag that no unit and no `node.env` has to give, `--allow-new-flag NAME`
+(once per flag) keeps the rollout binary-only. It does not go with `--full-install`, and it covers
+no flag that is gone and no change of `deploy/aivoicebus.service`.
 
 It waives no gate and forces no token: with `AIVOICEBUS_SKIP_COMPAT`, `AIVOICEBUS_FORCE_TOKEN` or
 `AIVOICEBUS_ALLOW_QUARANTINED` set it refuses to start, and such a release is made by hand with the
@@ -166,7 +172,9 @@ key on that machine that is **not sealed** with a passphrase (`aivoicebus releas
 machine changes by getting a new key). `release sign`, `e2e-update.sh` and `release nodes` then run
 without asking, each with the warning that names `seal-key`, and `aivoicebus doctor` keeps its
 `signing key` warning. With a sealed key `ship.sh` needs a person, who types the passphrase for the
-signature and again for each of the rehearsal's four.
+signature and again for each of the rehearsal's four. The key is the one
+`AIVOICEBUS_SIGNING_KEY` names, else `~/.config/aivoicebus/release-signing.key`: `ship.sh`,
+`release.sh sign` and `e2e-update.sh` all use that one.
 
 What that trades away: every process running as that user can sign a release that every machine
 accepts, and an agent talked into it by a message is such a process. So choose it on purpose, for a
@@ -251,7 +259,8 @@ the release itself, never from what `main` or your checkout says now.
    or a node that accepted the observer token stops accepting it; a watcher that dies stops the
    rollout too. A node that fails any check is
    rolled back to `/usr/local/bin/aivoicebus.prev` and the rollout stops, so the nodes after it are
-   never touched.
+   never touched. Its unit goes back too only when this run wrote it: a canary that was already on
+   the release, and a binary-only upgrade, get the binary back and keep their unit.
 
    **Binary-only.** A full install rewrites each node's unit, `node.env` and token file from this
    machine, and refuses on a machine whose own token is a machine token (that would hand the node's
@@ -265,7 +274,7 @@ the release itself, never from what `main` or your checkout says now.
    says so at the end of its line in `deploy/nodes.conf`, any of:
    `name:alias:ip unit=NAME bin=/PATH health=IPv4:PORT`. Such a node is only ever upgraded
    binary-only, also by a full rollout, and only if its unit starts that binary; no script writes its
-   unit, settings or tokens. A node list with such a line is read by `aivoicebus release nodes` only in releases after 0.25.0.
+   unit, settings or tokens (what that means for token changes: operations.md, "Tokens"). A node list with such a line is read by `aivoicebus release nodes` only in releases after 0.25.0.
 
    By hand it is
    `AIVOICEBUS_BIN=dist/release/aivoicebus-linux-amd64 deploy/install.sh --apply build`, then

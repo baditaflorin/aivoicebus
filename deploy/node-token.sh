@@ -93,9 +93,14 @@ status() {
 # checks each answers (to the token in $CHECK_WITH) with its peer links up. Returns 1 at the
 # first node that does not.
 roll_out() {
-  local n name ip
+  local n name ip r
   for n in "${NODES[@]}"; do IFS=: read -r name _ ip <<<"$n"
-    if ! deploy/install.sh --apply --tokens-only "$name" || ! verify_node "$ip" "$CHECK_WITH"; then
+    r=0; deploy/install.sh --apply --tokens-only "$name" || r=$?
+    if [ "$r" = 3 ]; then
+      echo "node $name was left as it is (above), so it did not get the new token file; stopping here: going on could cut it off from its peers. Nodes already done keep the new file." >&2
+      return 1
+    fi
+    if [ "$r" != 0 ] || ! verify_node "$ip" "$CHECK_WITH"; then
       echo "node $name did not come back healthy with its peers connected; stopping here. Nodes already done keep the new file, the others the old one, and every node still takes what the others show it. Run this command again once $name is fixed." >&2
       return 1
     fi
