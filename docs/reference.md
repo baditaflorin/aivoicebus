@@ -719,8 +719,15 @@ From the release after 0.13.1 the nodes offer a task sent to an audience (a mach
 `host/*`, `*/tool`, a selector, `all`) to one session at a time. Each inbox read decides it: the task
 goes to the session that holds its offer, or, while nobody does, to the best of the live sessions it
 can reach, in this order: one **listening** now (a worker, a session standing by: it reads the task
-within a second), then one with a **title seen in the last 15 minutes** (a person is working in it),
-then **any seen in the last 30 minutes** (hourly and headless runs declare no title). The reader has
+within a second), then the one the person **wrote in during the last 5 minutes** (its prompt hook
+says so with the read, `prompt=1`; a hook that does not say it leaves this step out), then one with a
+**title seen in the last 15 minutes** (a person has it open), then **any seen in the last 30 minutes**
+(hourly and headless runs declare no title). Two kinds of session are left out, by the label
+`offers` they declare: a session with a job of its own (`offers=none`, set once with
+`aivoicebus decline --session "why"`, or by `AIVOICEBUS_OFFERS=none` where it is started; `--off`
+takes offers again), and a worker that runs named commands only (`offers=run`, set by the worker), which
+is offered `[run]` tasks and no other. A task sent to such a session by name reaches it as before.
+Nodes that know the label advertise `offers-label`; an older one goes on offering. The reader has
 just been seen, so this is "the next session of the best kind to read". That session holds the offer
 for **10 minutes**: it is shown the task in full with one line under it, `offered to this session alone
 until 14:40Z (first; 2 more could take it after)`, and the prompt hook shows it at the session's next

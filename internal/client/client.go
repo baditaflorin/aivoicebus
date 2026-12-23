@@ -117,6 +117,9 @@ type Client struct {
 	// Title is the session's title to declare, when the caller knows it (the session-start hook);
 	// empty means: whatever config.Title finds for the identity.
 	Title string
+	// Prompted says that the person has just written in this session, with each Inbox read: the nodes
+	// offer a task to the session the person is at first (msg.OfferTier). The prompt hook sets it.
+	Prompted bool
 	// Lane asks the nodes for the test lane on every inbox and thread read (msg.ParamLane), and keeps
 	// the test messages that come back. Only commands that mean to read tests set it (inbox --test,
 	// the worker of a session that opted in, selftest); every other read leaves test messages out even
@@ -745,6 +748,9 @@ func (c *Client) Inbox(me string, all bool) ([]msg.Message, error) {
 	}
 	if c.Lane {
 		q += "&" + msg.ParamLane + "=" + msg.LaneTest
+	}
+	if c.Prompted && !all {
+		q += "&" + msg.ParamPrompt + "=1"
 	}
 	var ms []msg.Message
 	err := c.do(c.URLs, "GET", q, nil, &ms)

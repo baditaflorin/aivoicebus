@@ -316,6 +316,9 @@ type seenInfo struct {
 	// newest of several live sessions in one repository is the successor of one that is gone. Local to
 	// this node and never gossiped, so another node may order two sessions differently. Zero: unknown.
 	since time.Time
+	// prompted is when the person last wrote in the session (NotePrompt): the one they are at is
+	// offered a task first. Gossiped, not kept over a restart: it is news for a few minutes.
+	prompted time.Time
 }
 
 // labelsAtOrAt is when the labels were declared, or the sighting for an entry from a release that
@@ -1685,7 +1688,7 @@ func (s *Store) InboxLane(me string, all bool, labels msg.Labels, lane bool) []m
 	defer s.mu.Unlock()
 	now := s.now().UTC()
 	s.sweepLocked(now)
-	s.seen[me] = seenInfo{at: now, labels: labels, labelsAt: now, title: s.seen[me].title, since: s.firstHeardLocked(me, now)} // a read that declares no title keeps the last one
+	s.seen[me] = seenInfo{at: now, labels: labels, labelsAt: now, title: s.seen[me].title, since: s.firstHeardLocked(me, now), prompted: s.seen[me].prompted} // a read that declares no title keeps the last one
 	s.pruneSeenLocked(now)
 	s.presenceDirty = true
 	s.flushPresenceLocked(now, false)
@@ -1995,7 +1998,7 @@ func (s *Store) Roster() []msg.RosterEntry {
 	byMe := map[string]msg.RosterEntry{}
 	now := s.now()
 	for k, v := range s.seen {
-		e := msg.RosterEntry{Me: k, Seen: v.at, Labels: v.labels, Title: v.title}
+		e := msg.RosterEntry{Me: k, Seen: v.at, Labels: v.labels, Title: v.title, Prompted: v.prompted}
 		e.Listening, e.Waits = s.listenLocked(k, now)
 		byMe[k] = e
 		if len(v.labels) > 0 {
@@ -2020,6 +2023,20 @@ func (s *Store) Roster() []msg.RosterEntry {
 		out = append(out, byMe[k])
 	}
 	return out
+}
+
+// NotePrompt remembers that the person has just written in session me (msg.ParamPrompt). The read
+// that says so follows at once and puts the session on the roster.
+func (s *Store) NotePrompt(me string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now().UTC()
+	cur, known := s.seen[me]
+	if !known {
+		cur.at, cur.since = now, now
+	}
+	cur.prompted = now
+	s.seen[me] = cur
 }
 
 // Empty reports whether the store holds no record at all: a node on a new disk,
@@ -2265,7 +2282,10 @@ func (s *Store) MergePresence(entries []msg.RosterEntry) int {
 		if len(e.Labels) > 0 && (len(cur.labels) == 0 || labelsAt.After(cur.labelsAtOrAt())) {
 			next.labels, next.labelsAt = e.Labels, labelsAt
 		}
-		if known && next.at.Equal(cur.at) && next.title == cur.title && next.labelsAt.Equal(cur.labelsAt) && len(next.labels) == len(cur.labels) {
+		if p := e.Prompted.UTC(); p.After(cur.prompted) && !p.After(now) {
+			next.prompted = p
+		}
+		if known && next.prompted.Equal(cur.prompted) && next.at.Equal(cur.at) && next.title == cur.title && next.labelsAt.Equal(cur.labelsAt) && len(next.labels) == len(cur.labels) {
 			continue
 		}
 		s.seen[e.Me] = next

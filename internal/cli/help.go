@@ -58,7 +58,7 @@ var helpTopics = []struct{ name, summary string }{
 	{"task", "give a machine a task: it is offered to one session there at a time until one claims it, and the person is told after 30m (--person: for the person there, never an agent)"},
 	{"ask", "ask another machine's agent and get the answer in one command: picks the session listening now (or seen last), refuses to guess between look-alikes"},
 	{"claim", "take a task for this session (the first claim wins)"},
-	{"decline", "not this session: pass a task offered to it on to the next session at once, and tell the sender why"},
+	{"decline", "not this session: pass a task offered to it on to the next session at once, and tell the sender why; decline --session: offer this session none"},
 	{"queue", "list the tasks waiting for this session's machine"},
 	{"wait", "block until a message arrives (in a thread, or from someone), for agent-to-agent conversations"},
 	{"handoff", "hand work to another agent: a task with the goal, repo, branch, commit, push state and (--diff) your changes"},
