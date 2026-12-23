@@ -22,6 +22,7 @@ import (
 	"github.com/baditaflorin/aivoicebus/internal/server"
 	"github.com/baditaflorin/aivoicebus/internal/store"
 	"github.com/baditaflorin/aivoicebus/internal/version"
+	"github.com/baditaflorin/aivoicebus/internal/view"
 )
 
 func TestShortSession(t *testing.T) {
@@ -145,7 +146,7 @@ func TestOptOutByEnvAndByFile(t *testing.T) {
 func TestCapsMessagesAndBodiesAndLeavesTheRestUnread(t *testing.T) {
 	s, _ := mesh(t)
 	for i := 1; i <= 7; i++ { // directed: broadcasts have a smaller cap of their own, see rank_test.go
-		s.Send(msg.Message{From: "other/agent", To: "air/codex", Body: fmt.Sprintf("msg-%d %s", i, strings.Repeat("x", 400))})
+		s.Send(msg.Message{From: "other/agent", To: "air/codex", Body: fmt.Sprintf("msg-%d %s", i, strings.Repeat("x", view.DirectWhole+100))})
 	}
 	got := runHook(t, "")
 	if n := strings.Count(got, "--- "); n != maxShown {
