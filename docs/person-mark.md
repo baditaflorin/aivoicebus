@@ -30,6 +30,9 @@ nowhere else.
 
 The mark travels in the body, so nodes and older clients carry it unchanged. An older reader sees an odd last line.
 
+`[FROM THE PERSON: verified by passkey, NAME]` is the weaker sister of this tag: a message written on the person's web page, where no
+dialog shows the words ([person-messages.md](person-messages.md)).
+
 ## Words that claim it without a mark
 
 Agents often write "the user approved this" or "at the owner's request". Anyone can type that. When a message says so and

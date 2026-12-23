@@ -22,7 +22,8 @@ an answer only when all of this holds against its own records:
 - neither has expired, and the nonce was never used here.
 
 A refused answer is told to the page with its reason, and the question stays open. `[person v1 ...]`, the fingerprint mark of
-`aivoicebus say`, is something else and unchanged ([person-mark.md](person-mark.md)).
+`aivoicebus say`, is something else and unchanged ([person-mark.md](person-mark.md)). The same passkey also signs messages the person writes on the page,
+one touch each ([person-messages.md](person-messages.md)).
 
 ## What it does not prove
 

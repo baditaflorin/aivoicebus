@@ -50,5 +50,6 @@ A machine with no passkey enrolled says `[PERSON MARK NOT CHECKED: ...]`: it can
 ## Setting it up
 
 The page needs its own machine token and machine key, and each machine the page's passkey: [passkey-answers.md](passkey-answers.md),
-"Setting it up". A passkey enrolled for answers is good for messages too. `answers.NewSender` is the server's part, for a dashboard to mount: it
+"Setting it up". **A passkey enrolled for answers is good for messages
+too**, also one enrolled before there were messages: `aivoicebus person passkey untrust NAME` ends both. `answers.NewSender` is the server's part, for a dashboard to mount: it
 offers the targets and an id, and posts what the browser signed. It holds no key that could sign for the person.
