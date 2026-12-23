@@ -119,6 +119,9 @@ type Client struct {
 	// Labels are declared with every inbox read, so selector messages
 	// ("@repo=x") reach this session and the roster shows what it works on.
 	Labels msg.Labels
+	// LabelsFn, when set, gives the labels to declare in place of Labels, asked again with each read: for a process that
+	// runs longer than some of what it declares (DeclareFrom sets it, with a cache).
+	LabelsFn func() msg.Labels
 	// Title is the session's title to declare, when the caller knows it (the session-start hook);
 	// empty means: whatever config.Title finds for the identity.
 	Title string
@@ -190,7 +193,7 @@ func FromEnv() (*Client, error) {
 // WithLane is a client like c that reads the test lane (see Lane): its own settings and nothing it
 // learned from the nodes, so c itself keeps reading without it.
 func (c *Client) WithLane() *Client {
-	return &Client{URLs: c.URLs, Token: c.Token, Timeout: c.Timeout, Deadline: c.Deadline, Warn: c.Warn, NoSign: c.NoSign, Key: c.Key, Labels: c.Labels,
+	return &Client{URLs: c.URLs, Token: c.Token, Timeout: c.Timeout, Deadline: c.Deadline, Warn: c.Warn, NoSign: c.NoSign, Key: c.Key, Labels: c.Labels, LabelsFn: c.LabelsFn,
 		Title: c.Title, HedgeDelay: c.HedgeDelay, WriteQuorum: c.WriteQuorum, Lane: true}
 }
 
@@ -760,7 +763,7 @@ func (c *Client) InboxStates(me string, all bool) ([]msg.Message, error) {
 	if all {
 		q += "&all=1"
 	}
-	if l := c.Labels.String(); l != "" {
+	if l := c.declared().String(); l != "" {
 		q += "&" + msg.ParamLabels + "=" + url.QueryEscape(l)
 	}
 	if t := c.titleFor(me); t != "" {
@@ -900,7 +903,7 @@ func (c *Client) InboxWait(ctx context.Context, me string, gen uint64, hasGen bo
 // node ignores it and reports every wait as listening).
 func (c *Client) InboxWaitFor(ctx context.Context, me string, scope msg.WaitScope, gen uint64, hasGen bool, wait time.Duration) ([]msg.Message, uint64, error) {
 	q := "/v1/inbox?me=" + url.QueryEscape(me)
-	if l := c.Labels.String(); l != "" {
+	if l := c.declared().String(); l != "" {
 		q += "&" + msg.ParamLabels + "=" + url.QueryEscape(l)
 	}
 	if t := c.titleFor(me); t != "" {

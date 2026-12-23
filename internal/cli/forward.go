@@ -18,6 +18,7 @@ import (
 	"github.com/baditaflorin/aivoicebus/internal/config"
 	"github.com/baditaflorin/aivoicebus/internal/forward"
 	"github.com/baditaflorin/aivoicebus/internal/identity"
+	"github.com/baditaflorin/aivoicebus/internal/msg"
 	"github.com/baditaflorin/aivoicebus/internal/outbox"
 	"github.com/baditaflorin/aivoicebus/internal/version"
 	"github.com/baditaflorin/aivoicebus/internal/view"
@@ -83,7 +84,7 @@ func forwardCmd(args []string, s Streams) error {
 		return err
 	}
 	c.Title = "aivoicebus webhook forwarder"
-	c.Labels = identity.Labels("")
+	c.DeclareFrom(func() msg.Labels { return identity.Labels("") }, identity.FactsTTL) // runs for days: see the worker
 	me := identity.Me()
 	if *dry {
 		h, err := c.Health()
