@@ -144,6 +144,7 @@ var sendTool = tool{
 		"ttl":          str("how long the message stays relevant, such as 90m, 2h, 3d"),
 		"kind":         map[string]any{"type": "string", "enum": msg.KindNames(), "description": "question: stops being delivered to other sessions once someone answers; answer needs re"},
 		"key":          str("optional: a later message with the same key to the same target from this machine replaces this one"),
+		"why":          str("with to all: why every session needs it"),
 		"supersedes":   str("optional: id of an earlier message of yours that this one replaces"),
 		"done_when":    str("optional: a condition the receiving machine checks itself; when true the message settles there: release>=X.Y.Z, has:FACT, file:~/PATH or service:LABEL"),
 		"queue":        flag("send anyway when none of the sessions a selector matches was seen in the last 30m, or the one session named was not (it waits for that session); a session named without its machine (claude.f324) is then kept for the one session of that name"),
@@ -156,7 +157,7 @@ var sendTool = tool{
 		var a struct {
 			To, Body, Re, Thread, Prio, TTL, Kind string
 			DoneWhen                              string `json:"done_when"`
-			Key, Supersedes                       string
+			Key, Supersedes, Why                  string
 			Queue                                 bool
 			OrSuccessor                           *bool `json:"or_successor"`
 			DryRun                                bool  `json:"dry_run"`
@@ -194,7 +195,7 @@ var sendTool = tool{
 			succ = *a.OrSuccessor
 		}
 		plan, err := outbox.Prepare(c, outbox.Request{To: a.To, Body: a.Body, Re: a.Re, Thread: a.Thread,
-			Prio: a.Prio, TTL: a.TTL, Kind: a.Kind, Queue: a.Queue, Authored: true, ReadWithin: outbox.ReadWithin, Successor: succ, SuccessorAsked: succ && a.OrSuccessor != nil,
+			Prio: a.Prio, TTL: a.TTL, Kind: a.Kind, Queue: a.Queue, Why: a.Why, Authored: true, ReadWithin: outbox.ReadWithin, Successor: succ, SuccessorAsked: succ && a.OrSuccessor != nil,
 			Wants: msg.Wants{DoneWhen: a.DoneWhen, Key: a.Key, Supersedes: a.Supersedes}}, &warn)
 		if err != nil {
 			return "", errors.New(strings.TrimSpace(warn.String() + "\n" + err.Error()))

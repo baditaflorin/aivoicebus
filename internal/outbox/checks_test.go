@@ -178,8 +178,12 @@ func TestStaleTargetNamesWhoIsLiveOnThatMachineSameRepoFirst(t *testing.T) {
 			t.Errorf("missing %q in:\n%s", want, text)
 		}
 	}
-	if strings.Contains(text, "air/") || strings.Contains(text, "join-reader") || strings.Contains(text, "old2") {
-		t.Errorf("only live sessions of that machine are named:\n%s", text)
+	inRepo, onHost, _ := strings.Cut(text, "live on mac14 now")
+	if strings.Contains(onHost, "air/") || strings.Contains(text, "join-reader") || strings.Contains(text, "old2") {
+		t.Errorf("only live sessions, and of that machine, are named as live there:\n%s", text)
+	}
+	if !strings.Contains(inRepo, "in repo alpha now: ") || !strings.Contains(inRepo, "air/") || !strings.Contains(inRepo, "--to @repo=alpha") {
+		t.Errorf("who works in its repository is named on any machine:\n%s", text)
 	}
 
 	// Nobody there: no ask suggestion (it would find no one), the other two ways remain.

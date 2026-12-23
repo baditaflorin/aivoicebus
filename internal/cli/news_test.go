@@ -11,7 +11,7 @@ func TestNewsShowsWhatStandsAndSendSaysHowToReplaceANote(t *testing.T) {
 	hint := "--key SUBJECT replaces your earlier note"
 	send := func(args ...string) string {
 		t.Helper()
-		code, out, e := run(t, "", append([]string{"send", "--to", "all"}, args...)...)
+		code, out, e := run(t, "", append([]string{"send", "--to", "all", "--why", "everyone waits for it"}, args...)...)
 		if code != 0 {
 			t.Fatalf("send %v: %d %s", args, code, e)
 		}

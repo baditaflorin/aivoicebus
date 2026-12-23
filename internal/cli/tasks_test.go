@@ -375,7 +375,7 @@ func TestAPrivateMessageIsSealedForItsMachine(t *testing.T) {
 	t.Setenv("AIVOICEBUS_ME", sb)
 	run(t, "", "send", "--to", boss, "--queue", "hello") // lap's key becomes known to the mesh with any signed message
 	t.Setenv("AIVOICEBUS_ME", boss)
-	if code, _, e := run(t, "", "send", "--to", "all", "--private", "x"); code != exitUsage || !strings.Contains(e, "one machine") {
+	if code, _, e := run(t, "", "send", "--to", "all", "--why", "a test", "--private", "x"); code != exitUsage || !strings.Contains(e, "one machine") {
 		t.Errorf("private to all: %d %q", code, e)
 	}
 	if code, out, e := run(t, "", "send", "--to", sb, "--private", "the staging url is http://10.0.0.5"); code != 0 {

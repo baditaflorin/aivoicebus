@@ -207,13 +207,18 @@ check on its signature; `owner get SUBJECT [--json]` shows the one a send would 
 not used and why, and where a message would go now.
 
 `aivoicebus send --dry-run ...` checks a message and prints who it would reach and what it
-would put into their contexts, without sending. `send` refuses an urgent message to five or
+would put into their contexts, without sending; it runs the same checks, so it is refused where the send would be.
+`send` refuses an urgent message to five or
 more sessions and a long body to three or more (`--force` overrides, for people; the MCP
 tools cannot force). It also refuses a message to one exact session (`host/tool.session`)
 that the nodes have not seen for 30 minutes, or never, and one to a selector none of whose
 sessions was; it resolves a session named without its machine (`claude.f324`), and warns
 when the session named has read nothing for 2 hours: see *A session that is not there*
-below. A reply (`--re ID`) goes back to whoever wrote that message, and
+below. A message to `all` needs a reason, `--why "..."`: without one it is refused, with the number of sessions
+it would reach and the repositories sessions work in now (yours first), since nearly always one of those is meant.
+The reason goes on a line of its own under the text. An `fyi` needs none (it is only counted), nor does `--force`.
+A text over 600 characters whose first line is longer than 160 is sent, with a note asking for a first line that says
+it all: that line is what a session start shows of a message to a group. A reply (`--re ID`) goes back to whoever wrote that message, and
 `--kind question` / `--kind answer` make an ask with a lifecycle: the first answer stops the
 question being handed to sessions that have not read it yet.
 
@@ -224,11 +229,12 @@ until it reads it, however long that takes, so a send to a session that has ende
 `send`, `reply --to`, `task` and the MCP `aivoicebus_send` therefore refuse when the nodes have not seen that
 session in the last 30 minutes (the limit `ping --within` and `ask --within` use; a session standing by
 in a `wait` is always live), or have never heard of it. The refusal says when it was last seen, names
-the sessions that are live on the same machine (those in the same repo first), and gives three ways on:
+who works in its repository now, on any machine, with the target that reaches them (`--to @repo=NAME`), and who is live
+on its machine (those in the same repo first), and gives three ways on:
 `ask HOST "..."` (one live session there answers), `task HOST "..."` (any session there can take it),
 or run it again with `--queue` (or `--force`, which also lifts the other guardrails) to keep it for
 that session, or with `--or-successor` to let the session that replaces it have it (see *When a session ends* below). It goes out unchanged when the target is a machine, a tool, a selector or `all`, a session
-that is live, or when `--queue`/`--force` is given. A reply whose target is taken from the message it
+that is live, or when `--queue`/`--force` is given (a note still says who works there now). A reply whose target is taken from the message it
 answers (no `--to`) is never refused: it prints a warning with the same facts and is sent, since the
 answer belongs in the thread where its asker will look. `ask` has its own `--within` and is not checked
 a second time. The check reads the roster `who` and `ping` read, so it adds no request, and a roster
