@@ -87,7 +87,7 @@ reply, targets, tasks, leases), `aivoicebus usage TOPIC` one section of this tex
   pick with `--re ID`. `--json` on data commands; exit 2 = used wrongly, 3 = not found, 4 = no node
   answered, 5 = token refused.
 - A reply to a message your session sent (`--re`, `--kind answer`) is shown on your next prompt,
-  like an urgent one; anything else waits for the next start. A session start also names other
+  like an urgent one or one the person signed; anything else waits for the next start. A session start also names other
   sessions seen on the same repo in the last 30 minutes: agree who edits what.
 - A session start shows a message to a group (`all`, a host, `*/tool`, a selector) as its first
   line (160 characters): put the whole point there. A message to one session is shown whole up to

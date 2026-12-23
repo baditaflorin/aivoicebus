@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -64,7 +65,7 @@ func runPromptEvent(args []string, stdin io.Reader, out io.Writer) {
 	}
 }
 
-// promptCheck prints any urgent message and any reply to this session to out and returns
+// promptCheck prints what the person signed for this session, any urgent message and any reply to it to out and returns
 // the acknowledgements owed for them.
 func promptCheck(args []string, stdin io.Reader, out io.Writer, deadline, every time.Duration, note *meshNote) *ackSet {
 	start := time.Now()
@@ -104,10 +105,11 @@ func promptCheck(args []string, stdin io.Reader, out io.Writer, deadline, every 
 	ms, met := wants.Split(env, ms) // a message whose condition is met here is settled, not shown
 	share := newPromptShare(in.SessionID, mode)
 	ms, before := share.split(ms) // shown while the agent worked: only the acknowledgement is owed
-	// Urgent first, as before; then a task the nodes offer to this session alone (msg/offer.go: the
+	// What the person signed first: it is their word to this session, given somewhere else, whatever its priority and the hour.
+	// Then urgent; then a task the nodes offer to this session alone (msg/offer.go: the
 	// session a person is working in is the one to ask now, not at its next start); then the replies
 	// to this session, in arrival order.
-	var urgent, offers, replies, others []msg.Message
+	var signed, urgent, offers, replies, others []msg.Message
 	quiet := quietNow()
 	var sent map[string]bool // read lazily: most prompts have no candidate
 	wasSent := func(id string) bool {
@@ -118,6 +120,8 @@ func promptCheck(args []string, stdin io.Reader, out io.Writer, deadline, every 
 	}
 	for _, m := range ms {
 		switch {
+		case m.Person != "" && !m.PersonOver && (m.To == me || m.Inherited != ""):
+			signed = append(signed, m)
 		case m.Priority() == msg.PrioUrgent:
 			urgent = append(urgent, m)
 		case m.Offer != nil && m.Priority() != msg.PrioFYI && !quiet:
@@ -135,7 +139,7 @@ func promptCheck(args []string, stdin io.Reader, out io.Writer, deadline, every 
 			others = append(others, m)
 		}
 	}
-	listed := append(append(urgent, offers...), replies...)
+	listed := slices.Concat(signed, urgent, offers, replies)
 	would := append(listed[:len(listed):len(listed)], others...) // with the messages whose moment is the person's prompt
 	if mode == config.DeliverOn {
 		listed = would
@@ -165,8 +169,8 @@ func promptCheck(args []string, stdin io.Reader, out io.Writer, deadline, every 
 	switch {
 	case mode == config.DeliverOn && len(others) > 0:
 		fmt.Fprintf(out, "[aivoicebus] %d message(s) for this session waited for your next prompt. The person's request comes first; no reply is needed unless one asks for it. Tell the user in one line.\n", len(listed))
-	case len(offers) > 0:
-		fmt.Fprintln(out, promptHeader(len(urgent), len(offers), len(replies)))
+	case len(offers) > 0 || len(signed) > 0:
+		fmt.Fprintln(out, promptHeader(len(signed), len(urgent), len(offers), len(replies)))
 	case len(replies) == 0:
 		fmt.Fprintf(out, "[aivoicebus] %d URGENT message(s) arrived while you were working. Tell the user now, then carry on with your task.\n", len(urgent))
 	case len(urgent) == 0:
@@ -182,7 +186,7 @@ func promptCheck(args []string, stdin io.Reader, out io.Writer, deadline, every 
 	acks.offered(out, shown)
 	if more := len(listed) - len(shown); more > 0 {
 		what := "urgent"
-		if len(replies) > 0 || len(offers) > 0 || len(others) > 0 {
+		if len(listed) > len(urgent) {
 			what = "unread"
 		}
 		fmt.Fprintf(out, "[aivoicebus] +%d more %s; `aivoicebus inbox` shows them when the user asks.\n", more, what)
@@ -193,19 +197,27 @@ func promptCheck(args []string, stdin io.Reader, out io.Writer, deadline, every 
 	return acks
 }
 
-// promptHeader is the prompt hook's first line when a task offered to this session is among what it
-// shows (the lines for urgent messages and replies alone are written where they are used).
-func promptHeader(urgent, offers, replies int) string {
+// promptHeader is the prompt hook's first line when a message the person signed or a task offered to this session is among
+// what it shows (the lines for urgent messages and replies alone are written where they are used).
+func promptHeader(signed, urgent, offers, replies int) string {
 	parts := []string{}
+	if signed > 0 {
+		parts = append(parts, fmt.Sprintf("%d message(s) the person signed for this session", signed))
+	}
 	if urgent > 0 {
 		parts = append(parts, fmt.Sprintf("%d URGENT message(s)", urgent))
 	}
-	parts = append(parts, fmt.Sprintf("%d task(s) offered to this session alone", offers))
+	if offers > 0 {
+		parts = append(parts, fmt.Sprintf("%d task(s) offered to this session alone", offers))
+	}
 	if replies > 0 {
 		parts = append(parts, fmt.Sprintf("%d reply message(s) to this session", replies))
 	}
 	advice := "Tell the user in one line, then carry on with your task."
-	if urgent > 0 {
+	switch {
+	case signed > 0:
+		advice = "Tell the user now; what they signed is their own word, within the limits shown under it."
+	case urgent > 0:
 		advice = "Tell the user now, then carry on with your task."
 	}
 	return "[aivoicebus] " + strings.Join(parts, " and ") + " arrived while you were working. " + advice
