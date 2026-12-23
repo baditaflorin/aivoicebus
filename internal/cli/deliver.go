@@ -3,14 +3,18 @@ package cli
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/baditaflorin/aivoicebus/internal/agentcfg"
 	"github.com/baditaflorin/aivoicebus/internal/config"
+	"github.com/baditaflorin/aivoicebus/internal/hook"
+	"github.com/baditaflorin/aivoicebus/internal/msg"
 	"github.com/baditaflorin/aivoicebus/internal/outbox"
 )
 
-const deliverUsage = "usage: aivoicebus deliver [off | shadow | on [--share PERCENT]] [--tools claude,codex]"
+const deliverUsage = "usage: aivoicebus deliver [off | shadow | on [--share PERCENT]] [--tools claude,codex]\n       aivoicebus deliver report [--since 7d] [--json]"
 
 // deliverCmd shows or sets whether messages reach a session while it works (internal/hook, moment.go and
 // deliver.go): the one setting, and the hooks it needs. off removes both.
@@ -22,8 +26,13 @@ func deliverCmd(args []string, s Streams) error {
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		mode, args = strings.ToLower(args[0]), args[1:]
 	}
+	since := fs.String("since", "7d", "with report: how far back")
+	asJSON := fs.Bool("json", false, "with report: print it as JSON")
 	if err := parseFlags(fs, args, s); err != nil {
 		return err
+	}
+	if mode == "report" && fs.NArg() == 0 {
+		return deliverReport(*since, *asJSON, s)
 	}
 	if fs.NArg() > 0 {
 		return outbox.Usagef("%s", deliverUsage)
@@ -70,6 +79,42 @@ func deliverCmd(args []string, s Streams) error {
 	}
 	printDeliver(s, home)
 	return nil
+}
+
+// deliverReport prints the canary's numbers beside their targets, with the installed hook timed as it runs now.
+func deliverReport(since string, asJSON bool, s Streams) error {
+	d, err := msg.ParseSpan(since)
+	if err != nil {
+		return outbox.Usagef("deliver report --since: %v", err)
+	}
+	r := hook.ReadCanary(time.Now().Add(-d))
+	if r.AnySession != "" && config.LoadDeliver().Mode != config.DeliverOff && hook.WatcherRuns(3*time.Second) {
+		timeDeliverHook(&r)
+	}
+	if asJSON {
+		return writeJSON(s.Out, r)
+	}
+	r.Print(s.Out)
+	return nil
+}
+
+// timeDeliverHook runs the hook after a tool call as Claude Code does, for a session with nothing waiting, in
+// turns with a shell that does nothing.
+func timeDeliverHook(r *hook.Canary) {
+	var hooks, shells []float64
+	run := func(command string) float64 {
+		cmd := exec.Command("/bin/sh", "-c", command)
+		cmd.Dir, cmd.Env = "/", append(os.Environ(), "CLAUDE_CODE_SESSION_ID="+r.AnySession, "AIVOICEBUS_OFF=")
+		start := time.Now()
+		_ = cmd.Run()
+		return float64(time.Since(start).Microseconds()) / 1000
+	}
+	for range 100 {
+		hooks = append(hooks, run(agentcfg.DeliverHookCommand("claude", false)))
+		shells = append(shells, run(":"))
+	}
+	r.HookP95, r.ShellP95 = hook.Percentile(hooks, 95), hook.Percentile(shells, 95)
+	r.HookAdds = hook.Percentile(hooks, 50) - hook.Percentile(shells, 50)
 }
 
 func printDeliver(s Streams, home string) {
