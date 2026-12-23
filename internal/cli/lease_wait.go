@@ -111,6 +111,7 @@ func (w *waiter) wait() (msg.Message, error) {
 	if err != nil {
 		return msg.Message{}, err
 	}
+	warnAlike(w.key, msg.AlikeLeases(live, w.key, w.me), w.s)
 	for _, p := range msg.Line(live, w.key) { // a wait cut short and asked for again keeps its place
 		if w.keep && p.By == w.me {
 			w.place, w.since, w.tickets = p.ID, p.Since, slices.Clone(p.Tickets)

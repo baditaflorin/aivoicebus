@@ -1244,6 +1244,11 @@ waiter that is killed outright loses its place within 6 minutes, and a free key 
 later waiter gives those before it 20 seconds. A place is a lease on the key `waiting:KEY`, which every node
 since 0.6.0 holds, and which an older client lists like any other lease; it may also take the key without looking at the line.
 
+**One key for one thing.** A lease guards what its key says, so `import-users` and `load:prod/db/import-users` are
+two leases. `lease take`, `wait` and `run` say so when another session holds a key that looks like the one given:
+the same words with other separators, or all the words of one inside the other. It is a warning on stderr and
+nothing is refused; words that only say what is done or where (`deploy`, `prod`, `merge`...) do not count.
+
 `lease list 'load:prod/*'` shows only the keys that match: `*` stands for any run of characters (a
 `/` or `:` too, so `load:*` reaches `load:prod/scan`) and `?` for one; several globs add up.
 
