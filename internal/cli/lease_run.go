@@ -132,6 +132,7 @@ func leaseRun(c *client.Client, noNode error, me string, args []string, s Stream
 		if holder = st.holder; holder != nil {
 			break
 		}
+		warnAlike(key, st.alike, s)
 		if first := lineFirst(key, me, st.line); first != "" {
 			if !overriding {
 				fmt.Fprintf(s.Err, "error: %s; %s did not run: run it again with `--wait` to get in line, or with `--override-hold \"who agreed and why\"` (audited)\n", view.Sanitise(first), argv[0])

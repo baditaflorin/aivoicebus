@@ -100,6 +100,9 @@ func leaseCmd(args []string, s Streams) error {
 		if st.holder != nil && st.holder.By != me {
 			return fmt.Errorf("%s", leaseLine(*st.holder, me)) // nextstep: leaseLine says when it frees up
 		}
+		if st.holder == nil { // not again at each extension
+			warnAlike(key, st.alike, s)
+		}
 		if why := lineFirst(key, me, st.line); why != "" && st.holder == nil {
 			return fmt.Errorf("%s: `aivoicebus lease wait %s` gets in line and returns when it is yours", why, key)
 		}

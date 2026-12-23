@@ -37,6 +37,20 @@ type keyState struct {
 	latest string      // the id of the holder's latest live claim on it, which its renewal names
 	mine   string      // the claim by which most nodes say me holds it, if they do
 	line   []msg.Place // who waits for it
+	alike  []msg.Lease // held by others under keys that look like this one
+}
+
+// warnAlike says that key looks like another spelling of one that somebody holds. It only warns: two
+// keys are two leases, and whether they are one thing is for the session to say.
+func warnAlike(key string, alike []msg.Lease, s Streams) {
+	for i, l := range alike {
+		if i == 2 {
+			fmt.Fprintf(s.Err, "  and %d more: aivoicebus lease list\n", len(alike)-i)
+			return
+		}
+		fmt.Fprintf(s.Err, "[aivoicebus] warning: %s looks like %s, which %s holds until %s. If it is the same thing, use that key: aivoicebus lease wait %s\n",
+			key, l.Key, view.Name(l.By, msg.MaxIdentity), view.When(l.Until, time.Now()), l.Key)
+	}
 }
 
 // lookAtKey asks the nodes who holds key and who is first in line for it. While they differ, something is
@@ -74,6 +88,7 @@ func lookAtKey(c *client.Client, me, key string, agree time.Duration) (keyState,
 			st.mine = winnerOf(views, len(c.URLs), key, me)
 		}
 		st.split = held > 0 && held < len(views)
+		st.alike = msg.AlikeLeases(slices.Concat(views...), key, me)
 		if held == len(views) || held == 0 && len(firsts) == 1 || !time.Now().Before(end) {
 			return st, nil
 		}
