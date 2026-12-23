@@ -615,14 +615,31 @@ func (c *Client) send(m msg.Message) (msg.Message, error) {
 //
 // A retraction that took (not a dry run) makes the retracted sound, if the person asked for sounds.
 func (c *Client) Retract(id, by string, leak, dryRun bool) (msg.RetractResult, error) {
-	res, err := c.retract(id, by, leak, dryRun)
+	want := c.writeQuorum()
+	if dryRun {
+		want = 1 // nothing is written, so there is nothing to make durable
+	}
+	res, err := c.retract(id, by, leak, dryRun, want)
 	if err == nil && !dryRun {
 		soundRetracted(by)
 	}
 	return res, err
 }
 
-func (c *Client) retract(id, by string, leak, dryRun bool) (msg.RetractResult, error) {
+// Release gives up a lease that by holds, or a place in its line: a retraction of it, written to one
+// node like a read receipt (see AckVia). Until the others have pulled it they count the key as held, so
+// a hand-over can take a few seconds more and never has two holders; if the node is lost before that,
+// the lease runs out by itself.
+func (c *Client) Release(id, by string) error {
+	_, err := c.retract(id, by, false, false, 1)
+	if err == nil {
+		soundRetracted(by)
+	}
+	return err
+}
+
+// retract is Retract, written to want nodes.
+func (c *Client) retract(id, by string, leak, dryRun bool, want int) (msg.RetractResult, error) {
 	req := msg.RetractRequest{ID: id, By: by, Leak: leak, DryRun: dryRun}
 	var oldNode, unknown bool
 	var unknownText string
@@ -639,10 +656,6 @@ func (c *Client) retract(id, by string, leak, dryRun bool) (msg.RetractResult, e
 			return false
 		}
 		return true
-	}
-	want := c.writeQuorum()
-	if dryRun {
-		want = 1 // nothing is written, so there is nothing to make durable
 	}
 	for try := 0; ; try++ {
 		oldNode, unknown = false, false
@@ -940,9 +953,17 @@ func (c *Client) titleFor(me string) string {
 func (c *Client) Ack(id, by string) error { return c.AckVia(id, by, "", 0) }
 
 // AckVia is Ack with a delivery receipt: how the message reached `by` (one of
-// msg.Via*) and how many characters it put into by's context.
+// msg.Via*) and how many characters it put into by's context. A receipt goes to one node (the next
+// one when that is down or slow) and reaches the others when they pull: each node a client writes to
+// keeps a record of its own, so two made half of all receipts copies. If the one node is lost within
+// the seconds before a peer has it, the message is shown once more. An ack that says something else
+// (Ack: a settled line, an answered request) still goes to two.
 func (c *Client) AckVia(id, by, via string, chars int) error {
-	return c.quorum("/v1/ack", msg.AckRequest{ID: id, By: by, Via: via, Chars: chars}, nil)
+	want := c.writeQuorum()
+	if via != "" && msg.ValidID(id) {
+		want = 1
+	}
+	return c.quorumWith("/v1/ack", msg.AckRequest{ID: id, By: by, Via: via, Chars: chars}, nil, want, nil)
 }
 
 // Thread returns every message in the thread message id belongs to.

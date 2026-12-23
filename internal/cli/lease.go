@@ -145,7 +145,7 @@ func leaseCmd(args []string, s Streams) error {
 					continue
 				}
 				for _, id := range p.Tickets {
-					if _, err := c.Retract(id, me, false, false); err != nil {
+					if err := c.Release(id, me); err != nil {
 						return err
 					}
 				}
@@ -253,7 +253,7 @@ func releaseLeases(c *client.Client, live []msg.Lease, me, key string) (int, err
 	n := 0
 	for _, l := range live {
 		if l.Key == key && l.By == me {
-			if _, err := c.Retract(l.ID, me, false, false); err != nil {
+			if err := c.Release(l.ID, me); err != nil {
 				return n, err
 			}
 			n++

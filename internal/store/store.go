@@ -1431,7 +1431,20 @@ func (s *Store) AckWith(a msg.Ack) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	a.At = s.now().UTC()
+	if s.receiptHeldLocked(a) {
+		return nil
+	}
 	return s.commitLocked(msg.Record{Ack: &a})
+}
+
+// receiptHeldLocked reports whether read receipt a would add nothing to the one held: the same reader
+// read the same message before, and in full unless a only counts it too. Such a receipt is not written.
+func (s *Store) receiptHeldLocked(a msg.Ack) bool {
+	if a.Via == "" || !msg.ValidID(a.ID) {
+		return false
+	}
+	cur, held := s.ackAt[a.ID][a.By]
+	return held && !cur.At.After(a.At) && (cur.Via != msg.ViaHookCount || a.Via == msg.ViaHookCount)
 }
 
 // ErrReservedID is what Send says of a message whose chosen id is one a retraction notice has: such
