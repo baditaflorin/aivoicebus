@@ -134,6 +134,10 @@ func TestAWokenSessionThatIsNeverHeardOfAgain(t *testing.T) {
 	if it := l.r.s.Items[q.ID]; it.State != person.Refused || it.Why == "" {
 		t.Fatal(it.State)
 	}
+	take(listener, person.WireOutcome, person.Outcome{ID: q.ID, State: person.Closed})
+	if it := l.r.s.Items[q.ID]; it.State != person.Refused || it.Done.IsZero() {
+		t.Fatal("over, and the page still says why:", it.State, it.Done)
+	}
 	other := endedQuestion(t, "s2")
 	other.Machine = "mini"
 	take(listener, person.WireEnded, person.Ended{Question: other})

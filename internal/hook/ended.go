@@ -515,7 +515,9 @@ func (l *listener) look(session string, now time.Time) string {
 		if !l.outcome(e.Q.ID, o) {
 			return e.Q.ID // told at the next look
 		}
-		delete(l.told, e.Q.ID)
+		if o.State == person.Delivered {
+			delete(l.told, e.Q.ID) // after a refusal the page is told too that the question is closed
+		}
 		return drop()
 	}
 	if !agentRuns(e.Agent) {
@@ -571,9 +573,12 @@ func (l *listener) answer(m msg.Message, open map[string]string, now time.Time) 
 		return
 	}
 	e := loadEnded(open[a.Question])
-	if open[a.Question] == "" || e == nil || e.Q.ID != a.Question || len(e.Answers) > 0 || !e.Rung.IsZero() || e.wentOn() {
-		l.outcome(a.Question, person.Outcome{State: person.Refused, Why: "the session went on without it"})
+	if open[a.Question] == "" || e == nil || e.Q.ID != a.Question || e.wentOn() {
+		l.outcome(a.Question, person.Outcome{State: person.Closed})
 		return
+	}
+	if len(e.Answers) > 0 || !e.Rung.IsZero() {
+		return // the first one counts
 	}
 	got, name, err := takeAnswer(m.Body, e.Q)
 	if err == nil {

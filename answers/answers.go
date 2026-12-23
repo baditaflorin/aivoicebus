@@ -279,6 +279,10 @@ func (r *Relay) take(m msg.Message, now time.Time) []parcel {
 		}
 		if o.ID != "" {
 			if it := r.s.Items[o.ID]; it != nil && it.Idle && it.From == m.From && it.Done.IsZero() {
+				if o.State == person.Closed && it.State == person.Refused {
+					it.Done = now // keep why
+					return nil
+				}
 				it.State, it.Why = o.State, o.Why
 				switch o.State {
 				case person.Delivered, person.Closed:
