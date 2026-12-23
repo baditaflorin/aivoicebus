@@ -111,7 +111,7 @@ func personPasskey(args []string, s Streams) error {
 		return err
 	}
 	fp := formatFP(k.ID)
-	fmt.Fprintf(s.Out, "enrol passkey %s\nfrom page     %s\nfingerprint   %s\nFrom now on one touch of it on that page lets the page answer the questions of your sessions here for up to 20 minutes,\nand one touch there signs one message that your sessions here read as yours.\nIts dialog shows neither the answers nor the message, so this trusts the page to send what you chose.\n", k.Name, k.Origin, fp)
+	fmt.Fprintf(s.Out, "enrol passkey %s\nfrom page     %s\nfingerprint   %s\nFrom now on one touch of it on that page lets the page answer the questions of your sessions here for up to 20 minutes,\nand one touch there signs one message that your sessions here read as yours.\nIts dialog does not show those answers or that message, so this trusts the page to send what you chose.\n", k.Name, k.Origin, fp)
 	got, err := askLine(s, "Type the fingerprint the page shows: ")
 	switch {
 	case errors.Is(err, errNoTerminal):
