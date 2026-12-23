@@ -125,7 +125,7 @@ func TestAnAnswerFromThePageAnswersTheQuestion(t *testing.T) {
 	if h := got.H; h.Event != "PreToolUse" || h.Decision != "allow" || h.Input.Answers["Blue or green?"] != "Green" || string(h.Input.Questions) != colours {
 		t.Fatal(out)
 	}
-	if !strings.Contains(got.H.Context, "not given in this app") || !strings.Contains(got.H.Context, "no approval to delete") || !strings.Contains(got.H.Context, "may approve a merge or a deploy") {
+	if !strings.Contains(got.H.Context, "not given in this app") || !strings.Contains(got.H.Context, "no approval to delete, overwrite or replace data") || !strings.Contains(got.H.Context, "may approve a merge, a deploy or a load of data") {
 		t.Fatal("the session must be told where the answer came from:", got.H.Context)
 	}
 	if o := l.outcome(t); o.State != person.Delivered {
