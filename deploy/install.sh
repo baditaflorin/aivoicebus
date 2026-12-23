@@ -189,9 +189,6 @@ peers_for() { # all nodes except $1
   done; echo "${out#,}"
 }
 
-# Before anything is built or written, a dry run too: would this run lock a machine out?
-if [ "$PEERS_ONLY" = 0 ] || [ "$TOKENS_ONLY" = 1 ]; then check_keeps || exit 1; fi
-
 BIN=""
 if [ "$TOKENS_ONLY" = 1 ]; then
   echo "tokens-only: token files and the service are refreshed; binary, unit, observer setup and rollback copy are left alone"
@@ -217,6 +214,8 @@ if [ "$APPLY" = 1 ]; then
     if ssh_ok "$alias"; then retention_config "$alias" >/dev/null; fi
   done
 fi
+# Still before any node is written, and in a dry run too: would this run lock a machine out?
+if [ "$PEERS_ONLY" = 0 ] || [ "$TOKENS_ONLY" = 1 ]; then check_keeps || exit 1; fi
 
 SKIPPED=()
 FOREIGN=()
