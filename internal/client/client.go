@@ -847,8 +847,8 @@ func Check(ms []msg.Message) {
 		m.Person, m.PersonBad, m.PersonBy, m.PersonOver, m.PersonUnchecked = "", "", "", false, false
 		if v := person.Judge(*m); v.Marked {
 			m.Body, m.Person, m.PersonBad, m.PersonBy, m.PersonOver, m.PersonUnchecked = v.Text, v.Name, v.Bad, v.By, v.Over, v.Unchecked
-			if m.Person != "" { // no mark covers the title: it may not speak next to the person's tag
-				m.FromTitle = ""
+			if m.Person != "" { // no mark covers the title and the model: neither may speak next to the person's tag
+				m.FromTitle, m.FromModel = "", ""
 			}
 		}
 	}
