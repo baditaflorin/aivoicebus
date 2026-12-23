@@ -125,14 +125,11 @@ func wantsMet(ms []msg.Message) []msg.Message {
 	return left
 }
 
-// heldNeeds are the messages and shared files kept from agents on this machine that the person has
-// not released, as items.
+// heldNeeds are the messages and shared files kept from agents on this machine that wait for the
+// person, as items.
 func heldNeeds(host string, o needs.Options) []needs.Item {
 	var hs []needs.HeldRecord
-	for _, h := range config.ReadHeld() {
-		if config.Released(h.ID) {
-			continue
-		}
+	for _, h := range config.HeldWaiting() {
 		hs = append(hs, needs.HeldRecord{ID: h.ID, Reason: h.Reason, At: h.At, Share: h.Kind == "share", Thread: h.Thread})
 	}
 	return needs.FromHeld(host, hs, o)

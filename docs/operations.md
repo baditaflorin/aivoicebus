@@ -402,6 +402,22 @@ would claim a token is gone while it still works), and checks the token it is ab
 really is the shared one: a machine token, or a stale file on another admin's machine, is
 refused. Each node must come back with its peer links up before the next is touched.
 
+A node's token file is written from what the machine you run the script on keeps. If two
+admins deploy, one of them can be behind: a token was made or replaced on the other machine.
+Before it writes any token file (and in a dry run), `install.sh` asks every node whether it holds
+a machine token that would be dropped or replaced, and if one does it names it and changes
+nothing:
+
+    n1: laptop-b (missing)      no file for laptop-b in machine-tokens/ here
+    n1: laptop-a (different)    the file here is not the token the node holds
+
+Copy the current file from the machine that made it, safely (it is a secret). To drop or replace
+a token on purpose, name it: `AIVOICEBUS_DROP_TOKENS="laptop-b" deploy/install.sh --apply
+--tokens-only`. `AIVOICEBUS_FORCE_TOKEN` does not do that. `machine-token.sh revoke` already allows
+the name it revokes. To ask only, without changing anything: `deploy/install.sh --tokens-only`.
+What this does not catch: a token revoked on one machine and still kept on another is added back
+by the other's next run; delete the file there when you revoke.
+
 - **Shared**: unrestricted. Its holder can send, acknowledge and retract as any machine, read any
   inbox and take the whole log, so it is the one to get rid of ("Retiring the shared token").
   Until then, rotate it without a flag day:

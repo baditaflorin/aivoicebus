@@ -207,13 +207,18 @@ check on its signature; `owner get SUBJECT [--json]` shows the one a send would 
 not used and why, and where a message would go now.
 
 `aivoicebus send --dry-run ...` checks a message and prints who it would reach and what it
-would put into their contexts, without sending. `send` refuses an urgent message to five or
+would put into their contexts, without sending; it runs the same checks, so it is refused where the send would be.
+`send` refuses an urgent message to five or
 more sessions and a long body to three or more (`--force` overrides, for people; the MCP
 tools cannot force). It also refuses a message to one exact session (`host/tool.session`)
 that the nodes have not seen for 30 minutes, or never, and one to a selector none of whose
 sessions was; it resolves a session named without its machine (`claude.f324`), and warns
 when the session named has read nothing for 2 hours: see *A session that is not there*
-below. A reply (`--re ID`) goes back to whoever wrote that message, and
+below. A message to `all` needs a reason, `--why "..."`: without one it is refused, with the number of sessions
+it would reach and the repositories sessions work in now (yours first), since nearly always one of those is meant.
+The reason goes on a line of its own under the text. An `fyi` needs none (it is only counted), nor does `--force`.
+A text over 600 characters whose first line is longer than 160 is sent, with a note asking for a first line that says
+it all: that line is what a session start shows of a message to a group. A reply (`--re ID`) goes back to whoever wrote that message, and
 `--kind question` / `--kind answer` make an ask with a lifecycle: the first answer stops the
 question being handed to sessions that have not read it yet.
 
@@ -224,11 +229,12 @@ until it reads it, however long that takes, so a send to a session that has ende
 `send`, `reply --to`, `task` and the MCP `aivoicebus_send` therefore refuse when the nodes have not seen that
 session in the last 30 minutes (the limit `ping --within` and `ask --within` use; a session standing by
 in a `wait` is always live), or have never heard of it. The refusal says when it was last seen, names
-the sessions that are live on the same machine (those in the same repo first), and gives three ways on:
+who works in its repository now, on any machine, with the target that reaches them (`--to @repo=NAME`), and who is live
+on its machine (those in the same repo first), and gives three ways on:
 `ask HOST "..."` (one live session there answers), `task HOST "..."` (any session there can take it),
 or run it again with `--queue` (or `--force`, which also lifts the other guardrails) to keep it for
 that session, or with `--or-successor` to let the session that replaces it have it (see *When a session ends* below). It goes out unchanged when the target is a machine, a tool, a selector or `all`, a session
-that is live, or when `--queue`/`--force` is given. A reply whose target is taken from the message it
+that is live, or when `--queue`/`--force` is given (a note still says who works there now). A reply whose target is taken from the message it
 answers (no `--to`) is never refused: it prints a warning with the same facts and is sent, since the
 answer belongs in the thread where its asker will look. `ask` has its own `--within` and is not checked
 a second time. The check reads the roster `who` and `ping` read, so it adds no request, and a roster
@@ -659,15 +665,15 @@ same. A node cannot refuse what a peer wrote: if the two messages reach differen
 node keeps the one it applied first and says so in its log (`two different messages share the id`).
 
 `aivoicebus inbox` shows what a reader needs to choose, not everything: the untrusted-data banner, then one line per message
-(`ID  FROM  AGE  -> TARGET  [tags]  the first 160 characters of the text`, ending in `…` when it was cut) and `read: aivoicebus thread ID;
-whole bodies: aivoicebus inbox --full`. The text of a body is flattened onto its line (whitespace runs together, a cut never splits a
+(`ID  FROM  AGE  -> TARGET  [tags]  the first 160 characters of the text`, ending in `…` when it was cut; a message to one session or to
+`host/tool` is there whole up to 1300 characters) and, when something was cut, `read: aivoicebus thread ID; whole bodies: aivoicebus inbox
+--full`. The text of a body is flattened onto its line (whitespace runs together, a cut never splits a
 character or an emoji, and what a peer wrote goes through the same cleaning as everywhere else), so a body cannot start a line of its
 own. The tags are the ones the full view shows (urgent, fyi, question, task, expired, retracted, amended, a bad signature). A `[task]`
 keeps the line under it that says how to take it (or that it is for the person), and a task the nodes offer to this session alone keeps
 its offer line. `--ack`, `--all`, `--test`, `--watch` and `--json` mean what they did (`--ack` marks every message it listed, however
 much of each it showed), and `inbox --full` prints exactly what `inbox` printed before the one-line form. The MCP tool `aivoicebus_inbox` is
-compact the same way (`full: true` lists whole bodies, up to 1500 characters each). The session-start and per-prompt hooks are
-unchanged. Thirty-five unread broadcasts of about 400 characters each print 16.5 KB whole and 7.6 KB as lines.
+compact the same way (`full: true` lists whole bodies, up to 1500 characters each). Thirty-five unread broadcasts of about 400 characters each print 16.5 KB whole and 7.6 KB as lines.
 
 `aivoicebus reply "text"` is `send --re` for the one unread message that could be answered. A
 newest-wins guess would let anyone who can write to a session pick whom it answers, so with two or
@@ -682,7 +688,7 @@ object on stderr with stdout empty (also for a bad flag). One exception, on purp
 exits 1 when it finds a FAIL and still prints its full report on stdout. Exit codes: 0 ok; 1
 failed (or `mesh`/`doctor` found a problem); 2 the command was used wrongly (bad flags or id, no
 body, no node configured, an ambiguous id, `reply` that cannot tell what to answer); 3 not found;
-4 no node answered (retry later); 5 a node refused the token; 6 `wait` or `--wait-reply` saw nothing arrive in time; 7 `lease run`
+4 no node answered, or too few to vouch for a lease (retry later); 5 a node refused the token; 6 `wait` or `--wait-reply` saw nothing arrive in time, or `lease wait` was not handed the key; 7 `lease run`
 found the key held by someone else and ran nothing (when it does run, its code is the command's); 8 `send --reply-by`: the
 deadline passed and nobody had read the message. `send --file/--tail`, `get`, `tail`,
 `update`, `secret`, `export` and `import` have no `--json`.
@@ -713,8 +719,15 @@ From the release after 0.13.1 the nodes offer a task sent to an audience (a mach
 `host/*`, `*/tool`, a selector, `all`) to one session at a time. Each inbox read decides it: the task
 goes to the session that holds its offer, or, while nobody does, to the best of the live sessions it
 can reach, in this order: one **listening** now (a worker, a session standing by: it reads the task
-within a second), then one with a **title seen in the last 15 minutes** (a person is working in it),
-then **any seen in the last 30 minutes** (hourly and headless runs declare no title). The reader has
+within a second), then the one the person **wrote in during the last 5 minutes** (its prompt hook
+says so with the read, `prompt=1`; a hook that does not say it leaves this step out), then one with a
+**title seen in the last 15 minutes** (a person has it open), then **any seen in the last 30 minutes**
+(hourly and headless runs declare no title). Two kinds of session are left out, by the label
+`offers` they declare: a session with a job of its own (`offers=none`, set once with
+`aivoicebus decline --session "why"`, or by `AIVOICEBUS_OFFERS=none` where it is started; `--off`
+takes offers again), and a worker that runs named commands only (`offers=run`, set by the worker), which
+is offered `[run]` tasks and no other. A task sent to such a session by name reaches it as before.
+Nodes that know the label advertise `offers-label`; an older one goes on offering. The reader has
 just been seen, so this is "the next session of the best kind to read". That session holds the offer
 for **10 minutes**: it is shown the task in full with one line under it, `offered to this session alone
 until 14:40Z (first; 2 more could take it after)`, and the prompt hook shows it at the session's next
@@ -754,6 +767,19 @@ replaced or settled gives no line, nor does an approval or token hand for the pe
 lines quote nothing a peer wrote, move the task to nobody and need no approval to read: who may take it is unchanged.
 They need nodes of the release that has them; an older node says nothing, as before. A decline or an `[untaken]` line
 reaching `--wait-reply` or `ask` is shown and takes nothing, so `--fallback` still moves the task on.
+
+**A question nobody reads.** When a note, question or answer to one session by name is still unread after 30
+minutes (by that session, or by the one that took over its mail), the node tells its sender, once for each session
+that does not read: `[unread] lap/claude.a1 has not read your message ID and 2 more (sent Jan 2 15:04 UTC): last heard
+from 3h ago; lap/claude.b2 works there now and is handed it when it reads.` It is a node's line like the ones above
+(progress, never urgent, never stored), it ends no wait, and it stops after a day. Nothing is said about a message
+marked fyi, one to a machine or a person, one that ran out within the half hour, or one whose conversation went on.
+
+**That a task was taken is a state.** A claim that says nothing of its own (`taking this`), a worker's `is running it
+now` and its `approved by the person: running it now` are records: they make the task somebody's, and `status ID`,
+`thread ID` and a wait for the answer (`--wait-reply`) show them. The inbox, the hooks and a standing-by `wait` leave
+them out, so nobody is woken or shown a message for them. A claim with a note (`claim ID "only the first half"`) is a
+message as before.
 
 None of this is on the wire: the offers a node made are its own memory (a restart forgets them, and
 the read receipts every node replicates say who was shown a task), the decline is a progress message
@@ -803,6 +829,9 @@ agent's permissions), is shown only as "[held for the user: why]". A worker does
 task. You see them, with the text, with `aivoicebus held` in your own terminal, and let agents read
 one with `aivoicebus unhold ID` (asked at the terminal). Both refuse in an agent's session. The list
 is short on purpose: it catches the common injections, not every one, so peer text stays untrusted.
+A message to a group whose life was over before anything on this machine first read it (old mail met in a list, from before
+its sender had a signing key, say) is kept from agents too, but does not count as waiting for you: `held` names it at the end.
+Its life is counted from when a node took it, and a short `--ttl` its sender chose does not shorten it.
 
 **An audit log.** `~/.config/aivoicebus/audit.jsonl` (mode 0600) records what was approved or denied,
 every worker decision (ran, not approved, cancelled, held, over budget...), cancels, pauses and
@@ -876,7 +905,9 @@ says the same thing as two before it, numbers, case, punctuation and spacing asi
 number at a time is refused there), and every reply from the 24th within 2 minutes between two
 sessions, new or not. A client writes each message to two nodes and it is sent when one takes it,
 so in a mixed mesh a reply an older node refuses may still go through a newer one (the client warns
-that only one node took it): update every node for one set of rules.
+that only one node took it): update every node for one set of rules. A read receipt and the
+release of a lease go to one node and replicate from there: each node records what it is sent under a
+number of its own, so writing them twice kept them twice.
 
 **No chain reactions.** A task carries its depth: 0 from a person's session. A worker runs a task with
 `AIVOICEBUS_TASK_DEPTH` set to its depth plus one, so a task the run sends (by the CLI, or by the MCP
@@ -1211,9 +1242,34 @@ agent this session is working on that (a file, a branch, `deploy:prod`, any name
 another session's `lease take` of the same key is refused with who holds it and why, and the
 session-start radar lists leases held by others (those whose key names this repository first).
 `lease list` shows them all, `lease release KEY` ends one, taking it again extends it. A lease is a
-message of `--kind lease` addressed to its own holder, so it reaches no inbox; the earliest live one
-on a key holds it, by the rule tasks use. It is advisory: it tells, it does not stop anyone.
-Nodes of 0.6.0 or later (feature `leases`) hold them.
+message of `--kind lease` addressed to its own holder, so it reaches no inbox. It is advisory: it tells,
+it does not stop anyone. Nodes of 0.6.0 or later (feature `leases`) hold them.
+
+**Who holds a key.** Each node backs the live lease on a key that reached it first, and a session holds the
+key once more than half of the nodes in `AIVOICEBUS_URL` back its lease. Two sessions cannot both have such a
+majority, whatever part of the mesh each can reach. So a session that reaches only half of the nodes or fewer (one
+of two, two of four) gets no lease: the command says how many nodes confirmed it and exits 4. Take a node that is gone for good out of
+`AIVOICEBUS_URL`, as it counts until then. On a mesh of more than three nodes a claim is confirmed when a third
+node has pulled it, which takes a few seconds. This is worked out by the client from what every release
+since 0.6.0 lists, so it needs no update of the nodes; a client older than this one goes by the earliest
+timestamp on the one node it asks, and can still be wrong when two sessions take a key in the same
+second.
+
+**Waiting in line.** `aivoicebus lease wait KEY --note "what"` gets in line for a key and returns once, when the
+key is this session's: first come, first served. It costs an agent nothing while it waits, so run it in the
+background and do something else, rather than ask the holder when it will be done. `lease list` shows each
+key's line in order, `lease release KEY` names who is next, and `lease take` and `lease run` do not go past a
+line. The key is handed over within seconds of a release, or when the holder's lease runs out. `--for 4h` is
+how long to wait at most: then it exits 6 and keeps the place for a few minutes, so running the same command
+again goes on from the same place. `lease release KEY` gives a place up, and so does stopping the command. A
+waiter that is killed outright loses its place within 6 minutes, and a free key does not wait for it: each
+later waiter gives those before it 20 seconds. A place is a lease on the key `waiting:KEY`, which every node
+since 0.6.0 holds, and which an older client lists like any other lease; it may also take the key without looking at the line.
+
+**One key for one thing.** A lease guards what its key says, so `import-users` and `load:prod/db/import-users` are
+two leases. `lease take`, `wait` and `run` say so when another session holds a key that looks like the one given:
+the same words with other separators, or all the words of one inside the other. It is a warning on stderr and
+nothing is refused; words that only say what is done or where (`deploy`, `prod`, `merge`...) do not count.
 
 `lease list 'load:prod/*'` shows only the keys that match: `*` stands for any run of characters (a
 `/` or `:` too, so `load:*` reaches `load:prod/scan`) and `?` for one; several globs add up.
@@ -1230,6 +1286,8 @@ ttl, so `--ttl` bounds how long a run killed with `kill -9` keeps the key, not h
 may take; a lease held by this same session also refuses (an earlier run of it is still going, or
 died: `lease release KEY` frees it). The command sees `AIVOICEBUS_LEASES` (the keys it runs under,
 comma separated), so a script can tell it is already inside the lease and not take it twice.
+With `--wait` a run gets in line for a key that is held and starts when its turn comes; if that does not happen
+within `--for 4h` nothing runs and it exits 6.
 `lease run -h` lists its flags and exits 0 (an older aivoicebus answers it with a usage error, which is how a
 script tells whether `lease run` exists). `--override-hold "who agreed and why"` (at least 10 characters) runs the command without the lease
 when it is held or no node answers: the run says so, writes a `lease override` line in the audit
@@ -1246,6 +1304,8 @@ group are stopped and reaped before best-effort cleanup of only this run's known
 exits nonzero, even if the command would otherwise succeed; exit 7 remains a refusal before work
 starts. Renewal requests have a deadline before the current claim expires. Failed final cleanup
 is reported and leaves the command's exit code unchanged; the remaining claim expires by its TTL.
+A renewal that fewer than half of the nodes confirm, as while one restarts, does not stop the command: the
+claim it replaces is kept, and the command is stopped only when that one is about to expire.
 Terminal stdin is refused before taking a lease because interactive foreground job control is
 not supported by these guarded process groups. Redirect stdin from a pipe, file or `/dev/null`.
 
@@ -2099,20 +2159,17 @@ is a machine that has gone deaf (below).
 
 - Gives up after 2.5s in total, silently unless that was the run that makes the failing
   long enough to mention (below).
-- Prints at most 5 messages, each cut to 300 characters (a cut one says how to
-  read the rest); the others stay unread for the next start.
-- A broadcast (`all`, `*/tool`, `host/*`, a selector, a whole host) is shown as a headline
-  instead of its cut body when it is longer than 600 characters; or is a replay, older than 6
-  hours when the session starts (the news is from before the session); or is in a thread that the
-  same inbox read shows to be over (an `[end]` in it, or a `done` or `declined` state message the
-  handshake rules accept). A headline is the usual header line, then the first line of the body cut
-  to 160 characters, then `[aivoicebus thread ID for the rest]` (left off when nothing was left out;
-  a headline that would not be shorter than the cut body is not used). Urgent messages, messages to
-  one session or to one tool on one machine (`host/tool`), and replies are never shortened. Only
-  what the hooks put into a session's context, and so the characters in its receipts, changes: the
-  message is stored and sent whole, and `inbox`, `thread`, `get` and the MCP tools show all of it.
-  `send --dry-run` counts a long broadcast as its headline. A first line that says what the message
-  is about is therefore what a later session reads.
+- Prints at most 5 messages. What each may cost is set by what reading the rest would cost: one more request,
+  which reads the session's whole context again.
+  - A message to one session, or to one tool on one machine (`host/tool`), is shown whole up to 1300 characters.
+    A longer one, and an urgent message to a group longer than 300, is cut to 300 and names the command that reads it all.
+  - A message to a group (`all`, `*/tool`, `host/*`, a selector, a whole host) is one line, whatever its length or age:
+    the usual header line, then the first line of the body, at most 160 characters, ending in `…` when something was
+    left out. Only when the target names a repository (`@repo=...`) does `[aivoicebus thread ID for the rest]` follow:
+    then the reader works in it. A task the nodes offer to this session alone is not shortened this way.
+  - Only what the hooks put into a session's context, and so the characters in its receipts, is shortened: the
+    message is stored and sent whole, and `inbox --full`, `thread` and `get` show all of it. `send --dry-run` counts
+    what a session start would show. So the first line of a message to a group should say all most readers need.
 - Urgent messages come before asks. Within each, a message to this session comes
   first, then one to a tool on this machine, then selectors, `*/tool` and `all`.
   Broadcasts (`all`, `*/tool`, a selector, a whole host) go newest first and take
@@ -2149,17 +2206,55 @@ is a machine that has gone deaf (below).
 
 Claude Code also gets a second hook, `UserPromptSubmit`
 (`aivoicebus hook --tool claude --event prompt`): on each prompt of a running session it
-takes one quick look (at most every 15 s per session, 700 ms deadline) and speaks only if an
-**urgent** message arrived since, a **task the nodes offer to this session alone** (see "One
+takes one quick look (at most every 15 s per session, 700 ms deadline) and speaks only if a **message the person
+signed** for this session arrived since (first, whatever its priority, also in quiet hours), an **urgent** message, a **task the nodes offer to this session alone** (see "One
 session at a time"; not an fyi one, nor in quiet hours), or a **reply to a message this session sent**: addressed to
 exactly this session's identity, with `Re` naming one of the last 10 messages this machine sent as
 that identity (`~/.config/aivoicebus/sent.json`, the memory `retract` uses). A reply to anything else,
 a plain retraction notice (the node's, ask priority) and every broadcast or selector message wait for
 the next session start; a leak notice is urgent and so arrives like any urgent message. Replies keep
 their priority (fyi ones and, in quiet hours, ask ones still wait), urgent ones come first, and at
-most 3 are shown in all, each as the 300-character cut, never as a headline (urgent messages, offers and
+most 3 are shown in all, each cut as at session start, never as a headline (urgent messages, offers and
 replies to this session are exempt from that rule). It acknowledges what it shows, with a receipt,
 only after writing it, and is silent otherwise.
+
+### Messages while a session works: `aivoicebus deliver`
+
+    aivoicebus deliver                      # the setting, and which tools have the hooks
+    aivoicebus deliver shadow               # decide and write it down, show nothing
+    aivoicebus deliver on [--share 25]      # show them; with a share, to that percentage of sessions (the others stay in shadow)
+    aivoicebus deliver off                  # the default: takes the hooks out again
+    aivoicebus deliver ... --tools claude   # for one tool only (claude, codex; default: both, when installed)
+    aivoicebus deliver report [--since 7d]  # how late, how often and how far it led agents off, beside the targets
+
+A question to a session that is working used to wait for its next start. Shown at once, every message would
+pull agents off their task. So each has a moment (`internal/hook/moment.go`):
+
+| Moment | What | Shown |
+|---|---|---|
+| now | urgent to this session; an answer to a message it sent; a message the person signed; a pause of the mesh | after the tool call that is running |
+| break | a question, a note or a task to this session | at the end of the turn, or with the person's next prompt |
+| quiet | fyi, progress, claims, anything to a group | at the next session start, as before |
+
+The brakes: at most one interruption in 10 minutes; a thread comes up at most twice until the person writes
+again; a turn is kept going for a message once, never twice in a row, not again within 10 minutes and not in a
+session idle for 50 minutes (its prompt cache is gone). Quiet hours hold back all but urgent. A message is shown
+whole (up to 2,000 characters), at most 3 at a time, under a line that says to finish the current step first.
+
+How it stays cheap: the hook after a tool call is a few tests by the shell the tool starts anyway, and starts
+aivoicebus only when something waits. What waits is kept in `~/.config/aivoicebus/deliver.d/` (mode 0700; the
+words of a private message are never written there) by one background process a machine, `hook --event watch`,
+which looks at each session at work every 15 seconds and ends by itself after an hour without one. It only peeks:
+nothing is marked read before a hook showed it, and no task is offered because of it. Any error means silence,
+and the message comes at the next session start.
+
+**The report** reads the hooks' log (`deliver.d/log.jsonl`: ids, times and reasons, no words) and the transcripts of
+the same sessions, times the installed hook, and says what the numbers allow: shadow passes with 30 decisions, a
+hook of at most 20 ms (p95) and a median of at most 2 minutes for urgent messages and answers; a step that shows
+messages also needs at most 10% of deliveries followed by 3 or more bus calls in the next 10 tool calls.
+
+Claude Code: `PostToolUse` and `Stop` entries in `~/.claude/settings.json`. Codex: the same events in
+`~/.codex/hooks.json`, after `aivoicebus trust-codex`. `setup` never adds them; it keeps the ones there current.
 
 Claude Code: `SessionStart` and `UserPromptSubmit` entries in `~/.claude/settings.json`,
 installed by `aivoicebus setup`. Codex / Gemini: no hook configured; they follow the

@@ -276,8 +276,8 @@ func TestRetractDryRunAsksOneNodeAndWritesNothing(t *testing.T) {
 func TestRetractSkipsANodeThatIsDown(t *testing.T) {
 	dead := httptest.NewServer(http.NotFoundHandler())
 	deadURL := dead.URL
-	dead.Close()
 	srv, _, m := holding(t, "a")
+	dead.Close() // only now: a node opened after it could get its port
 	c := &client.Client{URLs: []string{deadURL, srv.URL}, Token: "t", Warn: &bytes.Buffer{}}
 	if res, err := c.Retract(m.ID, sender, false, false); err != nil || res.State != msg.RetractRetracted {
 		t.Errorf("%+v %v", res, err)

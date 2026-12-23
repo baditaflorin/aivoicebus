@@ -111,6 +111,12 @@ func Labels(cwd string) msg.Labels {
 	if rooms := msg.CleanCaps(config.Rooms(Me())); rooms != "" {
 		l = l.Overlay(msg.Labels{msg.RoomsLabel: rooms})
 	}
+	// A session with a job of its own takes no offered tasks, from the moment it says so (never pinned).
+	if config.NoOffers(Me()) {
+		l = l.WithOffers(msg.OffersNone)
+	} else if l[msg.OffersLabel] == msg.OffersNone {
+		delete(l, msg.OffersLabel)
+	}
 	// The model, like the caps, is read on every call: a session can switch models while it runs.
 	if m := msg.CleanModel(config.Model(Me())); m != "" {
 		l = l.Overlay(msg.Labels{msg.ModelLabel: m})

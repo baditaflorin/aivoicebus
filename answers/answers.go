@@ -5,13 +5,18 @@
 package answers
 
 import (
+	"bytes"
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net/http"
 	"os"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -29,8 +34,22 @@ type Options struct {
 	Me string
 	// Every is how often the mesh is asked for news (default 1 second).
 	Every time.Duration
+	// Key signs what the relay sends (see ParseKey), so the machines can tell its messages from ones that only claim to
+	// be its own. It proves which server sent them and nothing about the person. nil: they go out unsigned.
+	// A machine that has seen one signed message holds back unsigned ones under the same machine name: once set, keep it.
+	Key ed25519.PrivateKey
 	// Keep is a file for the open questions and the hold, so that both outlast a restart. "" keeps them in memory only.
 	Keep string
+}
+
+// ParseKey reads the relay's own machine key: 32 random bytes in base64, what `openssl rand -base64 32` prints and
+// what a machine keeps in machine.key.
+func ParseKey(text string) (ed25519.PrivateKey, error) {
+	seed, err := base64.StdEncoding.DecodeString(strings.TrimSpace(text))
+	if err != nil || len(seed) != ed25519.SeedSize || bytes.Equal(seed, make([]byte, ed25519.SeedSize)) {
+		return nil, errors.New("the key is not 32 random bytes in base64 (openssl rand -base64 32)")
+	}
+	return ed25519.NewKeyFromSeed(seed), nil
 }
 
 // Item is a question as the page sees it.
@@ -95,8 +114,9 @@ func New(o Options) *Relay {
 	if o.Every <= 0 {
 		o.Every = time.Second
 	}
-	// What the relay sends is unsigned by a machine key: the machines trust only what the person signed inside it.
-	r := &Relay{c: &client.Client{URLs: o.Nodes, Token: o.Token, Warn: io.Discard, NoSign: true, Silent: true}, me: o.Me, every: o.Every, file: o.Keep}
+	// It never signs with the key files of the account it runs in: the relay is a machine of its own. And whatever it
+	// signs, the machines act only on what the person signed inside.
+	r := &Relay{c: &client.Client{URLs: o.Nodes, Token: o.Token, Warn: io.Discard, NoSign: true, Key: o.Key, Silent: true}, me: o.Me, every: o.Every, file: o.Keep}
 	if o.Keep != "" {
 		if b, err := os.ReadFile(o.Keep); err == nil && json.Unmarshal(b, &r.s) != nil {
 			log.Printf("answers: the kept questions cannot be read; their agents ask in their own apps")

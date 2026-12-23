@@ -126,15 +126,23 @@ var declineTool = tool{
 	name: "aivoicebus_decline",
 	description: "Not this session: pass on a task the nodes offer to this session alone (a task sent to a whole machine goes to one session at a time). " +
 		"The next session is offered it at once, the sender is told why, and the person is told when nobody else is left. " +
+		"With session true and no id it says so for every task: a session with a job of its own is offered none from then on. " +
 		"Use it when this session cannot take the task now (another job, the wrong repo); it is not the conversation state declined, which says the work will not be done at all.",
-	schema: obj([]string{"id"}, map[string]any{
-		"id":     str("the task's full 10-character id"),
-		"reason": str("why not this session, shown to the sender (optional)"),
+	schema: obj(nil, map[string]any{
+		"id":      str("the task's full 10-character id"),
+		"reason":  str("why not this session, shown to the sender (optional)"),
+		"session": map[string]any{"type": "boolean", "description": "instead of id: this session is offered no task from now on"},
 	}),
 	run: func(s *Server, raw json.RawMessage) (string, error) {
-		var a struct{ ID, Reason string }
+		var a struct {
+			ID, Reason string
+			Session    bool
+		}
 		if err := decode(raw, &a); err != nil {
 			return "", err
+		}
+		if a.Session && a.ID == "" {
+			return declineSession(s, a.Reason)
 		}
 		if !msg.ValidID(a.ID) {
 			return "", errors.New("id must be the task's full 10-character id: call it again with the id from the [task] message")
@@ -153,6 +161,25 @@ var declineTool = tool{
 		}
 		return out, nil
 	},
+}
+
+// declineSession is `aivoicebus decline --session` for an MCP client.
+func declineSession(s *Server, reason string) (string, error) {
+	me := identity.Me()
+	config.SaveNoOffers(me, true)
+	c, err := s.Client()
+	if err != nil {
+		return "", err
+	}
+	c.Labels = identity.Labels("")
+	if reason == "" {
+		reason = "this session has a job of its own"
+	}
+	ds, err := tasks.DeclineHeld(c, me, tasks.Agent, reason, io.Discard)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("this session is offered no task from now on (%d passed on now); one sent to it by name still reaches it. `aivoicebus decline --session --off` takes them again", len(ds)), nil
 }
 
 var waitTool = tool{

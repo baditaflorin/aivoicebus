@@ -173,6 +173,31 @@ func Rooms(me string) string { return sessionValue("AIVOICEBUS_ROOMS", "rooms", 
 // SaveRooms records the rooms the session me is in ("" for none).
 func SaveRooms(me, rooms string) { saveSessionValue("AIVOICEBUS_ROOMS", "rooms", me, rooms) }
 
+// OffersEnv says which tasks sent to its machine the session is offered: "none" for a side session
+// with a job of its own, "all" to go back to every one whatever `decline --session` saved.
+const OffersEnv = "AIVOICEBUS_OFFERS"
+
+// NoOffers reports whether the session me takes no offered tasks: OffersEnv, else what `decline
+// --session` saved.
+func NoOffers(me string) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(OffersEnv))) {
+	case "none", "off":
+		return true
+	case "":
+		return sessionValue("", "offers", me) == "none"
+	}
+	return false
+}
+
+// SaveNoOffers records whether the session me takes no offered tasks.
+func SaveNoOffers(me string, none bool) {
+	v := ""
+	if none {
+		v = "none"
+	}
+	saveSessionValue("", "offers", me, v)
+}
+
 // SaveModel is SaveTitle for the model.
 func SaveModel(me, model string) { saveSessionValue(ModelEnv, "models", me, model) }
 

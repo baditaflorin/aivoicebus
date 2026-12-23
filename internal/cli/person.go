@@ -26,7 +26,7 @@ const personUsage = `usage:
   aivoicebus person untrust NAME                forget a key (a lost or replaced Mac)
   aivoicebus person test                        sign a made-up challenge with your finger and check it, sending nothing
 
-  aivoicebus person passkey trust NAME PUBLIC-KEY PAGE   believe answers signed with a passkey on that web page
+  aivoicebus person passkey trust NAME PUBLIC-KEY PAGE   believe answers and messages signed with a passkey on that web page
   aivoicebus person passkey list | untrust NAME
   aivoicebus person questions [take [ID]]       the questions kept for that page; take: ask them in the app instead
 

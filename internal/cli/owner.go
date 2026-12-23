@@ -299,7 +299,7 @@ func retireOwnerRecords(c *client.Client, me, subject, keepID string) (int, erro
 		if !ok || rec.Subject != subject || l.ID == keepID || msg.HostOf(l.By) != msg.HostOf(me) {
 			continue
 		}
-		if _, err := c.Retract(l.ID, me, false, false); err != nil {
+		if err := c.Release(l.ID, me); err != nil {
 			return n, err
 		}
 		n++

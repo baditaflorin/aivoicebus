@@ -376,6 +376,9 @@ func NewHandler(s *store.Store, token string, opts ...Option) http.Handler {
 				s.NoteTitle(me, t) // before the read, which keeps the last title when none is declared: a titled session is offered a task first (offer.go)
 			}
 		}
+		if r.URL.Query().Get(msg.ParamPrompt) == "1" { // before the read, which may start an offer
+			s.NotePrompt(me)
+		}
 		// A long poll (wait=S&gen=G, see msg.FeatureInboxWait): when nothing has changed on this node
 		// since the reader's last look (gen), hold the read until something does, at most S seconds.
 		// The session counts as listening meanwhile when its wait accepts anything, or as busy when it

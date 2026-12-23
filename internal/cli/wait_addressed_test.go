@@ -11,8 +11,8 @@ func TestWaitAddressedLeavesPassingNotesInTheInbox(t *testing.T) {
 	nodes(t, 1, nil)
 	session(t, "mac/claude.aaaa", "")
 	for _, args := range [][]string{
-		{"--to", "all", "moved another service to the new host"},
-		{"--to", "all", "lap: your disk is nearly full"},
+		{"--to", "all", "--why", "a test", "moved another service to the new host"},
+		{"--to", "all", "--why", "a test", "lap: your disk is nearly full"},
 		{"--to", "lap", "the key was rotated"},
 	} {
 		if code, _, e := run(t, "", append([]string{"send"}, args...)...); code != 0 {

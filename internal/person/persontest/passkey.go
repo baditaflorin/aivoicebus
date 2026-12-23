@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
 	"net/url"
 	"testing"
 	"time"
@@ -66,14 +65,7 @@ func (s *Signer) HoldFor(t testing.TB, ttl, hold time.Duration, edit func(*Asser
 	if edit != nil {
 		edit(&as)
 	}
-	in.ClientData, _ = json.Marshal(map[string]any{"type": as.Type, "challenge": base64.RawURLEncoding.EncodeToString(as.Challenge), "origin": as.Origin, "crossOrigin": as.CrossOrigin})
-	rp, sum := sha256.Sum256([]byte(as.RPID)), sha256.Sum256(in.ClientData)
-	in.AuthData = append(rp[:], as.Flags, 0, 0, 0, 0)
-	sig, err := s.Sign("passkey", append(append([]byte(nil), in.AuthData...), sum[:]...))
-	if err != nil {
-		t.Fatal(err)
-	}
-	in.Sig = sig
+	in.ClientData, in.AuthData, in.Sig = s.assert(t, as)
 	b.SignIn = in
 	return b
 }

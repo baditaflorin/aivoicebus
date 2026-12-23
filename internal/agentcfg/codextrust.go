@@ -14,7 +14,7 @@ import (
 
 // CodexHook is one aivoicebus hook in hooks.json and whether Codex trusts it.
 type CodexHook struct {
-	Event   string // as hooks.json names it: SessionStart, UserPromptSubmit, PermissionRequest, Stop
+	Event   string // as hooks.json names it: SessionStart, UserPromptSubmit, PermissionRequest, PostToolUse, Stop
 	Key     string // the hooks.state key in config.toml
 	Trusted bool
 	Sound   bool // one of the taps `sound hooks install` wrote, not a session hook
@@ -39,7 +39,7 @@ func CodexHooks(home string) ([]CodexHook, error) {
 	hooks, _ := doc["hooks"].(map[string]any)
 	cfg, _ := readFile(p.join(".codex", "config.toml"))
 	var out []CodexHook
-	for _, event := range []string{"SessionStart", "UserPromptSubmit", "PermissionRequest", "Stop"} {
+	for _, event := range []string{"SessionStart", "UserPromptSubmit", "PermissionRequest", "PostToolUse", "Stop"} {
 		entries, _ := hooks[event].([]any)
 		for g, e := range entries {
 			for h, hk := range hooksOf(e) {

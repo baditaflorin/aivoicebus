@@ -84,6 +84,28 @@ func Decline(c *client.Client, me string, who Caller, id, note string, warn io.W
 	return r, nil
 }
 
+// DeclineHeld declines every task the nodes offer to me now, for a session that takes none from here on
+// (msg.OffersNone): one whose decline fails is left to run out its window.
+func DeclineHeld(c *client.Client, me string, who Caller, note string, warn io.Writer) ([]Declined, error) {
+	inbox, err := c.Inbox(me, false)
+	if err != nil {
+		return nil, err
+	}
+	var out []Declined
+	for _, m := range inbox {
+		if m.Offer == nil {
+			continue
+		}
+		r, err := Decline(c, me, who, m.ID, note, warn)
+		if err != nil {
+			fmt.Fprintf(warn, "  task %s was not passed on (%v): it goes to the next session at %s\n", m.ID, err, view.When(m.Offer.Until, time.Now())) // nextstep: said in the line
+			continue
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
 // EscalationBody is what the person is told about task t that nobody took: who sent what where, how long
 // ago, to how many sessions it was offered, the first words of it (none for a sealed one), and what to run.
 // The words are the sender's (checked for credentials when they were sent), cut and flattened.

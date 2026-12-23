@@ -99,6 +99,11 @@ type Message struct {
 	// client only and never part of the wire format (json "-"), so no node can put either on a message.
 	Person    string `json:"-"`
 	PersonBad string `json:"-"`
+	// PersonBy is what made the mark, "fingerprint" or "passkey"; PersonOver, that a valid one's time has ended;
+	// PersonUnchecked, that PersonBad only says this machine has no key to check it with. Local, like the two above.
+	PersonBy        string `json:"-"`
+	PersonOver      bool   `json:"-"`
+	PersonUnchecked bool   `json:"-"`
 
 	// Inherited is, on a message in a session's inbox that was written to another session (the one it
 	// replaces), that session's identity: set by the client that read it (never a field of the wire

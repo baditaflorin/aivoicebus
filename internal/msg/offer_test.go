@@ -45,10 +45,14 @@ func TestOfferTierPutsListeningThenInteractiveThenAnyLiveSession(t *testing.T) {
 	}{
 		{"listening", RosterEntry{Listening: true, Seen: now.Add(-time.Hour)}, 0},
 		{"standing by for tasks", RosterEntry{Waits: &WaitScope{Only: WaitOnlyTasks}, Seen: now}, 0},
-		{"waiting for one reply", RosterEntry{Waits: &WaitScope{Thread: "ffffffffff"}, Title: "t", Seen: now}, 1},
-		{"titled, active", RosterEntry{Title: "fix it", Seen: now.Add(-OfferActiveWithin)}, 1},
-		{"titled, idle", RosterEntry{Title: "fix it", Seen: now.Add(-OfferActiveWithin - time.Second)}, 2},
-		{"untitled, live", RosterEntry{Seen: now.Add(-OfferLiveWithin)}, 2},
+		{"waiting for one reply", RosterEntry{Waits: &WaitScope{Thread: "ffffffffff"}, Title: "t", Seen: now}, 2},
+		{"titled, active", RosterEntry{Title: "fix it", Seen: now.Add(-OfferActiveWithin)}, 2},
+		{"the person wrote in it", RosterEntry{Title: "fix it", Seen: now, Prompted: now.Add(-OfferPromptedWithin)}, 1},
+		{"the person wrote in it a while ago", RosterEntry{Title: "fix it", Seen: now, Prompted: now.Add(-OfferPromptedWithin - time.Second)}, 2},
+		{"a job of its own", RosterEntry{Listening: true, Labels: Labels{OffersLabel: OffersNone}, Prompted: now, Seen: now}, -1},
+		{"named commands only", RosterEntry{Listening: true, Labels: Labels{OffersLabel: OffersRun}, Seen: now}, -1},
+		{"titled, idle", RosterEntry{Title: "fix it", Seen: now.Add(-OfferActiveWithin - time.Second)}, 3},
+		{"untitled, live", RosterEntry{Seen: now.Add(-OfferLiveWithin)}, 3},
 		{"gone", RosterEntry{Title: "fix it", Seen: now.Add(-OfferLiveWithin - time.Second)}, -1},
 	} {
 		if got := OfferTier(c.e, task, now); got != c.want {
@@ -144,5 +148,17 @@ func TestAnOfferIsLeftOutOfTheJSONWhenThereIsNone(t *testing.T) {
 	r, _ := json.Marshal(Receipts{ID: "0123456789"})
 	if strings.Contains(string(r), "offers") || strings.Contains(string(r), "escalated") {
 		t.Errorf("receipts with no offers say %s", r)
+	}
+}
+
+// The label finds its place in a full set, and what is given up for it is nothing a message is routed by.
+func TestTheOffersLabelFitsAFullSet(t *testing.T) {
+	l := Labels{"product": "a laptop"}
+	for _, k := range []string{"branch", "caps", "chip", "host", "machine", "model", "origin", "repo", "role", "rooms", "tool"} {
+		l[k] = "x"
+	}
+	got := l.WithOffers(OffersNone)
+	if len(got) != MaxLabels || got[OffersLabel] != OffersNone || got["tool"] != "x" || got["product"] != "" {
+		t.Errorf("%d labels: %v", len(got), got)
 	}
 }
