@@ -136,11 +136,11 @@ there, without building, signing, rehearsing or publishing twice.
 
 | Step | What it does |
 |---|---|
-| preflight | only reads: the commit is merged and bumps `VERSION`, `docs/release-notes-<version>.md` is in it, `scripts/compat-releases.txt` lists the previous release, the build host and every node answer, each node's unit runs and starts the binary the rollout will replace, no other release lock is held (a stale one is passed: publish and rollout replace it), the unit is the one the nodes have; with `--full-install` also that the token here is the shared one |
+| preflight | only reads: the commit is merged and bumps `VERSION`, `docs/release-notes-<version>.md` is in it, `scripts/compat-releases.txt` lists the previous release, the build host and every node answer, each node's unit runs and starts the binary the rollout will replace, no other release lock is held (a stale one is passed: publish and rollout replace it), the unit is the one the nodes have; with `--full-install` also that the token here is the shared one and that no node holds a machine token this machine does not keep (the dry run of `install.sh --tokens-only`) |
 | build | `scripts/release-prepare.sh` of that commit on the build host: two byte-identical builds (`reproduce.sh`) and the mixed-version gate with lease retention off and on; the result is copied back and its hashes and records checked |
 | compare | the names of `serve`'s flags against the oldest release a node runs: a flag gone, or taking another kind of value, stops the run until you pass `--full-install`; so does a new one (the units may need it), unless you name it with `--allow-new-flag NAME` |
 | sign | `release.sh sign`; a release already published is not signed again |
-| rehearse | `e2e-update.sh` with the previous release as the older client (run it on an Apple Silicon Mac: its tampering cases are written for that binary) |
+| rehearse | `e2e-update.sh` on this machine, with the previous release as the older client and the real signature: an older client that does not trust the signing key fails here, before anything is published |
 | github | `release.sh github`, with the commit's release notes (`--notes FILE` for others) |
 | publish | `deploy/publish-release.sh --apply` |
 | rollout | `deploy/rollout.sh --apply`: canary, soak, rollback, the release lock; binary-only unless `--full-install` |
@@ -159,8 +159,8 @@ node is a new `serve` flag that no unit and no `node.env` has to give, `--allow-
 (once per flag) keeps the rollout binary-only. It does not go with `--full-install`, and it covers
 no flag that is gone and no change of `deploy/aivoicebus.service`.
 
-It waives no gate and forces no token: with `AIVOICEBUS_SKIP_COMPAT`, `AIVOICEBUS_FORCE_TOKEN` or
-`AIVOICEBUS_ALLOW_QUARANTINED` set it refuses to start, and such a release is made by hand with the
+It waives no gate and forces no token: with `AIVOICEBUS_SKIP_COMPAT`, `AIVOICEBUS_FORCE_TOKEN`,
+`AIVOICEBUS_DROP_TOKENS` or `AIVOICEBUS_ALLOW_QUARANTINED` set it refuses to start, and such a release is made by hand with the
 steps below. So is a release cut before this script was in the tree.
 
 ## Unattended releases

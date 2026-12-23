@@ -29,7 +29,8 @@
 # sealed the whole run needs no terminal (docs/releasing.md, "Unattended releases"). It waives no
 # gate and forces no token.
 # What the rollout will ask of a node (its unit and binary, and with --full-install the shared
-# token) is asked in the preflight, before anything is built or published.
+# token and every machine token the node holds) is asked in the preflight, before anything is built
+# or published.
 set -euo pipefail
 START=$PWD
 cd "$(dirname "$0")/.."
@@ -63,7 +64,7 @@ done
 [ "$APPLY$DRY" != 11 ] || usage
 [ "$FULL" = 0 ] || [ ${#ALLOW[@]} = 0 ] || { echo "ship.sh: --allow-new-flag is about a binary-only rollout: it does not go with --full-install" >&2; exit 2; }
 
-for v in AIVOICEBUS_SKIP_COMPAT AIVOICEBUS_FORCE_TOKEN AIVOICEBUS_ALLOW_QUARANTINED; do
+for v in AIVOICEBUS_SKIP_COMPAT AIVOICEBUS_FORCE_TOKEN AIVOICEBUS_DROP_TOKENS AIVOICEBUS_ALLOW_QUARANTINED; do
   [ -z "${!v:-}" ] || die "$v is set. This command waives no check and forces no token: unset it (a release that needs it is made by hand, docs/releasing.md)"
 done
 unset COMPAT_RECORD COMPAT_ON_RECORD # the records are the ones this run's build brought back
@@ -167,7 +168,10 @@ for n in "${NODES[@]}"; do
     if ! why=$(token_write_problem "$TOKEN_FILE" "$ip"); then echo "ship.sh: --full-install: $name $why" >&2; bad=1; fi
   fi
 done
-[ "$bad" = 0 ] || die "the rollout would stop at a node above (put its unit= or bin= on its line in $NODES_CONF; a full install needs the shared token)"
+# and what a full install asks before it writes any token file (would it drop a machine's token?):
+# asked of install.sh itself, in its dry run, which changes nothing
+if [ "$FULL" = 1 ] && ! out=$(deploy/install.sh --tokens-only 2>&1); then printf '%s\n' "$out" >&2; bad=1; fi
+[ "$bad" = 0 ] || die "the rollout would stop at a node above (put its unit= or bin= on its line in $NODES_CONF; a full install needs the shared token and every token the nodes hold)"
 rc=0; lock=$(deploy/release-lock.sh status 2>&1) || rc=$?
 case "$rc:$lock" in
   0:*) echo "   $lock" ;;

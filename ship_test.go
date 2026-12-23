@@ -60,6 +60,7 @@ case "$*" in
   "systemctl is-active $unit "*) echo active ;;
   "systemctl is-active "*) echo inactive ;;
   "systemctl show $unit -p ExecStart "*) echo "{ path=$bin ; argv[]=$bin serve ; ignore_errors=no }" ;;
+  *"f=/etc/aivoicebus/token"*) cat >/dev/null; cat "$FIX/lost/$host" 2>/dev/null ;; # what the node would lose
 esac
 exit 0
 `,
@@ -200,7 +201,7 @@ func newShipFixture(t *testing.T) *shipFixture {
 	}
 
 	f.write(filepath.Join(f.work, "VERSION"), "1.0.0\n", 0o644)
-	for _, real := range []string{"scripts/ship.sh", "deploy/nodes.sh", "deploy/ops.sh"} {
+	for _, real := range []string{"scripts/ship.sh", "deploy/nodes.sh", "deploy/ops.sh", "deploy/install.sh"} {
 		body, err := os.ReadFile(real)
 		if err != nil {
 			t.Fatal(err)
@@ -321,6 +322,7 @@ func TestShipRefusesBeforeDoingAnything(t *testing.T) {
 	}
 	refuse("a waived gate", "waives no check", []string{"AIVOICEBUS_SKIP_COMPAT=because I say so"}, f.release, "--apply")
 	refuse("a forced token", "forces no token", []string{"AIVOICEBUS_FORCE_TOKEN=1"}, f.release, "--apply")
+	refuse("a token to be dropped", "forces no token", []string{"AIVOICEBUS_DROP_TOKENS=laptop-b"}, f.release, "--apply")
 	refuse("an unknown canary", "no node named z", nil, f.release, "--apply", "--canary", "z")
 	refuse("no build host", "no build host", []string{"AIVOICEBUS_BUILD_HOST="}, f.release, "--apply")
 
@@ -382,6 +384,21 @@ func TestShipFullInstallNeedsTheSharedToken(t *testing.T) {
 	// the binary alone needs no shared token
 	if out, ok, _ = f.run(nil, f.release); !ok {
 		t.Fatalf("binary-only dry run with a machine token: %s", out)
+	}
+}
+
+// A full install is refused where it would take a machine's token away: asked before publishing.
+func TestShipFullInstallDropsNoMachineToken(t *testing.T) {
+	f := newShipFixture(t)
+	f.write(filepath.Join(f.fix, "lost", "ssh-b"), "laptop-b missing\n", 0o644)
+	out, ok, calls := f.run(nil, f.release, "--apply", "--full-install")
+	if ok || !strings.Contains(out, "b: laptop-b (missing)") {
+		t.Fatalf("a token this machine does not keep: %v\n%s", ok, out)
+	}
+	f.untouched(out, calls)
+	// the binary alone writes no token file
+	if out, ok, _ = f.run(nil, f.release); !ok {
+		t.Fatalf("binary-only dry run: %s", out)
 	}
 }
 
