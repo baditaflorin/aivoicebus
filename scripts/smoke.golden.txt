@@ -82,6 +82,8 @@ Usage of send:
     	after sending, wait this long (e.g. 10m) for the answer in the thread and print it: two agents can go back and forth without anyone relaying (exit 6 if nothing came)
   -wait-state value
     	after sending, wait until the conversation gets to this state or past it (offered|taken|ready|doing|done|stuck|declined), e.g. --wait-state ready 10m; it also ends when the other side writes, or it becomes stuck or final (exit 1)
+  -why string
+    	with --to all: why every session needs this; without it a message to all is refused, with the narrower targets there are now (an fyi, only counted at session start, needs none)
 [exit 2]
 $ aivoicebus send -h
 Usage of send:
@@ -159,6 +161,8 @@ Usage of send:
     	after sending, wait this long (e.g. 10m) for the answer in the thread and print it: two agents can go back and forth without anyone relaying (exit 6 if nothing came)
   -wait-state value
     	after sending, wait until the conversation gets to this state or past it (offered|taken|ready|doing|done|stuck|declined), e.g. --wait-state ready 10m; it also ends when the other side writes, or it becomes stuck or final (exit 1)
+  -why string
+    	with --to all: why every session needs this; without it a message to all is refused, with the narrower targets there are now (an fyi, only counted at session start, needs none)
 [exit 0]
 # identity
 $ aivoicebus whoami
@@ -227,6 +231,7 @@ error: refused: air/codex.zz99 has not been seen by the nodes, and a session cou
   keep it for that session anyway:   run it again with --queue (or --force)
 [exit 1]
 $ aivoicebus send --to air/codex.zz99 --dry-run --queue the PR is ready
+note: air/codex.zz99 has not been seen by the nodes; live on air now: air/codex (just now)
 dry run: nothing was sent
   from      imac/claude
   to        air/codex.zz99
