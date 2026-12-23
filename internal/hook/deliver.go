@@ -201,6 +201,7 @@ func runDeliver(p Point, args []string, stdin io.Reader, out io.Writer) {
 	clearDue(tool)
 	if text != "" {
 		writeDelivery(out, tool, p, text)
+		config.NoteUsage(w.Me, "hook:"+string(p), utf8.RuneCountInString(text))
 	}
 }
 
@@ -294,7 +295,6 @@ func writeDelivery(out io.Writer, tool string, p Point, text string) {
 	}
 	if b, err := json.Marshal(v); err == nil {
 		_, _ = out.Write(append(b, '\n'))
-		config.NoteUsage(identity.Me(), "hook:"+string(p), utf8.RuneCountInString(text))
 	}
 }
 

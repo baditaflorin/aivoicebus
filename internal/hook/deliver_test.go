@@ -373,3 +373,20 @@ func TestTheWatcherLeavesNoTraceForTheNodesAndEnds(t *testing.T) {
 	}
 	finishesWithin(t, 10*time.Second, runWatcher)
 }
+
+func TestTheWatcherGoesByTheMachinesFilesNotOneSessionsEnvironment(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	env := []string{"PATH=/bin", "AIVOICEBUS_URL=http://x", "AIVOICEBUS_TOKEN=t", "AIVOICEBUS_AGENT=claude.a1", "AIVOICEBUS_OFF=1"}
+	if got := strings.Join(watcherEnv(env), " "); got != "PATH=/bin AIVOICEBUS_URL=http://x AIVOICEBUS_TOKEN=t" {
+		t.Errorf("with no files the environment is all there is: %s", got)
+	}
+	_ = os.MkdirAll(config.Dir(), 0o700)
+	for _, f := range []string{"env", "token"} {
+		if err := os.WriteFile(filepath.Join(config.Dir(), f), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := strings.Join(watcherEnv(env), " "); got != "PATH=/bin" {
+		t.Errorf("one session's settings are not the machine's: %s", got)
+	}
+}

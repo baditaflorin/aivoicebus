@@ -41,10 +41,31 @@ var startWatcher = func() {
 	}
 	cmd := exec.Command(exe, "hook", "--event", "watch")
 	cmd.Dir = "/" // it outlives the session's directory
+	cmd.Env = watcherEnv(os.Environ())
 	detach(cmd)
 	if cmd.Start() == nil {
 		_ = cmd.Process.Release()
 	}
+}
+
+// watcherEnv is env without what is one session's own: the watcher looks for every session of the machine, so
+// it goes by the machine's files. The nodes and the token stay when only the environment has them.
+func watcherEnv(env []string) []string {
+	var out []string
+	for _, kv := range env {
+		name, _, _ := strings.Cut(kv, "=")
+		if strings.HasPrefix(name, "AIVOICEBUS_") {
+			file := map[string]string{"AIVOICEBUS_URL": "env", "AIVOICEBUS_TOKEN": "token"}[name]
+			if file == "" {
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(config.Dir(), file)); err == nil {
+				continue
+			}
+		}
+		out = append(out, kv)
+	}
+	return out
 }
 
 // ensureWatcher starts the watcher unless it runs. One that cannot run is tried once a minute.
