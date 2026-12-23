@@ -462,6 +462,37 @@ for i in 1 2 3 4 5; do [ "$(code "$LAB/mx.token" "$(url $i)/v1/who")" != 200 ] &
 # shellcheck disable=SC2010 # as above: hidden marker names
 grep -q revoke <<<"$(ls -A "$HOME/.config/aivoicebus/machine-tokens/")" && fail "revoke leftovers" || pass "no leftovers"
 
+section "a deploying machine that is behind takes no machine's token away"
+deploy/machine-token.sh add hubx --apply >/dev/null 2>&1
+HX="$HOME/.config/aivoicebus/machine-tokens/hubx"
+[ -s "$HX" ] && pass "a token made on this machine" || fail "no hubx token"
+node_sums() { for i in 1 2 3 4 5; do sha256sum "$LAB/nodes/lab_n$i/etc/aivoicebus/token"; done; }
+BEHIND="$LAB/behind"; mkdir -p "$BEHIND" # another admin's folder, from before hubx
+before=$(node_sums)
+out=$(AIVOICEBUS_MACHINE_TOKENS_DIR="$BEHIND" deploy/install.sh --apply --tokens-only n1 2>&1); rc=$?
+[ $rc != 0 ] && has "a rollout that would drop a token is refused, naming node and machine" "n1: hubx (missing)" "$out" || fail "a token was dropped (exit $rc)"
+has "every node is asked, not only the one being written" "n5: hubx (missing)" "$out"
+lacks "and no token is printed" "$(cat "$HX")" "$out"
+out=$(AIVOICEBUS_MACHINE_TOKENS_DIR="$BEHIND" deploy/install.sh --tokens-only n1 2>&1); rc=$?
+[ $rc != 0 ] && has "a dry run says so too" "hubx (missing)" "$out" || fail "the dry run passed (exit $rc)"
+head -c 48 /dev/zero | tr '\0' 'y' >"$BEHIND/hubx"
+out=$(AIVOICEBUS_MACHINE_TOKENS_DIR="$BEHIND" deploy/install.sh --apply --tokens-only n1 2>&1); rc=$?
+[ $rc != 0 ] && has "an older token under the same name is refused as well" "hubx (different)" "$out" || fail "a token was replaced (exit $rc)"
+rm -f "$BEHIND/hubx"
+out=$(AIVOICEBUS_FORCE_TOKEN=1 AIVOICEBUS_MACHINE_TOKENS_DIR="$BEHIND" deploy/install.sh --apply --tokens-only n1 2>&1); rc=$?
+[ $rc != 0 ] && has "AIVOICEBUS_FORCE_TOKEN does not drop it" "hubx (missing)" "$out" || fail "FORCE_TOKEN dropped a machine token (exit $rc)"
+out=$(AIVOICEBUS_MACHINE_TOKENS_DIR="$BEHIND" deploy/machine-token.sh add hubx --apply 2>&1); rc=$?
+[ $rc != 0 ] && [ ! -e "$BEHIND/hubx" ] && has "machine-token add does not replace a token made elsewhere" "hubx (missing)" "$out" || fail "add from a machine behind: exit $rc"
+out=$(AIVOICEBUS_MACHINE_TOKENS_DIR="$BEHIND" deploy/machine-token.sh add otherx --apply 2>&1); rc=$?
+[ $rc != 0 ] && [ ! -e "$BEHIND/otherx" ] && pass "and makes no token for another machine either" || fail "add from a machine behind made otherx (exit $rc)"
+[ "$(node_sums)" = "$before" ] && pass "no node's token file changed through all of that" || fail "a node's token file changed"
+out=$(AIVOICEBUS_DROP_TOKENS=hubx AIVOICEBUS_MACHINE_TOKENS_DIR="$BEHIND" deploy/install.sh --apply --tokens-only n1 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(code "$HX" "$(url 1)/v1/who")" != 200 ] && pass "named in AIVOICEBUS_DROP_TOKENS it goes" || fail "AIVOICEBUS_DROP_TOKENS did not drop it (exit $rc)"
+out=$(deploy/install.sh --apply --tokens-only n1 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(code "$HX" "$(url 1)/v1/who")" = 200 ] && pass "the machine that keeps it puts it back" || fail "not restored (exit $rc)"
+out=$(deploy/machine-token.sh revoke hubx --apply 2>&1); rc=$?
+[ $rc = 0 ] && has "a revoke from the machine that keeps it is not held up" "revoked: no node accepts hubx's token" "$out" || { fail "revoke exit $rc"; echo "$out" | tail -8; }
+
 section "a canary's earlier restart does not fail a good release"
 kill -KILL "$(serve_pid 1)"
 restarted_once() { [ "$(cat "$LAB/nodes/lab_n1/run/nrestarts" 2>/dev/null)" = 1 ]; }
