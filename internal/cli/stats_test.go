@@ -30,7 +30,7 @@ func TestStatsIsTheScorecard(t *testing.T) {
 		t.Errorf("stats = %+v %+v", v, *v.Tasks)
 	}
 	_, text, _ := run(t, "", "stats")
-	for _, want := range []string{"closed without the person", "1 of 1 closed (100%)", "time to claim", "characters read per session", "live nodes", "1 of 1"} {
+	for _, want := range []string{"closed without the person", "1 of 1 closed (100%)", "time to claim", "characters printed per session", "live nodes", "1 of 1"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("stats lacks %q:\n%s", want, text)
 		}
