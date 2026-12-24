@@ -144,6 +144,7 @@ GHSTATE=$(release_state) || die "cannot ask GitHub about release v$VER"
 
 ssh_ok "$BUILD_HOST" || die "cannot reach the build host $BUILD_HOST over ssh"
 ssh -n -o BatchMode=yes "$BUILD_HOST" 'for t in git docker curl flock; do command -v $t >/dev/null || exit 1; done' || die "$BUILD_HOST lacks git, docker, curl or flock"
+ssh -n -o BatchMode=yes "$BUILD_HOST" 'docker version >/dev/null 2>&1' || die "docker does not answer on $BUILD_HOST for the user ssh logs in as (is it in the docker group, is the daemon up?)"
 all_reachable || die "every node has to answer ssh"
 [ -s "$TOKEN_FILE" ] || die "no token at $TOKEN_FILE to ask the nodes with"
 BASE=$PREV
@@ -154,6 +155,10 @@ for n in "${NODES[@]}"; do
   v=$(printf '%s' "$h" | grep -o '"version":"[^"]*"' | head -n 1 | cut -d'"' -f4 || true)
   echo "   $name runs ${v:-?}"
   [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "$name runs '${v:-?}', not a release"
+  # verify, the last step, asks every node to serve the release: one that serves none would be found there, with
+  # the release already public and rolled out
+  http_get "$TOKEN_FILE" "http://$ip:$PORT/v1/release/manifest.json" >/dev/null ||
+    die "$name serves no release: give its serve --release-dir (RELEASE_ARGS in /etc/aivoicebus/node.env), restart it and publish $PREV to it (deploy/publish-release.sh), or --skip $name"
   ! older_than "$VER" "$v" || die "$name runs $v, newer than $VER"
   ! older_than "$v" "$BASE" || BASE=$v
 done

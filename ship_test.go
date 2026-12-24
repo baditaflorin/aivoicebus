@@ -81,7 +81,7 @@ case "$url" in
   */v1/health) f=$FIX/health/$host ;;
   */v1/token) f=$FIX/token-kind/$host ;;
   */v1/who) f=$FIX/who/$host ;;
-  */v1/release/manifest.json) f=$FIX/served ;;
+  */v1/release/manifest.json) f=$FIX/served; [ ! -f "$FIX/noserve/$host" ] || f=$FIX/nothing ;;
   */releases/download/*) f=$FIX/old/${url##*/} ;;
   *) exit 22 ;;
 esac
@@ -191,6 +191,7 @@ func newShipFixture(t *testing.T) *shipFixture {
 		f.write(filepath.Join(f.fix, "who", ip), `{}`, 0o644)
 	}
 	old := filepath.Join(f.fix, "old")
+	f.write(filepath.Join(f.fix, "served"), `{"version": "1.0.0"}`, 0o644) // what the nodes serve before the run
 	f.write(filepath.Join(old, "manifest.json"), `{"version": "1.0.0"}`, 0o644)
 	f.write(filepath.Join(old, "manifest.sig"), "sig\n", 0o644)
 	for _, p := range []string{"darwin-arm64", "darwin-amd64", "linux-amd64", "linux-arm64"} {
@@ -371,6 +372,21 @@ func TestShipRefusesANodeItCannotUpgradeBeforeBuilding(t *testing.T) {
 }
 
 // A full install writes the nodes' token files, so it needs the shared token: asked before publishing.
+// The release of 2026-12-24 was published and rolled out before verify found a node that had never served
+// one.
+func TestShipRefusesANodeThatServesNoReleaseBeforeBuilding(t *testing.T) {
+	f := newShipFixture(t)
+	f.write(filepath.Join(f.fix, "noserve", "10.0.0.2"), "", 0o644)
+	out, ok, calls := f.run(nil, f.release, "--apply")
+	if ok || !strings.Contains(out, "b serves no release") {
+		t.Fatalf("%v:\n%s", ok, out)
+	}
+	f.untouched(out, calls)
+	if out, ok, _ := f.run(nil, f.release, "--skip", "b"); !ok || !strings.Contains(out, "dry run only") {
+		t.Errorf("a skipped node is not asked: %v\n%s", ok, out)
+	}
+}
+
 func TestShipFullInstallNeedsTheSharedToken(t *testing.T) {
 	f := newShipFixture(t)
 	for _, ip := range []string{"10.0.0.1", "10.0.0.2"} {
