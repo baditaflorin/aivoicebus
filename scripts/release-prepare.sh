@@ -89,6 +89,8 @@ main() {
     [ -s "dist/release/$f" ] || { echo "release-prepare: no record $f"; rc=1; }
   done
   [ "$rc" = 0 ] || die "nothing to sign; the logs are in $logs"
+  # the retention gate writes its record for its owner alone, root in the container: the caller copies it
+  run 'chmod 644 dist/release/compat-*pass.txt'
   tail -n 3 "$logs"/*.log
   echo "PREPARED $W/dist/release"
 }
