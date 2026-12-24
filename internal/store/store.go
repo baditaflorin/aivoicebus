@@ -762,7 +762,22 @@ func (s *Store) taskOwnerLocked(m msg.Message) (msg.TakeRef, bool) {
 			takes = append(takes, msg.TakeRef{ID: a.id, From: a.from, At: a.at})
 		}
 	}
-	return msg.TaskOwner(m.From, takes)
+	return msg.TaskOwner(m.From, s.standingLocked(m, takes))
+}
+
+// standingLocked drops from takes the claims of sessions that went silent on task m (msg.ClaimLapsed).
+func (s *Store) standingLocked(m msg.Message, takes []msg.TakeRef) []msg.TakeRef {
+	now := s.now()
+	if len(takes) == 0 || now.Sub(m.At) < msg.ClaimLapse { // nothing can have lapsed yet
+		return takes
+	}
+	var thread []msg.Message
+	for _, i := range s.threads[m.Thread] {
+		if t := s.msgs[i]; !s.forged[t.ID] && !s.retractedLocked(t.ID, t.From) {
+			thread = append(thread, t)
+		}
+	}
+	return slices.DeleteFunc(takes, func(t msg.TakeRef) bool { return msg.ClaimLapsed(m.ID, t.From, thread, now) })
 }
 
 // TaskOwner is the session that holds the task with this id, and whether anyone has taken it.
