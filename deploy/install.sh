@@ -29,7 +29,10 @@
 # holds only its own machine token. It is for a release that changes neither deploy/aivoicebus.service
 # nor serve's flags. It upgrades a node only where the unit is running and starts that very binary.
 # A node whose line in nodes.conf has options (unit=, bin=, health=) is upgraded ONLY this way, under
-# that unit and at that path; every other mode reports it and leaves it alone.
+# that unit and at that path; every other mode reports it and leaves it alone. One exception: with
+# tokencred=/PATH on its line, --tokens-only writes its token file too, as the encrypted systemd
+# credential "token" its unit loads from there, restarts the unit, and puts the old credential back
+# if the node does not come back. It does that only where the unit does load that file.
 # Adding a node: put its line in deploy/nodes.conf, install it (--apply <node>), then refresh the
 # others' peer lists WITHOUT touching their binary or rollback copy: --apply --peers-only.
 # A re-install of the same binary no longer overwrites aivoicebus.prev (only a changed binary does).
@@ -133,7 +136,7 @@ check_keeps() {
   done
   for n in "${NODES[@]}"; do IFS=: read -r name alias _ <<<"$n"
     if ! ssh_ok "$alias"; then echo "could not check which tokens $name holds (no ssh to it)" >&2; continue; fi
-    if ! out=$(printf '%s\n' "$all" | ssh -o BatchMode=yes -o ConnectTimeout=10 "$alias" "$(lost_tokens_cmd)"); then
+    if ! out=$(printf '%s\n' "$all" | ssh -o BatchMode=yes -o ConnectTimeout=10 "$alias" "$(lost_tokens_cmd "$(node_opt "$name" tokencred "")")"); then
       echo "could not check which tokens $name holds. Nothing was changed." >&2; return 1
     fi
     while read -r who why; do
@@ -266,6 +269,41 @@ upgrade_binary() {
     exit 1"
 }
 
+# write_credential <name> <alias> <ip> <path>: --tokens-only for a node whose unit loads its token file as
+# an encrypted systemd credential. The plain text goes from the pipe into systemd-creds and is written to
+# no disk. The old credential is kept beside the new one and put back if the node does not come back.
+write_credential() {
+  local name="$1" alias="$2" ip="$3" cred="$4" unit health why
+  unit=$(node_opt "$name" unit aivoicebus)
+  health=$(node_opt "$name" health "$ip:$PORT")
+  if [ "$APPLY" = 0 ]; then
+    echo "   would: write the token file ($(node_tokens | grep -c .) token(s)) into the encrypted credential $cred and restart $unit (node.env, unit and binary are left alone)"
+    return 0
+  fi
+  if ! ssh_ok "$alias"; then
+    echo "   UNREACHABLE, skipping (re-run later with: $0 --apply --tokens-only $name)"; SKIPPED+=("$name"); return 0
+  fi
+  # a path the unit does not load would be written, restarted and found healthy, with nothing changed
+  if ! ssh -n "$alias" "systemctl cat $unit | grep -qxF LoadCredentialEncrypted=token:$cred && [ -s $cred ]"; then
+    echo "   $name: $unit does not load $cred as the credential \"token\", or there is no such file. Nothing was changed on it." >&2
+    FOREIGN+=("$name"); return 0
+  fi
+  if [ -z "${AIVOICEBUS_FORCE_TOKEN:-}" ] && ! why=$(token_write_problem "$TOKEN_FILE" "$ip"); then
+    echo "   $name $why. Refusing to overwrite its token file. AIVOICEBUS_FORCE_TOKEN=1 overrides, for a node whose token you are deliberately replacing." >&2; exit 1
+  fi
+  node_tokens | ssh "$alias" "umask 077 && rm -f $cred.new && systemd-creds encrypt --name=token - $cred.new"
+  ssh -n "$alias" "set -e
+    cp -p $cred $cred.prev
+    mv -f $cred.new $cred
+    systemctl restart $unit || true
+    $(node_up_cmd "${health%:*}" "${health##*:}" "${AIVOICEBUS_HEALTH_WAIT:-40}" "$unit")
+    if up; then echo '   healthy'; exit 0; fi
+    echo '   NOT healthy; last log lines:'; journalctl -u $unit -n 15 --no-pager
+    cp -p $cred.prev $cred; systemctl restart $unit || true
+    if up; then echo '   previous token credential restored'; else echo '   previous token credential restored, and the node is still not healthy'; fi
+    exit 1"
+}
+
 for n in "${NODES[@]}"; do IFS=: read -r name alias ip <<<"$n"
   [ -z "$ONLY" ] || [ "$ONLY" = "$name" ] || continue
   if [ "$BINARY_ONLY" = 1 ]; then
@@ -276,6 +314,10 @@ for n in "${NODES[@]}"; do IFS=: read -r name alias ip <<<"$n"
   peers=$(peers_for "$name")
   echo; echo "== $name ($alias, $ip:$PORT) peers: $peers"
   if node_custom "$name"; then
+    cred=$(node_opt "$name" tokencred "")
+    if [ "$TOKENS_ONLY" = 1 ] && [ -n "$cred" ]; then
+      write_credential "$name" "$alias" "$ip" "$cred"; continue
+    fi
     echo "   $name is run its own way (options on its line in nodes.conf): only --binary-only upgrades it. Nothing was changed on it." >&2
     [ "$APPLY" = 0 ] || FOREIGN+=("$name")
     continue

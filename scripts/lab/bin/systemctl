@@ -34,7 +34,16 @@ start_node() {
   line=$(sed -n 's/^ExecStart=//p' "$unit")
   [ -n "$line" ] || { echo "lab systemctl: the unit has no ExecStart" >&2; exit 1; }
   line=$(printf '%s' "$line" | LAB_ROOT="$root" "$LAB/bin/rewrite")
-  line=${line//%d/$root/etc/aivoicebus}
+  local creds="$root/etc/aivoicebus" cname cpath # %d: the plain files, unless the unit loads encrypted ones
+  if grep -q '^LoadCredentialEncrypted=' "$unit"; then
+    creds="$root/run/credentials"
+    rm -rf "$creds"; install -d -m 700 "$creds"
+    while IFS=: read -r cname cpath; do # a unit whose credential cannot be loaded does not start
+      cpath=$(printf '%s' "$cpath" | LAB_ROOT="$root" "$LAB/bin/rewrite")
+      LAB_ROOT="$root" "$LAB/bin/systemd-creds" decrypt "--name=$cname" "$cpath" "$creds/$cname" || return 1
+    done < <(sed -n 's/^LoadCredentialEncrypted=//p' "$unit")
+  fi
+  line=${line//%d/$creds}
   export NODE ADDR PEERS RELEASE_ARGS OBSERVER_ARGS BOOTSTRAP_ARGS LEASE_RETENTION_ARGS AIVOICEBUS_REQUIRE_SIGNED # systemd exports every EnvironmentFile line
   local argv
   eval "argv=( $line )" # the same word splitting systemd does: ${VAR} whole, $VAR split
@@ -44,9 +53,10 @@ start_node() {
 
 cmd="${1:-}"; shift || true
 name=aivoicebus
-case "$cmd" in restart | start | stop | is-active | show) name=${1:-aivoicebus}; name=${name%.service} ;; esac
+case "$cmd" in restart | start | stop | is-active | show | cat) name=${1:-aivoicebus}; name=${name%.service} ;; esac
 case "$cmd" in
   daemon-reload | enable | disable) exit 0 ;;
+  cat) LAB_ROOT="$root" "$LAB/bin/rewrite" <"$root/etc/systemd/system/$name.service" ;; # with the node's paths
   restart) stop_node; start_node ;;
   start) [ -f "$root/run/pid" ] || start_node ;;
   stop) stop_node ;;

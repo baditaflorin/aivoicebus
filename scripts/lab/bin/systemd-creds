@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Lab stand-in for systemd-creds on a node: a credential is a header naming it and its content in
+# base64, so a test can tell it from plain text. decrypt refuses another name, as systemd does.
+# A node with a `break-credential` file writes one that cannot be decrypted.
+#   systemd-creds encrypt --name=NAME IN|- OUT
+#   systemd-creds decrypt --name=NAME IN OUT|-
+set -u
+cmd="$1"; name="${2#--name=}"; in="$3"; out="$4"
+case "$cmd" in
+  encrypt)
+    [ "$in" != - ] || in=/dev/stdin
+    [ ! -e "${LAB_ROOT:-/nonexistent}/break-credential" ] || { echo broken >"$out"; exit 0; }
+    { echo "LABCRED $name"; base64 <"$in"; } >"$out" ;;
+  decrypt)
+    [ "$(head -n 1 "$in")" = "LABCRED $name" ] || { echo "Failed to decrypt: not a credential named $name" >&2; exit 1; }
+    if [ "$out" = - ]; then tail -n +2 "$in" | base64 -d; else tail -n +2 "$in" | base64 -d >"$out"; fi ;;
+  *) echo "lab systemd-creds: unsupported: $cmd" >&2; exit 1 ;;
+esac
