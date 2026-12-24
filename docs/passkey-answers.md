@@ -34,8 +34,8 @@ one touch each ([person-messages.md](person-messages.md)).
 
 ## What these answers may not decide, and how far that is enforced
 
-An answer from the page may approve a merge or a deploy that its question names, also to production: whoever takes over the page while a
-sign-in lasts can approve one too. It must never authorise deleting data, spending money, anything else irreversible, or wider access. The agent sees an
+An answer from the page may approve a merge, a deploy or a load of data that its question names, also to production: whoever takes over the
+page while a sign-in lasts can approve one too. A load that replaces what is there stays in the app, and so does anything else about production. It must never authorise deleting data, spending money, anything else irreversible, or wider access. The agent sees an
 ordinary answer to its question, so this is not enforced by the signature. Two things stand in its way, and neither is a proof:
 
 - The hook keeps a question in the agent's app when its words, options or descriptions sound like one of these (`notFromAPage` in
@@ -71,7 +71,31 @@ An agent in Claude's desktop app often ends its turn with a question in the app'
 it comes from a hook and not from the person. It cannot loop: one question is stopped once, another only after the session did use the question
 tool, and after three stops without an answer from the page the session is left alone for 12 hours. A question with the app's own
 button for a merge, a commit or a pull request is stopped too: the agent asks it in words and does it itself when told to, under its own
-permission rules. Questions the page may not decide, and buttons only the app can carry out (archive, new session), are not stopped. A question written only in the closing message is not seen by this.
+permission rules. Questions the page may not decide, and buttons only the app can carry out (archive, new session), are not stopped.
+
+## Questions of a turn that is over
+
+A turn that ended with a question, in `wrap_up` or as the last line of the closing message, is offered to the page too, hold or no hold. Nobody
+waits for it, so the page keeps it apart from the questions of agents that stopped. An answer takes two steps, and what wakes the session is
+never the answer:
+
+1. The machine checks the signed answer exactly as above, for this session and these words, and keeps it.
+2. The session's `Stop` hook wakes it with a text that says it is a hook, approves nothing and carries no answer, and asks it to put the same
+   question again with `AskUserQuestion`. That tool's hook then gives the kept answer as the tool's result, once.
+
+The question must come back in the same words and still offer every choice the person had. If not, or if it now sounds like something the page
+may not decide, the kept answer is thrown away, the page says so, and the question is a new one. A woken session has 5 minutes to ask.
+
+What the page is told: `kept` (checked, the session is paused), `waking`, then `delivered` only once the question tool has the answer, or
+`refused` with the reason. `closed` means the session went on by itself.
+
+**A paused session cannot be woken.** Claude's desktop app stops the process of idle sessions, soon when memory is short (a median of 18 idle
+minutes on one busy Mac), and only a message starts it again; opening the session does not. The page is told, and the answer is kept, for up to 8
+hours after the turn ended. Any word written to the session there starts it, and its `SessionStart` hook wakes it for the answer at once. The text then
+adds that what the person wrote since counts more. While a hold is on, closing questions go to the question tool, and a session that waits in it is not paused.
+
+What it costs: a waiting hook is a shell asleep on a named pipe (nothing polls). One listener a machine, `question-hook --listen`, looks at the
+mesh every 5 seconds, every second while the person is signed in; a hook starts it, and it ends when no question is left. Not on Windows.
 
 ## The parts
 
@@ -81,6 +105,8 @@ permission rules. Questions the page may not decide, and buttons only the app ca
 | waiting for the one valid answer | `hook.AwaitAnswer` | no |
 | the page's relay, for a dashboard to mount | `answers` | no |
 | Claude Code's question tool | `hook.RunQuestion` | yes |
+| turns that are over: the listener | `hook.Listen` | no |
+| turns that are over: the hooks that wait and wake | `hook.RunEnded` | yes |
 
 Another agent needs an adapter like `RunQuestion`: it turns that agent's question into `person.Ask` values and hands the answers back in the
 agent's own way. None but Claude Code's is written or tested.
@@ -105,13 +131,17 @@ aivoicebus person passkey list
 aivoicebus person passkey untrust NAME
 ```
 
-and Claude Code gets this hook (`setup` does not install it). It is Claude Code's documented way to give `AskUserQuestion` its answers
-([hooks](https://code.claude.com/docs/en/hooks)). The timeout is longer than the longest hold; a hook cut off by it leaves the question to the app:
+and Claude Code gets these hooks (`setup` does not install it). It is Claude Code's documented way to give `AskUserQuestion` its answers
+([hooks](https://code.claude.com/docs/en/hooks)). The timeout is longer than the longest hold; a hook cut off by it leaves the question to the app. The last two are for turns that are over:
 
 ```json
 {"hooks": {"PreToolUse": [{"matcher": "AskUserQuestion|mcp__ccd_turn__wrap_up",
-  "hooks": [{"type": "command", "command": "aivoicebus question-hook --tool claude", "timeout": 30000}]}]}}
+  "hooks": [{"type": "command", "command": "aivoicebus question-hook --tool claude", "timeout": 30000}]}],
+ "Stop": [{
+  "hooks": [{"type": "command", "command": "aivoicebus question-hook --tool claude", "timeout": 30000, "asyncRewake": true}]}],
+ "SessionStart": [{"matcher": "resume",
+  "hooks": [{"type": "command", "command": "aivoicebus question-hook --tool claude", "timeout": 30000, "asyncRewake": true}]}]}}
 ```
 
 An earlier try woke an idle session with a signed text (`Stop` hook, `asyncRewake`). It was delivered, but the sessions did not take it as the
-person's answer, because Claude Code marks such text as not user input. It was removed.
+person's answer, because Claude Code marks such text as not user input. That is right, and it is why the text that wakes a session now carries none.

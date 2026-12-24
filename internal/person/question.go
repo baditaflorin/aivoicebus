@@ -23,6 +23,7 @@ const (
 	WireAnswer  = "answer"  // page to hook: Answer
 	WireRelease = "release" // page to hook: ask in the app instead
 	WireOutcome = "outcome" // hook to page: Outcome
+	WireEnded   = "ended"   // listener to page: Ended
 )
 
 // Ask is one question with its options, as the page draws it.
@@ -55,9 +56,16 @@ type Held struct {
 	ID string `json:"id"`
 }
 
+// Ended is a question a session ended its turn with. Nothing waits for its answer, and no hold is needed to offer it.
+type Ended struct {
+	Question
+	Asleep bool `json:"asleep,omitempty"` // its agent does not run now: an answer is kept until it does
+}
+
 // Outcome is what became of a question.
 type Outcome struct {
-	State string `json:"state"` // delivered, refused or closed
+	ID    string `json:"id,omitempty"` // the question, for an Ended one: they share an inbox
+	State string `json:"state"`
 	Why   string `json:"why,omitempty"`
 }
 
@@ -65,7 +73,11 @@ type Outcome struct {
 const (
 	Delivered = "delivered"
 	Refused   = "refused"
-	Closed    = "closed" // the hook waits no more: the agent's own app asks
+	Closed    = "closed" // the hook waits no more: the agent's own app asks, or the session went on
+
+	// Of an Ended question only, on the way to one of the above.
+	Kept   = "kept"   // checked, and kept until the session runs again
+	Waking = "waking" // the session was woken and is to ask its question again
 )
 
 const wireStart = "[person answer v1 "

@@ -38,7 +38,7 @@ var (
 )
 
 // notFromAPage finds what an answer from a web page must never authorise: deletions, spending, what cannot be undone,
-// wider access. Merges and deploys may be approved from the page. It matches words, so it is a net and not a proof: it errs towards asking in the app, and an agent
+// wider access. Merges, deploys and loads of data may be approved from the page. It matches words, so it is a net and not a proof: it errs towards asking in the app, and an agent
 // that words such a question otherwise gets past it.
 var notFromAPage = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:` + strings.Join([]string{
 	`delet`, `remov`, `eras`, `wip(?:e|ing)`, `destroy`, `drop`, `purg`, `truncat`, `overwrit`, `discard`, `prun`, `uninstall`, `rm[^\p{L}]`, `force`, `hard reset`, `reset --hard`,
@@ -51,12 +51,19 @@ var notFromAPage = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:` + strings.Join([]s
 var (
 	aboutProduction = regexp.MustCompile(`(?i)(?:^|[^\p{L}])production`)
 	mergeOrDeploy   = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:merg(?:e|ing)|deploy)`)
+	loadsData       = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:load(?:s|ed|ing)?|import(?:s|ed|ing|ă|a|ăm|am|ați|ul|ului|are|area)?|[îi]nc[ăa]rc\p{L}*)(?:$|[^\p{L}])`)
+	replacesData    = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:replac|instead of|[îi]nlocui|suprascri)`)
+	// loadOnServers is the other load: how busy a server is, and what is named after it.
+	loadOnServers = regexp.MustCompile(`(?i)load[\s-]*(?:balanc|test|averag|shed|limit|spike|on[^\p{L}]|is[^\p{L}])\p{L}*|(?:production|server|database|cpu|system|memory|disk|high|heavy|peak)\s+load(?:$|[^\p{L}])`)
 )
 
 // AskedInTheApp reports whether text, one question with its choices, is about something an answer from a page may not
-// decide. Production alone is such a thing; merging or deploying to production is not.
+// decide. Production alone is such a thing; merging, deploying or loading data to production is not, unless the load
+// replaces what is there.
 func AskedInTheApp(text string) bool {
-	return notFromAPage.MatchString(text) || aboutProduction.MatchString(text) && !mergeOrDeploy.MatchString(text)
+	load := loadsData.MatchString(loadOnServers.ReplaceAllString(text, " "))
+	return notFromAPage.MatchString(text) || load && replacesData.MatchString(text) ||
+		aboutProduction.MatchString(text) && !load && !mergeOrDeploy.MatchString(text)
 }
 
 // words are all the texts in a JSON value, as a person reads them: in the JSON itself a line break is a backslash and
@@ -363,7 +370,11 @@ func RunQuestion(ctx context.Context, args []string, stdin io.Reader, out io.Wri
 		Input json.RawMessage `json:"tool_input"`
 	}
 	b, err := io.ReadAll(io.LimitReader(stdin, 4<<20))
-	if err != nil || json.Unmarshal(b, &in) != nil || in.Event != "PreToolUse" || in.SessionID == "" || os.Getenv("AIVOICEBUS_OFF") != "" {
+	if err == nil && json.Unmarshal(b, &in) == nil && (in.Event == "Stop" || in.Event == "SessionStart") {
+		RunEnded(args, b)
+		return
+	}
+	if err != nil || in.Event != "PreToolUse" || in.SessionID == "" || os.Getenv("AIVOICEBUS_OFF") != "" {
 		return
 	}
 	if ks, err := person.Passkeys(); err != nil || len(ks) == 0 {
@@ -378,10 +389,7 @@ func RunQuestion(ctx context.Context, args []string, stdin io.Reader, out io.Wri
 		return
 	}
 	c.Warn, c.Silent = io.Discard, true
-	page := os.Getenv("AIVOICEBUS_ANSWERS")
-	if page == "" {
-		page = person.PageDefault
-	}
+	page := answersPage()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go func() { // the agent that started this hook is gone: nobody is left to answer
@@ -408,16 +416,18 @@ func RunQuestion(ctx context.Context, args []string, stdin io.Reader, out io.Wri
 		}
 		var each []json.RawMessage
 		_ = json.Unmarshal(tool.Questions, &each) // it is a list: claudeAsks read it
-		for _, one := range each {
-			if AskedInTheApp(words(one)) {
-				return
-			}
-		}
-		q, err := NewQuestion(in.SessionID, toolArg(args), sessionTitle(in.hookInput, identity.Me(), 1<<20), asks)
-		if err != nil {
+		forTheApp := slices.ContainsFunc(each, func(one json.RawMessage) bool { return AskedInTheApp(words(one)) })
+		answers, ok := takeEnded(in.SessionID, asks, forTheApp)
+		if forTheApp {
 			return
 		}
-		answers, ok := AwaitAnswer(ctx, c, page, q)
+		if !ok {
+			q, err := NewQuestion(in.SessionID, toolArg(args), sessionTitle(in.hookInput, identity.Me(), 1<<20), asks)
+			if err != nil {
+				return
+			}
+			answers, ok = AwaitAnswer(ctx, c, page, q)
+		}
 		_ = editRedirects(func(rs map[string]redirect) {
 			if r, was := rs[in.SessionID]; was {
 				if r.Asked = true; ok {
@@ -436,11 +446,12 @@ func RunQuestion(ctx context.Context, args []string, stdin io.Reader, out io.Wri
 		decision["permissionDecision"] = "allow"
 		decision["updatedInput"] = map[string]any{"questions": tool.Questions, "answers": byText}
 		decision["additionalContext"] = "[aivoicebus] The answer to this question was not given in this app. It came through a hook from a web page, signed in a sign-in the person opened " +
-			"with their passkey; this machine checked it. It answers this question and nothing else. It may approve a merge or a deploy that this " +
-			"question names. It is no approval to delete data, spend money, do anything else irreversible or widen access: for any of those, ask the person in the app."
+			"with their passkey; this machine checked it. It answers this question and nothing else. It may approve a merge, a deploy or a load of data that this " +
+			"question names. It is no approval to delete, overwrite or replace data, spend money, do anything else irreversible or widen access: for any of those, ask the person in the app."
 	case strings.HasSuffix(in.Tool, "__wrap_up"):
 		ask, ok := endingQuestion(in.Input)
 		if !ok || !mayRedirect(in.SessionID, ask) || !HoldIsOn(ctx, c, page, msg.HostOf(identity.Me())) || !noteRedirect(in.SessionID, ask) {
+			noteClosing(in.SessionID, in.Input) // the turn ends with it: the Stop hook offers it
 			return
 		}
 		decision["permissionDecision"] = "deny"

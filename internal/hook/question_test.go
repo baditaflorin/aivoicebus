@@ -125,7 +125,7 @@ func TestAnAnswerFromThePageAnswersTheQuestion(t *testing.T) {
 	if h := got.H; h.Event != "PreToolUse" || h.Decision != "allow" || h.Input.Answers["Blue or green?"] != "Green" || string(h.Input.Questions) != colours {
 		t.Fatal(out)
 	}
-	if !strings.Contains(got.H.Context, "not given in this app") || !strings.Contains(got.H.Context, "no approval to delete") || !strings.Contains(got.H.Context, "may approve a merge or a deploy") {
+	if !strings.Contains(got.H.Context, "not given in this app") || !strings.Contains(got.H.Context, "no approval to delete, overwrite or replace data") || !strings.Contains(got.H.Context, "may approve a merge, a deploy or a load of data") {
 		t.Fatal("the session must be told where the answer came from:", got.H.Context)
 	}
 	if o := l.outcome(t); o.State != person.Delivered {
@@ -240,6 +240,49 @@ func TestWhatIsNotOfferedToThePage(t *testing.T) {
 	for _, ok := range []string{"Which colour for the header?", "Card layout or list layout?", "What is the root cause?", "Keep the border?", "Merge pull request 12?", "Deploy version 3 to production?", "Mergem și facem deploy în production?"} {
 		if AskedInTheApp(ok) {
 			t.Errorf("%q can be asked on the page", ok)
+		}
+	}
+}
+
+func TestALoadIntoProductionMayBeAskedOnThePage(t *testing.T) {
+	ask := func(question string, options ...string) string {
+		var o []map[string]string
+		for _, label := range options {
+			o = append(o, map[string]string{"label": label})
+		}
+		raw, _ := json.Marshal(map[string]any{"question": question, "options": o})
+		return words(raw)
+	}
+	for _, ok := range []string{
+		ask("Load the Geneva register into production?", "Load it", "Not now"),
+		ask("Go on with production?", "Import the new companies", "Wait"),
+		ask("Încarc registrul în production?", "Da", "Nu"),
+		ask("Facem încărcarea în production?", "Da", "Nu"),
+		ask("Start the load into production?", "Start", "Wait"),
+	} {
+		if AskedInTheApp(ok) {
+			t.Errorf("%q can be asked on the page", ok)
+		}
+	}
+	for _, not := range []string{
+		ask("Load the Geneva register into production?", "Load it and drop the old table", "Not now"),
+		ask("Load the Geneva register into production?", "Load it and replace the old rows"),
+		ask("Load the register and overwrite what is there?", "Yes"),
+		ask("Truncate, then load into production?", "Yes"),
+		ask("Load it into production for $20?", "Yes"),
+		ask("Load it and grant the reader access?", "Yes"),
+		ask("Încarc în production și înlocuiesc datele?", "Da"),
+		ask("Download the production list?", "Yes"),
+		ask("Move the production workload?", "Yes"),
+		ask("An important production change?", "Yes"),
+		ask("Change the production load balancer?", "Yes"),
+		ask("Production load is high. Restart it?", "Restart"),
+		ask("Reduce the load on production by a restart?", "Yes"),
+		ask("Run a load test against production?", "Yes"),
+		ask("Restart production?", "Yes"),
+	} {
+		if !AskedInTheApp(not) {
+			t.Errorf("%q belongs in the app", not)
 		}
 	}
 }

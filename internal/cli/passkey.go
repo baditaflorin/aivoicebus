@@ -22,6 +22,10 @@ import (
 func questionHookCmd(args []string, s Streams) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
+	if slices.Equal(args, []string{"--listen"}) {
+		hook.Listen(ctx)
+		return nil
+	}
 	if s.In != nil {
 		hook.RunQuestion(ctx, args, s.In, s.Out)
 	}

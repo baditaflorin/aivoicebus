@@ -62,6 +62,7 @@ func (l *lab) start(t *testing.T) {
 
 type page struct {
 	Questions []Item `json:"questions"`
+	Ended     []Item `json:"ended"`
 	Until     int64  `json:"held_until"`
 	Error     string `json:"error"`
 }
