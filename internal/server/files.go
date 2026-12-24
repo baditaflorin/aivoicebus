@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/baditaflorin/aivoicebus/internal/msg"
+	"github.com/baditaflorin/aivoicebus/internal/secrets"
 )
 
 // A node can hold a file for a few minutes so a message can point at it without a separate
@@ -71,10 +72,16 @@ func (errFull) Error() string {
 
 func (b *fileBox) put(data []byte, ttl time.Duration, burn bool) (string, time.Time, error) {
 	raw := make([]byte, 16)
-	if _, err := rand.Read(raw); err != nil {
-		return "", time.Time{}, err
+	id := ""
+	for range 8 { // the id goes into a message, and one that reads as a credential would have it refused
+		if _, err := rand.Read(raw); err != nil {
+			return "", time.Time{}, err
+		}
+		id = base64.RawURLEncoding.EncodeToString(raw)
+		if _, looks := secrets.Strong("/v1/files/" + id); !looks {
+			break
+		}
 	}
-	id := base64.RawURLEncoding.EncodeToString(raw)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.sweep()
