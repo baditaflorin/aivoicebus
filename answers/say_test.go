@@ -82,6 +82,8 @@ func TestThePersonWritesOnThePage(t *testing.T) {
 		t.Fatalf("%+v", p)
 	}
 	in := l.sign(t, p, nil)
+	// The nodes know a repeat by its text and its lifetime in whole seconds, counted down to the signed expiry: post it all within one.
+	time.Sleep(time.Until(time.Now().Truncate(time.Second).Add(time.Second)))
 	if r, code := say(t, s, "POST", in); code != 200 || r.ID != p.ID {
 		t.Fatal(code, r.Error)
 	}
