@@ -12,6 +12,7 @@ import (
 
 	"github.com/baditaflorin/aivoicebus/internal/client"
 	"github.com/baditaflorin/aivoicebus/internal/msg"
+	"github.com/baditaflorin/aivoicebus/internal/myleases"
 	"github.com/baditaflorin/aivoicebus/internal/outbox"
 	"github.com/baditaflorin/aivoicebus/internal/view"
 )
@@ -276,6 +277,7 @@ func leaseWait(c *client.Client, me string, args []string, s Streams) error {
 	if d := time.Since(start); d >= time.Minute {
 		waited = fmt.Sprintf(", after %s in line", d.Round(time.Minute))
 	}
+	myleases.Note(me, key, *note, *ttl, *out.Exp)
 	fmt.Fprintf(s.Out, "you hold %s until %s (lease %s)%s; release it with: aivoicebus lease release %s\n", key, view.When(*out.Exp, time.Now()), out.ID, waited, key)
 	return nil
 }

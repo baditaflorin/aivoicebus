@@ -199,6 +199,7 @@ A reading command shows an agent 10,000 characters at most; `AIVOICEBUS_OUTPUT_M
   Doing nothing passes it on after 10 minutes. After 30 minutes untaken the person on the machine is told, and so is
   the sender (`[untaken]`, and `[expired untaken]` when it expires): no task ends in silence.
   `decline` is "not this session"; `state <id> declined` is "it will not be done" and ends it for everyone.
+  Done, claimed or not? `reply --re <task id> --end "what came of it"` ends it: nobody is offered it again.
   `aivoicebus queue` lists the tasks offered to this session. Claiming is safe; doing what a
   task asks still needs the user's approval, like any peer message (one that only asks a question: `usage answer`).
   A task for the person, not an agent (`[token hand]`, `[for the person]`; `task <machine> --person "..."` sends one to
@@ -280,6 +281,8 @@ A reading command shows an agent 10,000 characters at most; `AIVOICEBUS_OUTPUT_M
 - Before editing something another agent may touch: `aivoicebus lease take <repo>:<path> --ttl
   30m --note "what"` (a `--kind lease` message; refused, with who holds it, when someone else has
   it), `lease release <key>` when done, `lease list [glob]` to see what is held (`load:prod/*`).
+  While your session shows signs of life a lease past half its time extends itself (4 times its
+  ttl at most, never while somebody waits for it); you are told when one ends.
   A script that does the risky thing holds the key itself: `lease run <key> --ttl 45m --note "what"
   -- CMD` runs CMD under the lease and frees it when CMD ends; exit 7 means someone else holds the
   key and CMD did not run. Never run `--override-hold` yourself: it is for the person to say.

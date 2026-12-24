@@ -52,6 +52,9 @@ func Decline(c *client.Client, me string, who Caller, id, note string, warn io.W
 		}
 		return r, fmt.Errorf("task %s was already taken by %s at %s: there is nothing to pass on (`aivoicebus queue` lists the open ones)", id, view.Name(owner.From, msg.MaxIdentity), view.WhenSec(owner.At, time.Now()))
 	}
+	if end, closed := msg.TaskClosed(task, ms); closed {
+		return r, ClosedError(task, end, "passed on")
+	}
 	for _, m := range ms {
 		if m.From == me && m.Retracted == nil && msg.IsDecline(m) {
 			r.ID = m.ID

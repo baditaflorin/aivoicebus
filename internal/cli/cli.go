@@ -9,11 +9,13 @@ import (
 	"io"
 	"os"
 	"slices"
+	"time"
 
 	"github.com/baditaflorin/aivoicebus/internal/client"
 	"github.com/baditaflorin/aivoicebus/internal/config"
 	"github.com/baditaflorin/aivoicebus/internal/identity"
 	"github.com/baditaflorin/aivoicebus/internal/msg"
+	"github.com/baditaflorin/aivoicebus/internal/myleases"
 	"github.com/baditaflorin/aivoicebus/internal/outbox"
 	"github.com/baditaflorin/aivoicebus/internal/version"
 	"github.com/baditaflorin/aivoicebus/internal/view"
@@ -183,6 +185,7 @@ func Run(args []string, s Streams) int {
 	}
 	code := exitCode(err)
 	noteFriction(args[0], args[1:], err, code)
+	tendLeases(args[0], s)
 	err = withNextStep(err, args[0])
 	var ee exitError
 	switch {
@@ -195,6 +198,29 @@ func Run(args []string, s Streams) int {
 		fmt.Fprintln(s.Err, "error:", view.Sanitise(err.Error()))
 	}
 	return code
+}
+
+// tendLeases extends, or reports the end of, the leases of the agent session that just ran command
+// (package myleases). Its lines go to stderr, so a command's output stays what a script parses.
+func tendLeases(command string, s Streams) {
+	if command == "hook" || command == "question-hook" || command == "mcp" || command == "lease" {
+		return // the hooks tend them themselves, and `lease` is about them already
+	}
+	if agent, _ := identity.AgentCaller(); !agent {
+		return
+	}
+	me := identity.Me()
+	if !myleases.Due(me, time.Now()) {
+		return
+	}
+	c, err := client.FromEnv()
+	if err != nil {
+		return
+	}
+	c.Warn = io.Discard
+	for _, line := range myleases.Tend(c, me, time.Now()) {
+		fmt.Fprintln(s.Err, line)
+	}
 }
 
 // agentReader reports whether an agent reads what command prints: the hooks and the MCP server

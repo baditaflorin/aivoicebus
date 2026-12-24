@@ -81,7 +81,7 @@ func lookAtKey(c *client.Client, me, key string, agree time.Duration) (keyState,
 			}
 			if held++; st.holder == nil {
 				h := msg.Holders(v)[i]
-				st.holder, st.latest = &h, latestClaim(v, h)
+				st.holder, st.latest = &h, msg.LatestClaim(v, h)
 			}
 		}
 		if st.holder != nil && st.holder.By == me {
@@ -112,17 +112,6 @@ func winnerOf(views [][]msg.Lease, nodes int, key, me string) string {
 		}
 	}
 	return id
-}
-
-// latestClaim is the id of the newest live claim of h's holder on its key: the provenance of a renewal.
-func latestClaim(live []msg.Lease, h msg.Lease) string {
-	latest := h
-	for _, l := range live {
-		if l.Key == h.Key && l.By == h.By && (msg.TakeRef{ID: latest.ID, At: latest.At}).Earlier(msg.TakeRef{ID: l.ID, At: l.At}) {
-			latest = l
-		}
-	}
-	return latest.ID
 }
 
 // writeClaim writes this session's lease on key. Its Exp is no later than the ttl from before it was

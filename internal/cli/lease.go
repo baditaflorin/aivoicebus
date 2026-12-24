@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/baditaflorin/aivoicebus/internal/client"
 	"github.com/baditaflorin/aivoicebus/internal/identity"
 	"github.com/baditaflorin/aivoicebus/internal/msg"
+	"github.com/baditaflorin/aivoicebus/internal/myleases"
 	"github.com/baditaflorin/aivoicebus/internal/outbox"
 	"github.com/baditaflorin/aivoicebus/internal/sshkeys"
 	"github.com/baditaflorin/aivoicebus/internal/view"
@@ -21,6 +23,15 @@ func leaseCmd(args []string, s Streams) error {
 	usage := outbox.Usagef("usage: lease take KEY [--ttl 30m] [--note TEXT]   |   lease wait KEY [--for 4h] [--ttl 30m] [--note TEXT]   |   lease release KEY   |   lease list [--json] [GLOB...]   |   lease run KEY [--wait] [--ttl 30m] [--note TEXT] [--override-hold WHY] -- CMD [ARGS...]   (KEY: e.g. hub:server.go, repo/branch, deploy:prod; GLOB: * any run, ? one character, e.g. 'load:prod/*')")
 	if len(args) == 0 {
 		return usage
+	}
+	if isHelp(args[0]) { // asked for, not mistyped: the answer and exit 0, with or without a node
+		leaseHelp(s.Out)
+		return nil
+	}
+	asked := args[0]
+	switch asked { // what agents try first
+	case "ls", "status", "show":
+		args = append([]string{"list"}, args[1:]...)
 	}
 	c, err := client.FromEnv()
 	if err != nil && args[0] != "run" { // run says what it does about no node (refuse, or --override-hold)
@@ -55,6 +66,12 @@ func leaseCmd(args []string, s Streams) error {
 			return writeJSON(s.Out, out)
 		}
 		free := freeLines(live, hs, globs)
+		if len(hs)+len(free) == 0 && len(globs) > 0 && (asked == "status" || asked == "show") && !slices.ContainsFunc(globs, func(g string) bool { return strings.ContainsAny(g, "*?") }) {
+			for _, key := range globs {
+				fmt.Fprintf(s.Out, "%s is free\n", view.OneLine(key, 120))
+			}
+			return nil
+		}
 		if len(hs)+len(free) == 0 && len(globs) > 0 {
 			fmt.Fprintf(s.Out, "(no leases held that match %s)\n", strings.Join(globs, " "))
 			return nil
@@ -117,6 +134,7 @@ func leaseCmd(args []string, s Streams) error {
 		if h != nil {
 			return fmt.Errorf("%s (taken at the same moment; yours is withdrawn): `aivoicebus lease wait %s` gets in line for it", leaseLine(*h, me), key)
 		}
+		myleases.Note(me, key, *note, *ttl, *out.Exp)
 		fmt.Fprintf(s.Out, "you hold %s until %s (lease %s); release it with: aivoicebus lease release %s\n", key, view.When(*out.Exp, time.Now()), out.ID, key)
 		return nil
 	case "wait":
@@ -138,6 +156,7 @@ func leaseCmd(args []string, s Streams) error {
 		if err != nil {
 			return err
 		}
+		myleases.Forget(me, args[1])
 		line, left := msg.Line(live, args[1]), false
 		if n == 0 { // a place in the line is given up the same way
 			for _, p := range line {
@@ -165,6 +184,24 @@ func leaseCmd(args []string, s Streams) error {
 		return nil
 	}
 	return usage
+}
+
+func isHelp(a string) bool { return a == "-h" || a == "-help" || a == "--help" || a == "help" }
+
+// leaseHelp is `lease --help`: the subcommands, a line each.
+func leaseHelp(w io.Writer) {
+	fmt.Fprint(w, `lease: hold a name (a file, a branch, a deploy) so two agents do not work on it at once.
+
+  lease take KEY [--ttl 30m] [--note TEXT]     hold it; refused, with who holds it, when someone else does
+  lease release KEY                            done with it
+  lease list [GLOB...]                         who holds what (also: ls; status KEY or show KEY says "KEY is free")
+  lease wait KEY [--for 4h]                    get in line and return once it is yours (run it in the background)
+  lease run KEY [--wait] -- CMD [ARGS...]      run CMD under the lease and free it after (exit 7: held by another)
+
+A lease taken with take or wait is extended by itself while your session stays at work, up to 4 times
+its ttl and never when somebody waits for it; you are told when one ends. KEY: e.g. repo/branch,
+deploy:prod. More: aivoicebus usage lease
+`)
 }
 
 // refuseOwnerKey keeps owner records out of the lease commands: they are written and removed by `owner`,

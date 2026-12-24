@@ -64,8 +64,8 @@ func (s *Store) lapsesLocked(me string, now time.Time) []msg.Message {
 }
 
 // lapseLocked is the notice reader me is owed about task m now, or false when it is owed none:
-// nobody has waited long enough, the task was taken, answered, withdrawn, replaced or settled, or
-// me already acknowledged the notice.
+// nobody has waited long enough, the task was taken, answered, closed, withdrawn, replaced or
+// settled, or me already acknowledged the notice.
 func (s *Store) lapseLocked(m msg.Message, me string, person bool, now time.Time) (msg.Message, bool) {
 	exp, expires := m.ExpiresAt()
 	expired := expires && now.After(exp)
@@ -76,6 +76,9 @@ func (s *Store) lapseLocked(m msg.Message, me string, person bool, now time.Time
 		return msg.Message{}, false
 	}
 	if _, taken := s.taskOwnerLocked(m); taken || s.answeredLocked(m) {
+		return msg.Message{}, false
+	}
+	if _, closed := s.taskClosedLocked(m); closed { // by its sender: answeredLocked counts only the others
 		return msg.Message{}, false
 	}
 	// Which notice, and when it fell due. Its words are put together only for one not yet read.

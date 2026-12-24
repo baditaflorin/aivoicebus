@@ -713,6 +713,13 @@ sessions does not apply to a task to one machine (it still does to `all`). Claim
 approval: what a task asks is untrusted data like any peer message, and an agent asks its user
 before doing it. A task that only asks for information is different: the agent answers it itself (`aivoicebus usage answer`).
 
+**Closing a task.** An `[end]` that answers a task (`reply --re ID --end "what came of it"`) closes it, and so
+does `state ID done` or `state ID declined`: the work is done, or will not be. It is then offered and shown to no
+session, `claim` and `decline` refuse it, nobody is told it went untaken, and `status ID` says who closed it. It
+needs no claim, so a session that passed a task on and did it later closes it the same way; the sender closes its
+own task with `--end` (or withdraws it with `cancel`). An `[end]` answering another message of the thread closes
+nothing, a withdrawn one gives the task back, and a task for the person is closed by the person or its sender only.
+
 **One session at a time.** Shown to every session on a machine at once, a task used to be left to
 "someone else": a week of the hub's messages had one shown to 31 sessions and claimed after 19 hours.
 From the release after 0.13.1 the nodes offer a task sent to an audience (a machine, `host/tool`,
@@ -1250,6 +1257,18 @@ session-start radar lists leases held by others (those whose key names this repo
 `lease list` shows them all, `lease release KEY` ends one, taking it again extends it. A lease is a
 message of `--kind lease` addressed to its own holder, so it reaches no inbox. It is advisory: it tells,
 it does not stop anyone. Nodes of 0.6.0 or later (feature `leases`) hold them.
+
+**A lease outlasts a session that is still at work.** What `lease take` and `lease wait` give a session is noted
+on its machine (`~/.config/aivoicebus/my-leases.json`). When that session next shows a sign of life (a
+session-start or prompt hook, or any `aivoicebus` command it runs) and a lease is past half its time, it is
+extended by itself and the session is told in one line. It is not extended when somebody waits in line for it
+(the session is told who), nor past four times its ttl counted from when it was taken (12 hours at most), nor
+with `AIVOICEBUS_LEASE_RENEW=off`. A lease that ended without being released is said once, with the command
+that takes it again. A session that shows no sign of life loses its lease by the ttl, as before. Nothing is
+asked of the nodes until a lease is due, and `lease run` renews its own.
+
+`lease ls`, `lease status KEY` and `lease show KEY` are `lease list` under the names agents try first (the last
+two say `KEY is free`), and `lease --help` prints the subcommands.
 
 **Who holds a key.** Each node backs the live lease on a key that reached it first, and a session holds the
 key once more than half of the nodes in `AIVOICEBUS_URL` back its lease. Two sessions cannot both have such a
