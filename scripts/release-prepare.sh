@@ -27,10 +27,12 @@ fetch() {
   mv "$t" "$d"
 }
 
+# safe.directory is the system one: compat.sh gives itself a HOME of its own, and a user who is not
+# root owns the clone the container (root) has to read, or the gates cannot name the commit
 run() { # run <shell commands>: in the pinned image, in the worktree
   docker run --rm --cpus "${AIVOICEBUS_PREPARE_CPUS:-8}" --memory "${AIVOICEBUS_PREPARE_MEM:-8g}" \
     -v "$W:$W" -v "$R/olds:/olds:ro" -w "$W" -e GOFLAGS=-buildvcs=false -e HOME=/tmp "$IMG" \
-    bash -c "git config --global --add safe.directory '*'; $1"
+    bash -c "git config --system --add safe.directory '*'; $1"
 }
 
 main() {
