@@ -531,6 +531,7 @@ cp "$LAB/nodes.conf" "$LAB/nodes.conf.std"
 N4="$LAB/nodes/lab_n4"; CRED="$N4/etc/credstore.encrypted/alt.cred"; UNITS="$N4/etc/systemd/system"
 creds() { LAB_ROOT="$N4" systemd-creds "$@"; }
 takes() { [ "$(code "$1" "$(url "$2")/v1/who")" = 200 ]; }
+cp -p "$N4/etc/aivoicebus/token" "$LAB/n4.token" # put back at the end, whatever this section left in the credential
 nodectl 4 stop
 mkdir -p "${CRED%/*}"
 creds encrypt --name=token "$N4/etc/aivoicebus/token" "$CRED"
@@ -591,7 +592,7 @@ out=$(deploy/machine-token.sh revoke mc --apply 2>&1); rc=$?
 [ "$(code "$LAB/mc.token" "$(url 4)/v1/who")" = 401 ] && pass "the node with the credential refuses the token" || fail "the credential node still takes it"
 
 # n4 goes back to the usual unit for the sections below
-(umask 077; creds decrypt --name=token "$CRED" - >"$N4/etc/aivoicebus/token")
+cp -p "$LAB/n4.token" "$N4/etc/aivoicebus/token"
 nodectl 4 stop aivoicebus-cred
 rm -f "$UNITS/aivoicebus-cred.service"; rm -rf "${CRED%/*}"
 cp "$LAB/nodes.conf.std" "$LAB/nodes.conf"
