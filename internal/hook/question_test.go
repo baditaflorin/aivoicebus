@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -174,11 +175,65 @@ func TestAStrangersSignInHoldsNothing(t *testing.T) {
 	QuestionReply = 200 * time.Millisecond
 	done := l.ask(t, t.Context(), colours)
 	l.say(t, person.PageDefault, person.WireSignIn, persontest.New(t).SignInFor(t, 20*time.Minute, nil).SignIn)
-	if o := l.outcome(t); o.State != person.Refused {
+	if o := l.outcome(t); o.State != person.Refused || o.Why != person.ErrUnknownPasskey.Error() {
 		t.Fatal(o)
 	}
 	if out := done(); out != "" {
 		t.Fatal(out)
+	}
+}
+
+func (l *questionLab) unknown(t *testing.T) (u person.Unknown) {
+	t.Helper()
+	if err := person.Unwire(l.next(t, person.WireUnknown).Body, &u); err != nil {
+		t.Fatal(err)
+	}
+	return u
+}
+
+func TestAMachineSaysThatItDoesNotKnowThePasskey(t *testing.T) {
+	l := newQuestionLab(t)
+	QuestionReply = 200 * time.Millisecond
+	other := persontest.New(t)
+	k, err := person.CheckPasskey("of-another-page", other.B64(), "https://elsewhere.example")
+	if err != nil || person.TrustPasskey(k) != nil { // the last in the list, and what is wrong with it says less
+		t.Fatal(err)
+	}
+	s := persontest.New(t).SignInFor(t, 20*time.Minute, nil).SignIn
+	done := l.ask(t, t.Context(), colours)
+	l.say(t, person.PageDefault, person.WireSignIn, s)
+	if u := l.unknown(t); u.Nonce != s.Nonce || u.None {
+		t.Fatal(u)
+	}
+	done()
+	done = l.ask(t, t.Context(), colours)
+	l.say(t, person.PageDefault, person.WireSignIn, l.key.SignInFor(t, 20*time.Minute, func(a *persontest.Assertion) { a.Origin = "https://evil.example" }).SignIn)
+	done()
+	if ms, _ := l.c.Peek(person.PageDefault); slices.ContainsFunc(ms, func(m msg.Message) bool { return person.WireKind(m.Body) == person.WireUnknown }) {
+		t.Fatal("a sign-in of another page is not a passkey this machine lacks")
+	}
+}
+
+func TestAMachineWithNoPasskeySaysSoOnceAnHour(t *testing.T) {
+	l := newQuestionLab(t)
+	if ok, err := person.UntrustPasskey("test-key"); !ok || err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if out := hookOn(t, call(colours)); out != "" {
+			t.Fatal(out)
+		}
+	}
+	m := l.next(t, person.WireUnknown)
+	if strings.Contains(m.Body, "Blue") || msg.HostOf(m.From) != "air" {
+		t.Fatal(m)
+	}
+	var u person.Unknown
+	if err := person.Unwire(m.Body, &u); err != nil || !u.None {
+		t.Fatal(u, err)
+	}
+	if ms, _ := l.c.Peek(person.PageDefault); len(ms) != 0 {
+		t.Fatal(ms)
 	}
 }
 

@@ -132,6 +132,7 @@ func personPasskey(args []string, s Streams) error {
 		return err
 	}
 	config.Audit(identity.Me(), "person passkey trust", k.Name+" "+fp+" "+k.Origin)
+	hook.TellUnknown(person.Unknown{}) // the page may be saying that this machine does not know the passkey
 	fmt.Fprintf(s.Out, "enrolled passkey %s (%s)\n", k.Name, fp)
 	return nil
 }
