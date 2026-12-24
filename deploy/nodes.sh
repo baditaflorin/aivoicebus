@@ -5,10 +5,12 @@
 #
 # A node line may end in options, for a node that is run its own way (another unit name or
 # binary path, health served on another address):
-#   name:alias:ip unit=NAME bin=/PATH health=IPv4:PORT
+#   name:alias:ip unit=NAME bin=/PATH health=IPv4:PORT tokencred=/PATH
 # NODES holds name:alias:ip alone; the options are asked for with node_opt and node_custom.
 # Such a node is upgraded only binary-only (deploy/install.sh --binary-only): no script writes
-# its unit, its settings or its token files.
+# its unit or its settings. Its token file is written only when its line has tokencred=: the file
+# its unit loads as the encrypted systemd credential "token" (LoadCredentialEncrypted=token:PATH).
+# tokencred= needs unit=, the unit that is restarted.
 NODES=()
 NODE_OPTS=()
 while IFS= read -r _line || [ -n "$_line" ]; do
@@ -20,11 +22,14 @@ while IFS= read -r _line || [ -n "$_line" ]; do
     _ok=0 # the values travel inside remote shell commands: plain characters only
     case "$_o" in
       unit=*) [[ "${_o#*=}" =~ ^[A-Za-z0-9_@][A-Za-z0-9_.@-]*$ ]] && _ok=1 ;;
-      bin=*) [[ "${_o#*=}" =~ ^(/[A-Za-z0-9_][A-Za-z0-9_.-]*)+$ ]] && _ok=1 ;;
+      bin=* | tokencred=*) [[ "${_o#*=}" =~ ^(/[A-Za-z0-9_][A-Za-z0-9_.-]*)+$ ]] && _ok=1 ;;
       health=*) [[ "${_o#*=}" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}:[0-9]{1,5}$ ]] && _ok=1 ;;
     esac
-    [ "$_ok" = 1 ] || { echo "nodes.conf: '$_o' on the line of ${_node%%:*} is not unit=NAME, bin=/PATH or health=IPv4:PORT" >&2; exit 2; }
+    [ "$_ok" = 1 ] || { echo "nodes.conf: '$_o' on the line of ${_node%%:*} is not unit=NAME, bin=/PATH, health=IPv4:PORT or tokencred=/PATH" >&2; exit 2; }
   done
+  case " $_opts " in
+    *" tokencred="*) case " $_opts " in *" unit="*) ;; *) echo "nodes.conf: the line of ${_node%%:*} has tokencred= and no unit=" >&2; exit 2 ;; esac ;;
+  esac
   NODES+=("$_node")
   NODE_OPTS+=("$_opts")
 done <"${AIVOICEBUS_NODES_CONF:-$(dirname "${BASH_SOURCE[0]}")/nodes.conf}"
@@ -47,7 +52,7 @@ node_opt() {
 
 # node_custom <name>: the node is run its own way (its line has options).
 node_custom() {
-  [ -n "$(node_opt "$1" unit "")$(node_opt "$1" bin "")$(node_opt "$1" health "")" ]
+  [ -n "$(node_opt "$1" unit "")$(node_opt "$1" bin "")$(node_opt "$1" health "")$(node_opt "$1" tokencred "")" ]
 }
 
 # node_urls prints the comma-separated client URL list, e.g. http://ip1:7777,http://ip2:7777

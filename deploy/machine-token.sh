@@ -131,7 +131,7 @@ revoke)
   else
     echo >&2
     echo "revoke did not finish.${still:+ Still accepting the token of $HOST, or not answering:$still.}" >&2
-    echo "Fix a node that failed. A node run its own way is not written by these scripts: take the \"$HOST:\" line out of its token file and restart it. Then run this command again (the token is kept as $DIR/.revoke-pending-$HOST until then)." >&2
+    echo "Fix a node that failed. A node run its own way is written by these scripts only if its line in nodes.conf has tokencred=; without it, take the \"$HOST:\" line out of its token file and restart it. Then run this command again (the token is kept as $DIR/.revoke-pending-$HOST until then)." >&2
     exit 1
   fi
   ;;

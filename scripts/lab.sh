@@ -526,6 +526,78 @@ out=$(deploy/install.sh --apply --tokens-only n1 2>&1); rc=$?
 out=$(deploy/machine-token.sh revoke hubx --apply 2>&1); rc=$?
 [ $rc = 0 ] && has "a revoke from the machine that keeps it is not held up" "revoked: no node accepts hubx's token" "$out" || { fail "revoke exit $rc"; echo "$out" | tail -8; }
 
+section "a node that loads its token file as an encrypted credential"
+cp "$LAB/nodes.conf" "$LAB/nodes.conf.std"
+N4="$LAB/nodes/lab_n4"; CRED="$N4/etc/credstore.encrypted/alt.cred"; UNITS="$N4/etc/systemd/system"
+creds() { LAB_ROOT="$N4" systemd-creds "$@"; }
+takes() { [ "$(code "$1" "$(url "$2")/v1/who")" = 200 ]; }
+nodectl 4 stop
+mkdir -p "${CRED%/*}"
+creds encrypt --name=token "$N4/etc/aivoicebus/token" "$CRED"
+rm -f "$N4/etc/aivoicebus/token"
+sed 's#^LoadCredential=token:.*#LoadCredentialEncrypted=token:/etc/credstore.encrypted/alt.cred#' "$UNITS/aivoicebus.service" >"$UNITS/aivoicebus-cred.service"
+nodectl 4 start aivoicebus-cred
+eventually "it serves with the token file from its credential" 15 takes "$TOKEN_FILE" 4
+sed 's#^n4:lab_n4:127.0.0.14$#& unit=aivoicebus-cred health=127.0.0.14:7777 tokencred=/etc/credstore.encrypted/alt.cred#' "$LAB/nodes.conf.std" >"$LAB/nodes.conf"
+
+out=$(deploy/install.sh --tokens-only n4 2>&1); has "the plan says the credential is written" "into the encrypted credential /etc/credstore.encrypted/alt.cred" "$out"
+out=$(deploy/machine-token.sh add mc --apply 2>&1); rc=$?
+MC="$HOME/.config/aivoicebus/machine-tokens/mc"
+[ $rc = 0 ] && has "a token is added through every node" "mc has its own token" "$out" || { fail "add with a credential node (exit $rc)"; echo "$out" | tail -12; }
+takes "$MC" 4 && pass "the node with the credential takes it" || fail "the credential node refuses the new token"
+takes "$MC" 5 && pass "and so does the node after it" || fail "the node after it did not get the token"
+[ ! -e "$N4/etc/aivoicebus/token" ] && pass "no plain token file is written there" || fail "a plain token file appeared"
+grep -qF "$(cat "$MC")" "$CRED" && fail "the credential holds the token in plain text" || pass "and the credential holds it encrypted"
+[ -s "$CRED.prev" ] && pass "the old credential is kept beside it" || fail "no old credential kept"
+
+# the guard reads the credential: a token only that node holds is seen, and only there
+{ creds decrypt --name=token "$CRED" -; echo "byhand:$(head -c 48 /dev/zero | tr '\0' 'z')"; } >"$LAB/byhand"
+creds encrypt --name=token "$LAB/byhand" "$CRED"
+before=$(sha256sum "$CRED")
+out=$(deploy/install.sh --apply --tokens-only n1 2>&1); rc=$?
+[ $rc != 0 ] && has "a token only that node holds stops a write anywhere" "n4: byhand (missing)" "$out" || fail "a token added by hand was not seen (exit $rc): $out"
+lacks "and no other node is named for it" "n1: byhand" "$out"
+[ "$(sha256sum "$CRED")" = "$before" ] && pass "and its credential is not touched" || fail "the credential changed"
+out=$(AIVOICEBUS_DROP_TOKENS=byhand deploy/install.sh --apply --tokens-only n4 2>&1); rc=$?
+[ $rc = 0 ] && pass "named in AIVOICEBUS_DROP_TOKENS it goes" || { fail "drop from the credential (exit $rc)"; echo "$out" | tail -8; }
+
+cp -p "$CRED" "$LAB/cred.good"; echo broken >"$CRED"
+out=$(deploy/install.sh --apply --tokens-only n1 2>&1); rc=$?
+[ $rc != 0 ] && has "a credential that cannot be read stops the run" "could not check which tokens n4 holds" "$out" || fail "an unreadable credential passed (exit $rc)"
+cp -p "$LAB/cred.good" "$CRED"
+
+touch "$N4/break-credential"
+before=$(sha256sum "$CRED")
+out=$(AIVOICEBUS_HEALTH_WAIT=5 deploy/install.sh --apply --tokens-only n4 2>&1); rc=$?
+rm -f "$N4/break-credential"
+[ $rc != 0 ] && has "a node that does not come back gets its old credential again" "previous token credential restored" "$out" || fail "a broken credential was left (exit $rc): $out"
+[ "$(sha256sum "$CRED")" = "$before" ] && takes "$MC" 4 && pass "and serves with it" || fail "it does not serve with the old credential"
+
+cp "$CRED" "${CRED%/*}/other.cred"
+sed 's#alt\.cred#other.cred#' "$LAB/nodes.conf" >"$LAB/other.conf"
+before=$(sha256sum "$CRED" "${CRED%/*}/other.cred")
+out=$(AIVOICEBUS_NODES_CONF="$LAB/other.conf" deploy/install.sh --apply --tokens-only n4 2>&1); rc=$?
+[ $rc = 3 ] && has "a file the unit does not load is not written" "does not load" "$out" || fail "wrong tokencred= (exit $rc): $out"
+[ "$(sha256sum "$CRED" "${CRED%/*}/other.cred")" = "$before" ] && pass "and nothing changes" || fail "wrong tokencred= changed the node"
+printf 'n4:lab_n4:127.0.0.14 tokencred=/etc/credstore.encrypted/alt.cred\n' >"$LAB/wrong.conf"
+out=$(AIVOICEBUS_NODES_CONF="$LAB/wrong.conf" deploy/install.sh --tokens-only 2>&1); rc=$?
+[ $rc = 2 ] && has "tokencred= without unit= is refused" "tokencred= and no unit=" "$out" || fail "tokencred= without unit= (exit $rc): $out"
+out=$(AIVOICEBUS_BIN="$NEW" deploy/install.sh --apply n4 2>&1); rc=$?
+[ $rc = 3 ] && has "a full install still leaves such a node alone" "only --binary-only upgrades it" "$out" || fail "full install on a credential node (exit $rc): $out"
+
+cp -p "$MC" "$LAB/mc.token"
+out=$(deploy/machine-token.sh revoke mc --apply 2>&1); rc=$?
+[ $rc = 0 ] && has "a revoke finishes with no step by hand" "revoked: no node accepts mc's token" "$out" || { fail "revoke with a credential node (exit $rc)"; echo "$out" | tail -12; }
+[ "$(code "$LAB/mc.token" "$(url 4)/v1/who")" = 401 ] && pass "the node with the credential refuses the token" || fail "the credential node still takes it"
+
+# n4 goes back to the usual unit for the sections below
+(umask 077; creds decrypt --name=token "$CRED" - >"$N4/etc/aivoicebus/token")
+nodectl 4 stop aivoicebus-cred
+rm -f "$UNITS/aivoicebus-cred.service"; rm -rf "${CRED%/*}"
+cp "$LAB/nodes.conf.std" "$LAB/nodes.conf"
+nodectl 4 start
+eventually "n4 is back under the usual unit" 15 takes "$TOKEN_FILE" 4
+
 section "a canary's earlier restart does not fail a good release"
 kill -KILL "$(serve_pid 1)"
 restarted_once() { [ "$(cat "$LAB/nodes/lab_n1/run/nrestarts" 2>/dev/null)" = 1 ]; }

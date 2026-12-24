@@ -424,10 +424,16 @@ by the other's next run; delete the file there when you revoke.
 `install.sh --binary-only` writes no token file and asks none of this.
 
 A node run its own way (options on its line in `deploy/nodes.conf`) gets no token file from these
-scripts. A rotation and `machine-token.sh add` stop at it and say it was left as it is.
-`machine-token.sh revoke` goes on to the other nodes, exits non-zero naming the nodes that still
-take the token, and finishes on a later run once the `<host>:` line was taken out of that node's
-token file by hand and it was restarted.
+scripts, unless its line also has `tokencred=/PATH` (with `unit=`): the file its unit loads as the
+encrypted systemd credential `token` (`LoadCredentialEncrypted=token:/PATH`). For such a node the
+token file is encrypted on the node from the ssh pipe, the unit is restarted, and the old credential
+(kept as `PATH.prev`) is put back if the node does not come back. It is read the same way when the
+nodes are asked what they hold. A unit that does not load that path is left alone.
+
+Without `tokencred=`, a rotation and `machine-token.sh add` stop at such a node and say it was left
+as it is. `machine-token.sh revoke` goes on to the other nodes, exits non-zero naming the nodes that
+still take the token, and finishes on a later run once the `<host>:` line was taken out of that
+node's token file by hand and it was restarted.
 
 - **Shared**: unrestricted. Its holder can send, acknowledge and retract as any machine, read any
   inbox and take the whole log, so it is the one to get rid of ("Retiring the shared token").

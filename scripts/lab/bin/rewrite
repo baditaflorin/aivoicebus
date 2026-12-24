@@ -3,6 +3,7 @@
 # Placeholders first, so a rewritten path is never rewritten again.
 sed -e 's#/etc/aivoicebus#@ROOT@/etc/aivoicebus#g' \
   -e 's#/etc/systemd/system#@ROOT@/etc/systemd/system#g' \
+  -e 's#/etc/credstore.encrypted#@ROOT@/etc/credstore.encrypted#g' \
   -e 's#/usr/local/bin#@ROOT@/usr/local/bin#g' \
   -e 's#/usr/local/lib/aivoicebus#@ROOT@/usr/local/lib/aivoicebus#g' \
   -e 's#/srv/aivoicebus-release#@ROOT@/srv/aivoicebus-release#g' \

@@ -6,5 +6,8 @@ node2:node2-ssh:10.0.0.2
 node3:node3-ssh:10.0.0.3
 # A node run its own way (another unit name or binary path, health served on another address, for
 # instance behind a proxy) says so after its address. Only binary-only upgrades touch it
-# (deploy/rollout.sh does that for such a node by itself); its unit, settings and tokens are yours.
+# (deploy/rollout.sh does that for such a node by itself); its unit and settings are yours, and so
+# are its tokens unless tokencred= names the file its unit loads as the encrypted systemd credential
+# "token" (LoadCredentialEncrypted=token:PATH): then the token scripts write that file too.
 # node4:node4-ssh:10.0.0.4 unit=aivoicebus-alt bin=/usr/local/lib/aivoicebus-alt/aivoicebus health=127.0.0.1:18800
+# node5:node5-ssh:10.0.0.5 unit=aivoicebus-alt health=127.0.0.1:18800 tokencred=/etc/credstore.encrypted/aivoicebus-alt.cred

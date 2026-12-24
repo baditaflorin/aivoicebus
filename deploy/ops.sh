@@ -269,11 +269,9 @@ links_of() {
 # "<name> different" line each. Compared on the node: no token, and nothing made from one, comes
 # back, and nothing is written there. It looks at named lines only (machine tokens); the shared and
 # "+node:" lines have their own checks in install.sh.
-lost_tokens_cmd() {
-  cat <<'EOF'
-f=/etc/aivoicebus/token
-[ -e "$f" ] || { cat >/dev/null; exit 0; }
-awk '
+lost_tokens_cmd() { # [credential]: the node holds its token file as this encrypted systemd credential
+  local prog
+  IFS= read -r -d '' prog <<'EOF' || true
   function trim(s) { gsub(/^[ \t\r]+|[ \t\r]+$/, "", s); return s }
   {
     line = trim($0); i = index(line, ":"); first = substr(line, 1, 1)
@@ -282,8 +280,15 @@ awk '
     if (incoming) { named[name] = 1; kept[name, tok] = 1 }
     else if (!((name, tok) in kept)) print name, ((name in named) ? "different" : "missing")
   }
-' incoming=1 - incoming=0 "$f"
 EOF
+  if [ -n "${1:-}" ]; then
+    # decrypted into this shell's memory alone; a credential that cannot be read stops the run
+    printf 'exec 3<&0\ncur=$(systemd-creds decrypt --name=token %s -) || exit 1\n' "$1"
+    printf 'printf "%%s\\n" "$cur" | awk %s incoming=1 /dev/fd/3 incoming=0 -\n' "'$prog'"
+  else
+    printf 'f=/etc/aivoicebus/token\n[ -e "$f" ] || { cat >/dev/null; exit 0; }\n'
+    printf 'awk %s incoming=1 - incoming=0 "$f"\n' "'$prog'"
+  fi
 }
 
 # gen_token <file>: 48 random characters, mode 600, never printed.
