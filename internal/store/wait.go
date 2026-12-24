@@ -143,6 +143,8 @@ func (s *Store) Receipts(id string) (msg.Receipts, bool) {
 	if m.Kind == msg.KindTask {
 		if o, taken := s.taskOwnerLocked(m); taken {
 			r.Owner = &msg.Receipt{By: o.From, At: o.At}
+		} else if c, closed := s.taskClosedLocked(m); closed {
+			r.Closed = &msg.Receipt{By: c.From, At: c.At}
 		}
 	}
 	if msg.Offered(m) {

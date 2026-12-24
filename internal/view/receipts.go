@@ -51,6 +51,8 @@ func Receipts(w io.Writer, r msg.Receipts) {
 	switch {
 	case r.Kind == msg.KindTask && r.Owner != nil:
 		fmt.Fprintf(w, "  %s by %s at %s\n", st.Good("taken"), st.From(Name(r.Owner.By, msg.MaxIdentity)), WhenSec(r.Owner.At, time.Now()))
+	case r.Kind == msg.KindTask && r.Closed != nil:
+		fmt.Fprintf(w, "  %s by %s at %s: it is offered to no session\n", st.Good("closed"), st.From(Name(r.Closed.By, msg.MaxIdentity)), WhenSec(r.Closed.At, time.Now()))
 	case r.Kind == msg.KindTask:
 		fmt.Fprintf(w, "  %s `%s` shows who is there\n", st.Warn("not taken yet:"), st.Cmd("aivoicebus ping "+Name(r.To, msg.MaxIdentity)))
 	}

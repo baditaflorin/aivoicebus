@@ -85,6 +85,8 @@ func JudgeDeadline(kind string, rs []Receipts, by, now time.Time) Judgement {
 		switch {
 		case rs[0].Owner != nil:
 			j.Outcome, j.TakenBy = OutcomeTaken, rs[0].Owner.By
+		case rs[0].Closed != nil: // done without a claim: nobody is reminded or told it went untaken
+			j.Outcome, j.TakenBy = OutcomeTaken, rs[0].Closed.By
 		case !now.Before(by):
 			j.Outcome = OutcomeNoTaker
 		}

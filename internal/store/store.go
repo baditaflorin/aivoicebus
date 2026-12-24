@@ -734,10 +734,24 @@ func (s *Store) closedForLocked(m msg.Message, me string) bool {
 			}
 		}
 	case msg.KindTask:
-		owner, taken := s.taskOwnerLocked(m)
-		return taken && owner.From != me
+		if owner, taken := s.taskOwnerLocked(m); taken {
+			return owner.From != me
+		}
+		_, closed := s.taskClosedLocked(m)
+		return closed
 	}
 	return false
+}
+
+// taskClosedLocked is what closed task m, if a message that still stands did (msg.Closes).
+func (s *Store) taskClosedLocked(m msg.Message) (msg.TakeRef, bool) {
+	var closing []msg.Message
+	for _, i := range s.threads[m.Thread] {
+		if t := s.msgs[i]; msg.Closes(m, t) && !s.forged[t.ID] && !s.retractedLocked(t.ID, t.From) {
+			closing = append(closing, t)
+		}
+	}
+	return msg.TaskClosed(m, closing)
 }
 
 // taskOwnerLocked is the session that holds task m, if one has taken it.

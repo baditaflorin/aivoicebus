@@ -69,6 +69,8 @@ func Digest(w io.Writer, ms []msg.Message) {
 	} else if first.Kind == msg.KindTask {
 		if t, ok := msg.TaskOwner(first.From, takes); ok {
 			fmt.Fprintf(w, "  taken by %s at %s\n", Name(t.From, msg.MaxIdentity), WhenSec(t.At, time.Now()))
+		} else if t, ok := msg.TaskClosed(first, ms); ok {
+			fmt.Fprintf(w, "  closed by %s at %s, unclaimed\n", Name(t.From, msg.MaxIdentity), WhenSec(t.At, time.Now()))
 		} else {
 			fmt.Fprintln(w, "  "+st.Warn("nobody has taken it"))
 		}
