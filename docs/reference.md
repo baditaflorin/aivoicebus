@@ -1252,6 +1252,18 @@ session-start radar lists leases held by others (those whose key names this repo
 message of `--kind lease` addressed to its own holder, so it reaches no inbox. It is advisory: it tells,
 it does not stop anyone. Nodes of 0.6.0 or later (feature `leases`) hold them.
 
+**A lease outlasts a session that is still at work.** What `lease take` and `lease wait` give a session is noted
+on its machine (`~/.config/aivoicebus/my-leases.json`). When that session next shows a sign of life (a
+session-start or prompt hook, or any `aivoicebus` command it runs) and a lease is past half its time, it is
+extended by itself and the session is told in one line. It is not extended when somebody waits in line for it
+(the session is told who), nor past four times its ttl counted from when it was taken (12 hours at most), nor
+with `AIVOICEBUS_LEASE_RENEW=off`. A lease that ended without being released is said once, with the command
+that takes it again. A session that shows no sign of life loses its lease by the ttl, as before. Nothing is
+asked of the nodes until a lease is due, and `lease run` renews its own.
+
+`lease ls`, `lease status KEY` and `lease show KEY` are `lease list` under the names agents try first (the last
+two say `KEY is free`), and `lease --help` prints the subcommands.
+
 **Who holds a key.** Each node backs the live lease on a key that reached it first, and a session holds the
 key once more than half of the nodes in `AIVOICEBUS_URL` back its lease. Two sessions cannot both have such a
 majority, whatever part of the mesh each can reach. So a session that reaches only half of the nodes or fewer (one

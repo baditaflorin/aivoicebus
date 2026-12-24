@@ -48,6 +48,17 @@ func MatchKey(pattern, key string) bool {
 	return p == len(pattern)
 }
 
+// LatestClaim is the id of the newest live claim of h's holder on its key: the provenance of a renewal.
+func LatestClaim(live []Lease, h Lease) string {
+	latest := h
+	for _, l := range live {
+		if l.Key == h.Key && l.By == h.By && (TakeRef{ID: latest.ID, At: latest.At}).Earlier(TakeRef{ID: l.ID, At: l.At}) {
+			latest = l
+		}
+	}
+	return latest.ID
+}
+
 // LeaseBody is the body of a lease message.
 func LeaseBody(key, note string) string {
 	if note = strings.TrimSpace(note); note != "" {

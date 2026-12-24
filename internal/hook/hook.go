@@ -30,6 +30,7 @@ import (
 	"github.com/baditaflorin/aivoicebus/internal/discovery"
 	"github.com/baditaflorin/aivoicebus/internal/identity"
 	"github.com/baditaflorin/aivoicebus/internal/msg"
+	"github.com/baditaflorin/aivoicebus/internal/myleases"
 	"github.com/baditaflorin/aivoicebus/internal/release"
 	"github.com/baditaflorin/aivoicebus/internal/tasks"
 	"github.com/baditaflorin/aivoicebus/internal/view"
@@ -299,6 +300,7 @@ func run(args []string, stdin io.Reader, out io.Writer, timeout time.Duration, n
 	c.Warn = io.Discard // a session start has no use for "only 1 node took the write"
 	c.Labels = labels
 	c.Title = sessionTitle(in, me, 4<<20)
+	tendLeases(out, me, timeout) // a session that resumes or compacts keeps what it holds, or hears it ended
 	// The collision radar reads the roster beside the inbox read and speaks last, whatever
 	// the inbox said (see radar.go).
 	var rad *radar // nil prints nothing: quiet hours silence the radar too
@@ -393,6 +395,22 @@ func run(args []string, stdin io.Reader, out io.Writer, timeout time.Duration, n
 		acks.add(m.ID, msg.ViaHookCount, 0)
 	}
 	return acks
+}
+
+// tendLeases extends, or reports the end of, the leases of me (package myleases), and prints what the
+// session is to be told. It costs one small file read when nothing is due.
+func tendLeases(out io.Writer, me string, timeout time.Duration) {
+	if !myleases.Due(me, time.Now()) {
+		return
+	}
+	c, err := client.FromEnv()
+	if err != nil {
+		return
+	}
+	c.Timeout, c.Warn = timeout, io.Discard
+	for _, line := range myleases.Tend(c, me, time.Now()) {
+		fmt.Fprintln(out, line)
+	}
 }
 
 // injectedChars is how many characters showing m puts into the agent's context: its

@@ -280,6 +280,8 @@ reply, targets, tasks, leases), `aivoicebus usage TOPIC` one section of this tex
 - Before editing something another agent may touch: `aivoicebus lease take <repo>:<path> --ttl
   30m --note "what"` (a `--kind lease` message; refused, with who holds it, when someone else has
   it), `lease release <key>` when done, `lease list [glob]` to see what is held (`load:prod/*`).
+  While your session shows signs of life a lease past half its time extends itself (4 times its
+  ttl at most, never while somebody waits for it); you are told when one ends.
   A script that does the risky thing holds the key itself: `lease run <key> --ttl 45m --note "what"
   -- CMD` runs CMD under the lease and frees it when CMD ends; exit 7 means someone else holds the
   key and CMD did not run. Never run `--override-hold` yourself: it is for the person to say.
