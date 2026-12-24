@@ -78,7 +78,8 @@ func promptCheck(args []string, stdin io.Reader, out io.Writer, deadline, every 
 		os.Setenv("AIVOICEBUS_AGENT_SRC", "hook")
 	}
 	me := identity.Me()
-	mode := follow(tool, deliverInput{hookInput: in}) // off unless messages are shown to working sessions (deliver.go)
+	mode := follow(tool, deliverInput{hookInput: in})  // off unless messages are shown to working sessions (deliver.go)
+	tendLeases(out, me, deadline-150*time.Millisecond) // before the rate limit: a lease does not wait for it
 	if !promptDue(me, time.Now(), every) {
 		return nil
 	}
