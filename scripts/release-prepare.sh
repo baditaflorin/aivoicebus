@@ -27,10 +27,12 @@ fetch() {
   mv "$t" "$d"
 }
 
+# safe.directory is the system one: compat.sh gives itself a HOME of its own, and a user who is not
+# root owns the clone the container (root) has to read, or the gates cannot name the commit
 run() { # run <shell commands>: in the pinned image, in the worktree
   docker run --rm --cpus "${AIVOICEBUS_PREPARE_CPUS:-8}" --memory "${AIVOICEBUS_PREPARE_MEM:-8g}" \
     -v "$W:$W" -v "$R/olds:/olds:ro" -w "$W" -e GOFLAGS=-buildvcs=false -e HOME=/tmp "$IMG" \
-    bash -c "git config --global --add safe.directory '*'; $1"
+    bash -c "git config --system --add safe.directory '*'; $1"
 }
 
 main() {
@@ -65,6 +67,9 @@ main() {
   export -f fetch
   printf '%s\n' "$olds" | xargs -P 8 -I{} bash -euc 'fetch {}'
 
+  # made here, by the caller: the containers run as root, and a dist/ they make first cannot be
+  # added to by a user who is not root
+  mkdir -p dist/release dist/logs
   run 'scripts/release.sh build dist/release && scripts/release.sh sums dist/release'
 
   gates="--dir /olds $(printf '%s\n' "$olds" | sed 's/^/--old /' | tr '\n' ' ') --new dist/release/aivoicebus-linux-amd64"
@@ -84,6 +89,8 @@ main() {
     [ -s "dist/release/$f" ] || { echo "release-prepare: no record $f"; rc=1; }
   done
   [ "$rc" = 0 ] || die "nothing to sign; the logs are in $logs"
+  # the retention gate writes its record for its owner alone, root in the container: the caller copies it
+  run 'chmod 644 dist/release/compat-*pass.txt'
   tail -n 3 "$logs"/*.log
   echo "PREPARED $W/dist/release"
 }
