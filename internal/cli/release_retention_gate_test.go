@@ -60,7 +60,7 @@ func newRetentionReleaseFixture(t *testing.T, indexed bool) *retentionReleaseFix
 	git("-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "synthetic release gate")
 	f.commit = git("rev-parse", "HEAD")
 	f.tree = git("rev-parse", "HEAD^{tree}")
-	binary := []byte(fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = version ]; then printf 'aivoicebus 0.15.2 (commit %s, fixture)\\n'; elif [ \"$1 $2\" = 'release pack' ]; then : >\"$GATE_PACK_MARKER\"; elif [ \"$1 $2\" = 'release verify' ]; then exit 0; else exit 2; fi\n", f.commit))
+	binary := []byte(fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = version ]; then printf 'aivoicebus 0.15.2 (commit %s, fixture)\\n'; elif [ \"$1 $2\" = 'release pack' ]; then echo \"$*\" >\"$GATE_PACK_MARKER\"; elif [ \"$1 $2\" = 'release verify' ]; then exit 0; else exit 2; fi\n", f.commit))
 	for _, name := range []string{"aivoicebus-linux-amd64", "aivoicebus-linux-arm64", "aivoicebus-darwin-amd64", "aivoicebus-darwin-arm64"} {
 		if e := os.WriteFile(filepath.Join(f.out, name), binary, 0755); e != nil {
 			t.Fatal(e)
@@ -88,7 +88,7 @@ func (f *retentionReleaseFixture) run(t *testing.T, stage string, env ...string)
 	t.Helper()
 	cmd := exec.Command("bash", filepath.Join(f.root, "scripts", "release.sh"), stage, f.out)
 	cmd.Dir = f.root
-	cmd.Env = append(os.Environ(), "AIVOICEBUS_SKIP_COMPAT=", "COMPAT_RECORD=", "COMPAT_ON_RECORD=", "GATE_PACK_MARKER="+f.pack, "GATE_NETWORK_MARKER="+f.network)
+	cmd.Env = append(os.Environ(), "AIVOICEBUS_SKIP_COMPAT=", "AIVOICEBUS_SIGNING_KEY=", "COMPAT_RECORD=", "COMPAT_ON_RECORD=", "GATE_PACK_MARKER="+f.pack, "GATE_NETWORK_MARKER="+f.network)
 	cmd.Env = append(cmd.Env, env...)
 	b, e := cmd.CombinedOutput()
 	return string(b), e
@@ -157,6 +157,29 @@ func TestReleaseRetentionGateRequiresCurrentOffAndOnProofs(t *testing.T) {
 		}
 	})
 }
+
+// `sign` signs with the key AIVOICEBUS_SIGNING_KEY names, the one ship.sh looks for and rehearses with.
+func TestReleaseSignUsesTheNamedKey(t *testing.T) {
+	f := newRetentionReleaseFixture(t, true)
+	packed := func(env ...string) string {
+		t.Helper()
+		if b, e := f.run(t, "sign", env...); e != nil {
+			t.Fatalf("sign: %v %s", e, b)
+		}
+		b, e := os.ReadFile(f.pack)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return strings.TrimSpace(string(b))
+	}
+	if args := packed(); strings.Contains(args, "--key") {
+		t.Fatalf("no key named: release pack %s", args)
+	}
+	if args := packed("AIVOICEBUS_SIGNING_KEY=keys/release.key"); !strings.Contains(args, "--key /") || !strings.HasSuffix(args, "/keys/release.key") {
+		t.Fatalf("a named key: release pack %s", args)
+	}
+}
+
 func TestReleaseRetentionPublicationRefusesMissingOnProof(t *testing.T) {
 	f := newRetentionReleaseFixture(t, true)
 	if e := os.Remove(filepath.Join(f.out, "compat-on-pass.txt")); e != nil {

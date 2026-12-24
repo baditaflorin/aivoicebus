@@ -287,6 +287,10 @@ Agents test the mesh with real messages; the lane is where those messages go ins
 
 ## Releasing and rolling out
 
+    scripts/ship.sh <commit>                                 # the whole release, dry run; --apply does it
+
+or step by step (releasing.md, which also has `--binary-only` and options in `nodes.conf`):
+
     scripts/release.sh build && scripts/release.sh sign      # see releasing.md
     deploy/rollout.sh dist/release                           # the plan
     deploy/rollout.sh dist/release --apply                   # canary, soak, the rest
@@ -417,6 +421,13 @@ a token on purpose, name it: `AIVOICEBUS_DROP_TOKENS="laptop-b" deploy/install.s
 the name it revokes. To ask only, without changing anything: `deploy/install.sh --tokens-only`.
 What this does not catch: a token revoked on one machine and still kept on another is added back
 by the other's next run; delete the file there when you revoke.
+`install.sh --binary-only` writes no token file and asks none of this.
+
+A node run its own way (options on its line in `deploy/nodes.conf`) gets no token file from these
+scripts. A rotation and `machine-token.sh add` stop at it and say it was left as it is.
+`machine-token.sh revoke` goes on to the other nodes, exits non-zero naming the nodes that still
+take the token, and finishes on a later run once the `<host>:` line was taken out of that node's
+token file by hand and it was restarted.
 
 - **Shared**: unrestricted. Its holder can send, acknowledge and retract as any machine, read any
   inbox and take the whole log, so it is the one to get rid of ("Retiring the shared token").

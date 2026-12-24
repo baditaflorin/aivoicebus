@@ -15,7 +15,8 @@
 # that). Order matters: binaries first, then the signature, the manifest LAST, so
 # a client never sees a manifest that points at files that are not there yet.
 # Each file goes up under a dot-name (never served) and is renamed into place.
-# The nodes do not verify anything: clients check the signature themselves.
+# The nodes do not verify anything: clients check the signature themselves. A node that cannot be
+# reached is named and the script ends with status 3.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . deploy/nodes.sh
@@ -46,12 +47,13 @@ if [ "$APPLY" = 1 ]; then
   esac
 fi
 
+SKIPPED=""
 for n in "${NODES[@]}"; do IFS=: read -r name alias ip <<<"$n"
   [ -z "$ONLY" ] || [ "$ONLY" = "$name" ] || continue
   echo "== $name ($alias)"
   [ "${LOCKED:-0}" = 0 ] || deploy/release-lock.sh refresh "$LOCK_NAME" >/dev/null 2>&1 || { echo "   the release lock is no longer ours; stopping" >&2; exit 1; }
   if [ "$APPLY" = 0 ]; then echo "   would upload to /srv/aivoicebus-release/ (manifest last)"; continue; fi
-  ssh -n -o ConnectTimeout=10 -o BatchMode=yes "$alias" true 2>/dev/null || { echo "   UNREACHABLE, skipping (re-run: $0 $DIR --apply $name)"; continue; }
+  ssh -n -o ConnectTimeout=10 -o BatchMode=yes "$alias" true 2>/dev/null || { echo "   UNREACHABLE, skipping (re-run: $0 $DIR --apply $name)"; SKIPPED="$SKIPPED $name"; continue; }
   ssh -n "$alias" 'install -d -m 755 /srv/aivoicebus-release'
   for f in $FILES manifest.sig manifest.json; do
     scp -q "$DIR/$f" "$alias:/srv/aivoicebus-release/.$f.new"
@@ -60,4 +62,5 @@ for n in "${NODES[@]}"; do IFS=: read -r name alias ip <<<"$n"
   echo "   uploaded"
 done
 echo
+[ -z "$SKIPPED" ] || { echo "NOT DONE: not published to:$SKIPPED. Re-run when they are back." >&2; exit 3; }
 [ "$APPLY" = 1 ] && echo "done. From any machine: aivoicebus update --check" || echo "dry run only."

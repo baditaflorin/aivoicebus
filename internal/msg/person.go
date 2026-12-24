@@ -77,6 +77,8 @@ func KnownTool(name string) bool {
 func PersonStep(m Message) string {
 	line, _, _ := strings.Cut(strings.TrimSpace(m.Body), "\n")
 	switch {
+	case IsProposal(m):
+		return "read it: aivoicebus proposal show " + m.ID + " | decide: aivoicebus proposal approve " + m.ID + "  (or: aivoicebus proposal reject " + m.ID + ")"
 	case strings.HasPrefix(line, TokenHandTag):
 		return "aivoicebus token install " + m.ID
 	case strings.HasPrefix(line, ApprovalTag):

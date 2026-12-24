@@ -34,10 +34,11 @@ const (
 	KindEscalated = "escalated" // a task nobody took, told to the person (msg.EscalationID)
 	KindMessage   = "message"   // a plain message to the person
 	KindHeld      = "held"      // kept from agents on this machine, for the person to review
+	KindProposal  = "proposal"  // an agent's proposal, approved or rejected with the approver key
 )
 
 // Kinds are the kinds in summary order.
-var Kinds = []string{KindApproval, KindToken, KindQuestion, KindStuck, KindTask, KindEscalated, KindMessage, KindHeld}
+var Kinds = []string{KindApproval, KindToken, KindQuestion, KindStuck, KindTask, KindEscalated, KindProposal, KindMessage, KindHeld}
 
 // SubjectRunes is the longest subject an item carries: less than the 160 characters of a hook's
 // whole person line, so no display shows more of a peer's words than the existing ones do.
@@ -96,6 +97,11 @@ func Waiting(ms []msg.Message, rel string) []msg.Message {
 		if m.Retracted != nil || !msg.PersonOnly(m) || UpdateDone(m, rel) {
 			continue
 		}
+		// A proposal is one item; what is said about it later is not another. Deciding it marks it read
+		// (cli/proposal.go): a message that only says it was decided hides nothing here.
+		if msg.IsProposalDecision(m) || msg.IsProposalEvidence(m) {
+			continue
+		}
 		out = append(out, m)
 	}
 	return out
@@ -124,6 +130,8 @@ func Classify(m msg.Message) string {
 		return KindQuestion
 	case strings.HasPrefix(line, msg.TokenHandTag):
 		return KindToken
+	case msg.IsProposal(m):
+		return KindProposal
 	case m.Kind == msg.KindTask:
 		return KindTask
 	}
@@ -205,7 +213,7 @@ func subject(kind string, m msg.Message) string {
 		return view.OneLine(s, SubjectRunes)
 	}
 	g := view.Gist(m, SubjectRunes+40)
-	for _, tag := range []string{msg.PersonTag, msg.AskPrefix, msg.StuckPrefix} {
+	for _, tag := range []string{msg.PersonTag, msg.AskPrefix, msg.StuckPrefix, msg.ProposalTag} {
 		g = strings.TrimSpace(strings.TrimPrefix(g, strings.TrimSpace(tag)))
 	}
 	return view.OneLine(g, SubjectRunes)
@@ -226,6 +234,8 @@ func commands(kind, id string) []Command {
 		return []Command{{"claim", "aivoicebus claim " + id}, {"done", "aivoicebus done " + id}, read}
 	case KindHeld:
 		return []Command{{"review", "aivoicebus held"}, {"unhold", "aivoicebus unhold " + id}}
+	case KindProposal:
+		return []Command{{"approve", "aivoicebus proposal approve " + id}, {"reject", "aivoicebus proposal reject " + id}, {"read", "aivoicebus proposal show " + id}}
 	}
 	return []Command{read, {"done", "aivoicebus done " + id}} // escalated, a plain message
 }
@@ -348,7 +358,7 @@ func SummaryOf(n map[string]int, oldest int64) string {
 func plural(kind string, n int) string {
 	word := kind
 	switch kind {
-	case KindQuestion, KindApproval, KindToken, KindTask, KindMessage:
+	case KindQuestion, KindApproval, KindToken, KindTask, KindMessage, KindProposal:
 		if n != 1 {
 			word += "s"
 		}

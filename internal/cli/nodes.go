@@ -151,7 +151,8 @@ func retiredText(u string, ns config.NodeSet) string {
 	return ""
 }
 
-// parseNodeConf reads deploy/nodes.conf: each name:ssh-alias:tailnet-ip line is a node, and each
+// parseNodeConf reads deploy/nodes.conf: each name:ssh-alias:tailnet-ip line is a node (options
+// for the deploy scripts may follow it after a space), and each
 // "# removed TIME name:alias:ip" line (deploy/remove-node.sh leaves one in place of a node it took
 // out of the mesh) a node the list retires, newest first, unless a line lists it again.
 func parseNodeConf(path string, port string) ([]release.NodeEntry, []release.RetiredEntry, error) {
@@ -174,7 +175,7 @@ func parseNodeConf(path string, port string) ([]release.NodeEntry, []release.Ret
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		parts := strings.Split(line, ":")
+		parts := strings.Split(strings.Fields(line)[0], ":")
 		if len(parts) != 3 {
 			return nil, nil, fmt.Errorf("%s: %q is not name:alias:ip: fix that line, then run it again", path, line)
 		}

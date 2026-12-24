@@ -151,10 +151,15 @@ func workerCmd(args []string, s Streams) error {
 		return err
 	}
 	c.Title = "aivoicebus worker"
-	c.Labels = identity.Labels("")       // tasks routed by selector (@tool=codex...) reach it too
-	if runSet != nil && len(argv) == 0 { // named commands only: the nodes offer it nothing else
-		c.Labels = c.Labels.WithOffers(msg.OffersRun)
-	}
+	// The labels are worked out again as the worker runs (it polls for days, and the fleet view shows what the session that
+	// declared last says: a tool installed since the start must not read as the old version until a restart).
+	c.DeclareFrom(func() msg.Labels {
+		l := identity.Labels("")             // tasks routed by selector (@tool=codex...) reach it too
+		if runSet != nil && len(argv) == 0 { // named commands only: the nodes offer it nothing else
+			l = l.WithOffers(msg.OffersRun)
+		}
+		return l
+	}, identity.FactsTTL)
 	if c.Lane = identity.TestOptIn(); c.Lane {
 		fmt.Fprintln(s.Err, "[aivoicebus] test lane on: test messages reach this worker, and a test task is answered by a built-in step, never by its command.")
 	}

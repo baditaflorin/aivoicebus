@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Lab stand-in for systemctl on a node: runs aivoicebus the way the unit does (node.env, the token
 # files), under a supervisor that restarts it after a second, like Restart=always, and counts restarts.
+# A node runs one unit at a time: aivoicebus, or the one a lab section names (a node run its own way).
 set -u
 root="$LAB_ROOT"
 mkdir -p "$root/run"
@@ -17,15 +18,16 @@ stop_node() {
 }
 
 start_node() {
-  local unit="$root/etc/systemd/system/aivoicebus.service" state_mode
+  local unit="$root/etc/systemd/system/$name.service" state_mode
   state_mode=$(sed -n 's/^StateDirectoryMode=//p' "$unit")
   [ "$state_mode" = 0700 ] || { echo "lab systemctl: expected private StateDirectoryMode=0700" >&2; exit 1; }
   install -d -m "$state_mode" "$root/var/lib/aivoicebus" || exit 1
   local NODE="" ADDR="" PEERS="" RELEASE_ARGS="" OBSERVER_ARGS="" BOOTSTRAP_ARGS="" LEASE_RETENTION_ARGS="" AIVOICEBUS_REQUIRE_SIGNED="" k v line
   while IFS='=' read -r k v; do
     case "$k" in NODE) NODE=$v ;; ADDR) ADDR=$v ;; PEERS) PEERS=$v ;; RELEASE_ARGS) RELEASE_ARGS=$v ;; OBSERVER_ARGS) OBSERVER_ARGS=$v ;; BOOTSTRAP_ARGS) BOOTSTRAP_ARGS=$v ;; LEASE_RETENTION_ARGS) LEASE_RETENTION_ARGS=$v ;; AIVOICEBUS_REQUIRE_SIGNED) AIVOICEBUS_REQUIRE_SIGNED=$v ;; esac
-  done <"$root/etc/aivoicebus/node.env"
+  done < <(cat "$root/etc/aivoicebus/node.env" 2>/dev/null)
   echo 0 >"$root/run/nrestarts"
+  echo "$name" >"$root/run/unit"
   # The command line comes from the unit the install script put on the node, not from a copy in
   # this shim: a broken ExecStart (a misspelt variable, a wrong flag) fails the lab as it would fail
   # systemd. %d is the credentials directory; the unit's paths are moved into the sandbox.
@@ -41,12 +43,20 @@ start_node() {
 }
 
 cmd="${1:-}"; shift || true
+name=aivoicebus
+case "$cmd" in restart | start | stop | is-active | show) name=${1:-aivoicebus}; name=${name%.service} ;; esac
 case "$cmd" in
   daemon-reload | enable | disable) exit 0 ;;
   restart) stop_node; start_node ;;
   start) [ -f "$root/run/pid" ] || start_node ;;
   stop) stop_node ;;
-  show) case "$*" in *NRestarts*) cat "$root/run/nrestarts" 2>/dev/null || echo 0 ;; *) echo "lab systemctl: unsupported show: $*" >&2; exit 1 ;; esac ;;
-  is-active) [ -f "$root/run/pid" ] && kill -0 "$(cat "$root/run/pid")" 2>/dev/null && echo active || { echo inactive; exit 3; } ;;
+  show) case "$*" in
+      *NRestarts*) cat "$root/run/nrestarts" 2>/dev/null || echo 0 ;;
+      *ExecStart*) # as systemd prints it, with the node's own paths
+        line=$(sed -n 's/^ExecStart=//p' "$root/etc/systemd/system/$name.service" 2>/dev/null)
+        [ -z "$line" ] || echo "{ path=${line%% *} ; argv[]=$line ; ignore_errors=no }" ;;
+      *) echo "lab systemctl: unsupported show: $*" >&2; exit 1 ;;
+    esac ;;
+  is-active) [ -f "$root/run/pid" ] && [ "$(cat "$root/run/unit" 2>/dev/null)" = "$name" ] && kill -0 "$(cat "$root/run/pid")" 2>/dev/null && echo active || { echo inactive; exit 3; } ;;
   *) echo "lab systemctl: unsupported: $cmd $*" >&2; exit 1 ;;
 esac

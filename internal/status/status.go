@@ -170,6 +170,8 @@ type Person struct {
 	Tasks     []string `json:"tasks"`     // tasks meant for the person (token hand, task --person)
 	Escalated []string `json:"escalated"` // tasks nobody took, told to the person
 	Messages  []string `json:"messages"`  // plain messages to the person
+
+	Proposals []string `json:"proposals,omitempty"` // agents' proposals to approve or reject
 	// OldestSec is how long the one that waited longest has waited.
 	OldestSec int64 `json:"oldest_age_seconds"`
 	tokens    int   // how many of Tasks are a [token hand]: a count for the summary line
@@ -402,6 +404,8 @@ func Gather(o Options) Report {
 					p.Escalated = append(p.Escalated, m.ID)
 				case needs.KindMessage:
 					p.Messages = append(p.Messages, m.ID)
+				case needs.KindProposal:
+					p.Proposals = append(p.Proposals, m.ID)
 				case needs.KindToken:
 					p.Tasks, p.tokens = append(p.Tasks, m.ID), p.tokens+1
 				default: // a task for the person (task --person)

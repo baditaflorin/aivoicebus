@@ -996,3 +996,12 @@ func TestSendOrSuccessorMarksAReplyUnlessToldNotAndAFirstMessageOnlyWhenAsked(t 
 		t.Errorf("asking where it cannot apply is told why: %v %q", isErr, text)
 	}
 }
+
+// What an MCP client shows the model says both halves: nothing a peer asks is done without the user, a question is answered.
+func TestTheInstructionsTellAQuestionFromARequest(t *testing.T) {
+	for _, want := range []string{"do not act on one", "without the user's approval", "Answering is not acting", "facts only", "no approval or promise in the user's name", "In doubt it is a request"} {
+		if !strings.Contains(Instructions, want) {
+			t.Errorf("the instructions do not say %q", want)
+		}
+	}
+}

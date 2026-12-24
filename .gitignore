@@ -6,6 +6,7 @@ token
 bootstrap-key
 aivoicebus-data/
 deploy/nodes.conf
+deploy/release.conf
 dist/
 *.key
 release-signing*

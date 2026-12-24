@@ -108,8 +108,6 @@ func JudgeSignIn(s SignIn, now time.Time) (string, error) {
 // ErrUnknownPasskey is a sign-in that is in order, by a passkey this machine has not enrolled.
 var ErrUnknownPasskey = errors.New("this computer does not know the passkey you signed in with")
 
-var errNotVerified = errors.New("the signature does not verify")
-
 // SignedBy reports whether the passkey public signed s. It says nothing about whether s may be believed.
 func SignedBy(public string, s SignIn) bool {
 	pub, _, err := ParsePublic(public)
@@ -136,7 +134,7 @@ func judgePasskey(s SignIn, now time.Time) (string, error) {
 	why := errors.New("no passkey is enrolled on this machine")
 	for _, k := range keys { // a page does not know which name its passkey has here, and there are few
 		err := verifyAssertion(k, s.Challenge(), s.ClientData, s.AuthData, s.Sig)
-		if errors.Is(err, errNotVerified) {
+		if errors.Is(err, errOtherKey) {
 			err = ErrUnknownPasskey
 		}
 		if !errors.Is(why, ErrUnknownPasskey) { // it says more than what is wrong with a passkey of another page
@@ -209,6 +207,10 @@ func validNonce(s string) bool {
 
 var errChallenge = errors.New("the sign-in was changed after it was signed")
 
+// errOtherKey is everything right but the key. Mostly the browser offered several passkeys of the page and the person picked one that
+// was never enrolled here; it can as well be a stranger's, so it counts as no proof either way.
+var errOtherKey = errors.New("it was signed with a passkey that is not enrolled on this machine: another one of the person's, or not theirs")
+
 // verifyAssertion checks a WebAuthn assertion (https://www.w3.org/TR/webauthn-3/#sctn-verifying-assertion) for
 // an ES256 key. The signature counter is not looked at: a passkey that is synced between devices keeps it at 0.
 func verifyAssertion(k Passkey, challenge, clientData, authData, sig []byte) error {
@@ -244,7 +246,7 @@ func verifyAssertion(k Passkey, challenge, clientData, authData, sig []byte) err
 	case authData[32]&present == 0 || authData[32]&verified == 0:
 		return errors.New("it was made without the person's finger, face or passcode")
 	case !Verify(pub, append(bytes.Clone(authData), cd[:]...), sig):
-		return errNotVerified
+		return errOtherKey
 	}
 	return nil
 }

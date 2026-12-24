@@ -21,13 +21,13 @@ all_reachable() {
   [ -z "$bad" ] || { echo "cannot reach:$bad. Nothing was changed. Bring them back (or take them out of deploy/nodes.conf on purpose) and run this again." >&2; return 1; }
 }
 
-# node_up_cmd <ip> <port> <tries>: shell for a node, defining up(), which ends 0 once aivoicebus serves on <ip>:<port>.
+# node_up_cmd <ip> <port> <tries> [unit]: shell for a node, defining up(), which ends 0 once aivoicebus serves on <ip>:<port>.
 # It asks /healthz as the node. A firewall on the node may drop a connection to its own address (it arrives on lo, not on
 # the interface a rule allows): then every request from the node times out without ever connecting while the node serves
 # everyone else. After three of those, an active unit with that socket listening counts; the caller's own checks from this
 # machine are what show that it answers.
 node_up_cmd() {
-  local ip="$1" port="$2" tries="$3" sock=""
+  local ip="$1" port="$2" tries="$3" unit="${4:-aivoicebus}" sock=""
   if [[ "$ip" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then # as /proc/net/tcp writes it
     sock=$(printf '%02X%02X%02X%02X:%04X' "${BASH_REMATCH[4]}" "${BASH_REMATCH[3]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[1]}" "$port")
   fi
@@ -38,8 +38,8 @@ up() {
     rc=0; tc=\$(curl -fsS --connect-timeout 2 --max-time 3 -o /dev/null -w '%{time_connect}' http://$ip:$port/healthz 2>/dev/null) || rc=\$?
     [ \$rc != 0 ] || return 0
     case "\$rc:\$tc" in 28:0.000000) t=\$((t + 1)) ;; *) t=0 ;; esac
-    if [ \$t -ge 3 ] && [ -n '$sock' ] && systemctl is-active aivoicebus >/dev/null 2>&1 && grep -q ' $sock 00000000:0000 0A ' /proc/net/tcp; then
-      echo '   (this node cannot reach its own address: taken as up because aivoicebus.service is active and listening)'
+    if [ \$t -ge 3 ] && [ -n '$sock' ] && systemctl is-active $unit >/dev/null 2>&1 && grep -q ' $sock 00000000:0000 0A ' /proc/net/tcp; then
+      echo '   (this node cannot reach its own address: taken as up because $unit.service is active and listening)'
       return 0
     fi
     sleep 1
@@ -47,6 +47,52 @@ up() {
   return 1
 }
 EOF
+}
+
+# binary_swap_problem <name> <alias>: replacing a file upgrades a node only when its unit is running and
+# starts that very file (unit= and bin= on its line in nodes.conf name them). Says why not, and fails.
+# install.sh --binary-only asks before it writes, scripts/ship.sh before anything is built or published.
+binary_swap_problem() {
+  local unit bin state exec starts
+  unit=$(node_opt "$1" unit aivoicebus)
+  bin=$(node_opt "$1" bin /usr/local/bin/aivoicebus)
+  state=$(ssh -n -o BatchMode=yes "$2" "systemctl is-active $unit 2>/dev/null; true" 2>/dev/null || true)
+  case "$state" in
+    active | activating | reloading) ;;
+    *) echo "$unit does not run there (unit=NAME on its line in nodes.conf names another unit)"; return 1 ;;
+  esac
+  exec=$(ssh -n -o BatchMode=yes "$2" "systemctl show $unit -p ExecStart --value 2>/dev/null; true" 2>/dev/null || true)
+  case "$exec" in
+    *"path=$bin ;"*) return 0 ;;
+  esac
+  starts=$(printf '%s\n' "$exec" | sed -n 's/^{ path=\([^ ]*\) ;.*/\1/p' | head -n 1)
+  echo "$unit does not start $bin${starts:+ but $starts} (bin=/PATH on its line in nodes.conf names the binary)"
+  return 1
+}
+
+# token_write_problem <token-file> <ip>: why a full install must not replace the token file of the
+# node, or nothing. It must take the token as its shared one (the staged "<token-file>.next" counts: a
+# rotation may be half done), or, once that is retired, a replication token kept here. A node nothing
+# answers on has nothing to lose. PORT and the files named above are the caller's.
+token_write_problem() {
+  local f="$1" ip="$2" probe rc trusted=0 answered=0
+  if shared_retired; then
+    # No shared token to know the node by: it must already take a replication token kept here, or
+    # a stale node-token file on another admin's machine would cut this node off from its peers.
+    rc=0; node_token_known "$ip" || rc=$?
+    if [ "$rc" = 1 ] && [ "$(http_code "$f" "http://$ip:${PORT:-7777}/healthz")" != 000 ]; then
+      echo "does not take the replication token in $NODE_TOKEN_FILE"; return 1
+    fi
+    return 0
+  fi
+  for probe in "$f" "$f.next"; do
+    [ -s "$probe" ] || continue
+    rc=0; is_shared_token "$probe" "$ip" || rc=$?
+    [ "$rc" = 2 ] && trusted=1                           # an older node cannot say
+    [ "$rc" = 0 ] && trusted=1
+    [ "$(http_code "$probe" "http://$ip:${PORT:-7777}/v1/who")" = 000 ] || answered=1
+  done
+  [ "$trusted" = 1 ] || [ "$answered" = 0 ] || { echo "does not accept $f as the shared token (or it is a machine token)"; return 1; }
 }
 
 # http_code <token-file> <url> [curl args]: the HTTP status, "000" when nothing answered.
