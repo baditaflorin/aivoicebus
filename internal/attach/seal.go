@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/baditaflorin/aivoicebus/internal/config"
+	"github.com/baditaflorin/aivoicebus/internal/secrets"
 )
 
 // Sealed keys. A file link carries the key that decrypts the file, so anyone who can read the
@@ -152,12 +153,31 @@ func SealFor(l Link, to []byte, host string) (Link, error) {
 	if host != "" && !reForHost.MatchString(host) {
 		return Link{}, fmt.Errorf("%q is not a machine name", host)
 	}
-	raw, err := SealBytes([]byte(l.URL), []byte(keyless), to, sealInfo)
-	if err != nil {
-		return Link{}, err
+	link := l.URL
+	l.URL, l.For = keyless, host
+	return notASecret(func() (Link, error) {
+		raw, err := SealBytes([]byte(link), []byte(keyless), to, sealInfo)
+		if err != nil {
+			return Link{}, err
+		}
+		l.Sealed = sealPrefix + base64.RawURLEncoding.EncodeToString(raw)
+		return l, nil
+	})
+}
+
+// notASecret seals until the line that will carry the link does not read as a credential. A seal is
+// random base64url, so now and then it holds what a node takes for a key ("-fb_" and sixteen letters),
+// and the node refuses the whole message. Every seal is fresh, so the next one is another text.
+func notASecret(seal func() (Link, error)) (l Link, err error) {
+	for range 8 {
+		if l, err = seal(); err != nil {
+			return Link{}, err
+		}
+		if _, looks := secrets.Strong(l.Line()); !looks {
+			return l, nil
+		}
 	}
-	l.URL, l.Sealed, l.For = keyless, sealPrefix+base64.RawURLEncoding.EncodeToString(raw), host
-	return l, nil
+	return l, nil // not chance: the node says what it sees in it
 }
 
 // OpenWith returns l with the key a sealed link carries, opened with the X25519 private key priv.
