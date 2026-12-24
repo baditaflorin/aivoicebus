@@ -92,7 +92,7 @@ func TestAForgedMarkIsNotThePersons(t *testing.T) {
 		m    func() msg.Message
 		want string
 	}{
-		"another passkey":    {mark(thief, now, hour, nil), "does not verify"},
+		"another passkey":    {mark(thief, now, hour, nil), "not enrolled on this machine"},
 		"another page":       {mark(k, now, hour, func(a *persontest.Assertion) { a.Origin = "https://evil.example" }), "another page"},
 		"another site":       {mark(k, now, hour, func(a *persontest.Assertion) { a.RPID = "evil.example" }), "another site"},
 		"in a frame":         {mark(k, now, hour, func(a *persontest.Assertion) { a.CrossOrigin = true }), "another page"},
@@ -104,7 +104,7 @@ func TestAForgedMarkIsNotThePersons(t *testing.T) {
 		"expired":            {mark(k, now.Add(-2*time.Hour), now.Add(-time.Hour), nil), "had expired"},
 		"its expiry moved":   {with(func(p *person.PageMark) { p.Exp += 60 }), "something else"},
 		"its date moved":     {with(func(p *person.PageMark) { p.At -= 60 }), "something else"},
-		"no signature":       {with(func(p *person.PageMark) { p.Sig = nil }), "does not verify"},
+		"no signature":       {with(func(p *person.PageMark) { p.Sig = nil }), "not enrolled on this machine"},
 		"no client data":     {with(func(p *person.PageMark) { p.ClientData = nil }), "malformed"},
 		"unsigned message":   {func() msg.Message { m := signedMessage(t, k); m.Verified = msg.VerifiedUnsigned; return m }, "not signed by a machine"},
 		"a machine's forged": {func() msg.Message { m := signedMessage(t, k); m.Verified = msg.VerifiedChanged; return m }, "not signed by a machine"},
