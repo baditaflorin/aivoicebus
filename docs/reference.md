@@ -713,6 +713,13 @@ sessions does not apply to a task to one machine (it still does to `all`). Claim
 approval: what a task asks is untrusted data like any peer message, and an agent asks its user
 before doing it. A task that only asks for information is different: the agent answers it itself (`aivoicebus usage answer`).
 
+**Closing a task.** An `[end]` that answers a task (`reply --re ID --end "what came of it"`) closes it, and so
+does `state ID done` or `state ID declined`: the work is done, or will not be. It is then offered and shown to no
+session, `claim` and `decline` refuse it, nobody is told it went untaken, and `status ID` says who closed it. It
+needs no claim, so a session that passed a task on and did it later closes it the same way; the sender closes its
+own task with `--end` (or withdraws it with `cancel`). An `[end]` answering another message of the thread closes
+nothing, a withdrawn one gives the task back, and a task for the person is closed by the person or its sender only.
+
 **One session at a time.** Shown to every session on a machine at once, a task used to be left to
 "someone else": a week of the hub's messages had one shown to 31 sessions and claimed after 19 hours.
 From the release after 0.13.1 the nodes offer a task sent to an audience (a machine, `host/tool`,

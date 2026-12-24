@@ -14,6 +14,7 @@ import (
 	"github.com/baditaflorin/aivoicebus/internal/client"
 	"github.com/baditaflorin/aivoicebus/internal/msg"
 	"github.com/baditaflorin/aivoicebus/internal/outbox"
+	"github.com/baditaflorin/aivoicebus/internal/view"
 )
 
 // Takes lists the claims and answers in a thread that still stand, as msg.TaskOwner weighs them.
@@ -65,6 +66,12 @@ func Owner(c *client.Client, task msg.Message) (msg.TakeRef, bool, error) {
 	}
 	owner, taken := msg.TaskOwner(task.From, Takes(ms, task.ID))
 	return owner, taken, nil
+}
+
+// ClosedError refuses to move task on after end closed it (msg.Closes); undone says what was not.
+func ClosedError(task msg.Message, end msg.TakeRef, undone string) error {
+	return outbox.Tag("task-closed", fmt.Errorf("task %s was closed by %s at %s, so nothing was %s: `aivoicebus thread %s` says what came of it, and its sender sends a new task if more is wanted",
+		task.ID, view.Name(end.From, msg.MaxIdentity), view.WhenSec(end.At, time.Now()), undone, task.ID))
 }
 
 // ErrOwnTask is a claim on a task this session sent.
@@ -120,6 +127,9 @@ func Claim(c *client.Client, me string, who Caller, id, body string, settle time
 	if owner, taken := msg.TaskOwner(task.From, Takes(ms, id)); taken {
 		r.Owner, r.Mine, r.Already = owner, owner.From == me, owner.From == me
 		return r, nil
+	}
+	if end, closed := msg.TaskClosed(task, ms); closed {
+		return r, ClosedError(task, end, "claimed")
 	}
 	if body = strings.TrimSpace(body); body == "" {
 		body = msg.ClaimBody

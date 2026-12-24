@@ -70,6 +70,10 @@ func (s *Store) offerStepsLocked(m msg.Message, now time.Time) []msg.OfferStep {
 	if taken {
 		note(owner.From, owner.At)
 	}
+	over, isOver := s.taskClosedLocked(m) // nothing is offered after it was taken or closed
+	if taken {
+		over, isOver = owner, true
+	}
 	steps := make([]msg.OfferStep, 0, len(at))
 	for by, t := range at {
 		st := msg.OfferStep{By: by, At: t, Until: t.Add(msg.OfferWindow)}
@@ -81,10 +85,10 @@ func (s *Store) offerStepsLocked(m msg.Message, now time.Time) []msg.OfferStep {
 		case said:
 			st.Outcome, st.Note = msg.OfferDeclined, d.note
 			st.Until = d.at
-		case taken:
+		case isOver:
 			st.Outcome = msg.OfferPassed
-			if owner.At.Before(st.Until) {
-				st.Until = owner.At
+			if over.At.Before(st.Until) {
+				st.Until = over.At
 			}
 		case now.Before(st.Until):
 			st.Outcome = msg.OfferOpen
@@ -193,7 +197,7 @@ func (s *Store) escalationLocked(id string) (msg.Message, bool) {
 }
 
 // escalationSettledLocked reports whether e, which told the person nobody took a task, has nothing
-// left to say: the task was taken, withdrawn or has expired. Its job is done, so it is not delivered.
+// left to say: the task was taken, closed, withdrawn or has expired. Its job is done, so it is not delivered.
 func (s *Store) escalationSettledLocked(e msg.Message, now time.Time) bool {
 	t, ok := s.byIDLocked(e.Re)
 	if !ok {
@@ -202,11 +206,14 @@ func (s *Store) escalationSettledLocked(e msg.Message, now time.Time) bool {
 	if _, taken := s.taskOwnerLocked(t); taken {
 		return true
 	}
+	if _, closed := s.taskClosedLocked(t); closed {
+		return true
+	}
 	return s.retractedLocked(t.ID, t.From) || t.Expired(now)
 }
 
-// pruneOffersLocked forgets the offers of tasks that no longer go round: not held, taken, withdrawn,
-// expired, or sent more than offerKeep ago.
+// pruneOffersLocked forgets the offers of tasks that no longer go round: not held, taken, closed,
+// withdrawn, expired, or sent more than offerKeep ago.
 func (s *Store) pruneOffersLocked(now time.Time) {
 	for id := range s.offered {
 		m, ok := s.byIDLocked(id)
@@ -215,6 +222,8 @@ func (s *Store) pruneOffersLocked(now time.Time) {
 			continue
 		}
 		if _, taken := s.taskOwnerLocked(m); taken {
+			delete(s.offered, id)
+		} else if _, closed := s.taskClosedLocked(m); closed {
 			delete(s.offered, id)
 		}
 	}
