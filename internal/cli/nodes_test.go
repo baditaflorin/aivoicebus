@@ -36,7 +36,8 @@ func TestReleaseNodesSignsTheListFromNodesConfAndNodesRefreshLearnsIt(t *testing
 	}
 	// nodes.conf names nodes the way the deploy scripts do: name:alias:ip, the port added by the signer
 	conf := filepath.Join(t.TempDir(), "nodes.conf")
-	os.WriteFile(conf, []byte("# nodes\nnode0:alias0:100.64.0.1\nnode1:alias1:100.64.0.2\n"), 0o644)
+	// a line may go on with options for the deploy scripts, which are not part of the address
+	os.WriteFile(conf, []byte("# nodes\nnode0:alias0:100.64.0.1\nnode1:alias1:100.64.0.2\tunit=alt bin=/opt/alt/aivoicebus health=127.0.0.1:18800\n"), 0o644)
 	keyFile := filepath.Join(t.TempDir(), "key")
 	if err := release.SavePrivateKey(keyFile, priv); err != nil {
 		t.Fatal(err)
@@ -69,7 +70,8 @@ func TestReleaseNodesSignsTheListFromNodesConfAndNodesRefreshLearnsIt(t *testing
 	body, _ := os.ReadFile(filepath.Join(outDir, release.NodesName))
 	sig, _ := os.ReadFile(filepath.Join(outDir, release.NodesSigName))
 	n, err := release.VerifyNodes(body, sig, []ed25519.PublicKey{pub})
-	if err != nil || n.Serial != 42 || len(n.Nodes) != 2 || !strings.HasPrefix(n.Nodes[0].URL, "http://") || !strings.HasSuffix(n.Nodes[0].URL, ":7777") {
+	if err != nil || n.Serial != 42 || len(n.Nodes) != 2 || !strings.HasPrefix(n.Nodes[0].URL, "http://") || !strings.HasSuffix(n.Nodes[0].URL, ":7777") ||
+		n.Nodes[1].URL != "http://100.64.0.2:7777" {
 		t.Errorf("%v %+v", err, n)
 	}
 	if code, _, e := run(t, "", "release", "nodes", "--conf", conf); code == 0 || !strings.Contains(e, "--dir") {

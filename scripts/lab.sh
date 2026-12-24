@@ -70,7 +70,40 @@ mkdir -p "$LAB/bins"
 PKG=github.com/baditaflorin/aivoicebus/internal/version
 build() { CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags="-s -w -X $PKG.Release=$1 -X $PKG.Commit=lab" -o "$2" . ; }
 build 6.0.0 "$LAB/bins/old" && build 6.0.1 "$LAB/bins/new" && build 6.0.3 "$LAB/bins/real603" && build 6.0.5 "$LAB/bins/real605" && build 6.0.6 "$LAB/bins/real606" &&
-  build 6.0.8 "$LAB/bins/real608" && build 6.0.9 "$LAB/bins/real609" && build 6.1.0 "$LAB/bins/real610" || { echo "build failed"; exit 1; }
+  build 6.0.8 "$LAB/bins/real608" && build 6.0.9 "$LAB/bins/real609" && build 6.1.0 "$LAB/bins/real610" && build 6.3.0 "$LAB/bins/real630" || { echo "build failed"; exit 1; }
+# a TCP forwarder: the proxy in front of a node that listens on another address than the mesh uses
+cat >"$LAB/forward.go" <<'EOF'
+package main
+
+import (
+	"io"
+	"net"
+	"os"
+)
+
+func main() {
+	l, err := net.Listen("tcp", os.Args[1])
+	if err != nil {
+		panic(err)
+	}
+	for {
+		c, err := l.Accept()
+		if err != nil {
+			return
+		}
+		go func() {
+			defer c.Close()
+			d, err := net.Dial("tcp", os.Args[2])
+			if err != nil {
+				return
+			}
+			go func() { _, _ = io.Copy(d, c); d.Close() }()
+			_, _ = io.Copy(c, d)
+		}()
+	}
+}
+EOF
+CGO_ENABLED=0 go build -buildvcs=false -o "$LAB/bins/forward" "$LAB/forward.go" || { echo "build failed"; exit 1; }
 printf '#!/bin/sh\necho "this release is broken" >&2\nexit 1\n' >"$LAB/bins/broken"
 # a release that comes up and then crashes: it serves until the lab touches $LAB/flap, then dies and the supervisor restarts it
 # (see flap_rollout). Not a life of fixed length from its start: how long a start takes depends on how busy the machine is, and
@@ -712,8 +745,8 @@ out=$(deploy/publish-release.sh "$REL8" --apply 2>&1); rc=$?
 [ $rc != 0 ] && has "with the lock node unreachable, publish refuses and says so" "cannot reach n1 (lab_n1), where the release lock lives" "$out" || fail "publish went ahead with the lock node down (exit $rc)"
 has "and names the way out" "--force goes on without a lock" "$out"
 out=$(deploy/publish-release.sh "$REL8" --apply --force-lock 2>&1); rc=$?
-[ $rc = 0 ] && has "--force-lock goes on without a lock, loudly" "WARNING: going on WITHOUT the release lock" "$out" || fail "publish --force-lock exit $rc"
-has "and skips the unreachable node" "UNREACHABLE, skipping" "$out"
+[ $rc = 3 ] && has "--force-lock goes on without a lock, loudly" "WARNING: going on WITHOUT the release lock" "$out" || fail "publish --force-lock exit $rc"
+has "and skips the unreachable node, saying it is not done" "not published to: n1" "$out"
 rm -f "$LAB/nodes/lab_n1/down"
 mkdir -p "$LAB/nodes/lab_n9"; echo "n9:lab_n9:127.0.0.19" >"$LAB/nodes9.conf"
 out=$(AIVOICEBUS_NODES_CONF="$LAB/nodes9.conf" deploy/release-lock.sh take carol 2>&1); rc=$?
@@ -756,8 +789,12 @@ section "a resumed rollout whose canary crash-loops stops before the other nodes
 AIVOICEBUS_BIN="$LAB/bins/flapping" deploy/install.sh --apply n1 >/dev/null 2>&1   # an interrupted run left n1 on it
 eventually "n1 is on the flapping release with its peers linked" 30 on_release 1 6.0.3
 pids=""; for i in 2 3 4 5; do pids="$pids $(node_pid $i)"; done
+# the unit kept beside n1's is from some earlier install: a run that does not install the canary must not put it back
+U1="$LAB/nodes/lab_n1/etc/systemd/system/aivoicebus.service"
+{ cat "$U1"; echo '# an older unit'; } >"$U1.prev"
 flap_rollout "$REL3"
 [ $rc != 0 ] && pass "rollout exits non-zero" || fail "a crash-looping canary 'passed'"
+if grep -q '^# an older unit' "$U1"; then fail "the forced rollback put an older unit back"; else pass "and leaves the unit this run did not write"; fi
 has "the soak saw the restarts" "restarted [0-9]* -> [0-9]* time" "$out"
 now=""; for i in 2 3 4 5; do now="$now $(node_pid $i)"; done
 [ "$pids" = "$now" ] && pass "nodes 2-5 were never touched" || fail "other nodes were restarted: $pids -> $now"
@@ -1043,6 +1080,107 @@ v1=$(version_of 1)
 out=$(deploy/rollout.sh "$REL10" --unsigned --apply --skip n1 --soak 1 2>&1); rc=$?
 [ $rc = 0 ] && has "rollout.sh --skip leaves a node out and names it" "n1: left as it is" "$out" || fail "rollout --skip (exit $rc): $out"
 [ "$(version_of 1)" = "$v1" ] && lacks "and never installs on it" "== n1" "$out" || fail "the skipped node changed: $v1 -> $(version_of 1)"
+
+section "binary-only upgrades: unit, settings and token files stay; a node run its own way"
+REL63=$(release_dir v630 6.3.0 "$LAB/bins/real630"); B63="$LAB/bins/real630"
+out=$(deploy/machine-token.sh add mz --apply 2>&1); has "a machine token for the deploying machine" "mz has its own token" "$out"
+MZ="$HOME/.config/aivoicebus/machine-tokens/mz"
+out=$(deploy/machine-token.sh add mr --apply 2>&1); has "and one to revoke while a node is run its own way" "mr has its own token" "$out"
+cp -p "$HOME/.config/aivoicebus/machine-tokens/mr" "$LAB/mr.token"
+# n4 becomes a node run its own way: another unit, another binary path, listening on another port,
+# with a proxy in front of it on the address the mesh uses.
+cp "$LAB/nodes.conf" "$LAB/nodes.conf.std"
+N4="$LAB/nodes/lab_n4"; ALTBIN="$N4/usr/local/lib/aivoicebus-alt/aivoicebus"
+B4=$(runs 4)
+nodectl 4 stop
+mkdir -p "$(dirname "$ALTBIN")"; cp "$B4" "$ALTBIN"
+printf '[Service]\nExecStart=/usr/local/lib/aivoicebus-alt/aivoicebus serve --node n4 --addr 127.0.0.14:17780 --data /var/lib/aivoicebus --token-file %%d/token --peers http://127.0.0.11:7777,http://127.0.0.12:7777,http://127.0.0.13:7777,http://127.0.0.15:7777 --release-dir /srv/aivoicebus-release --observer-token-file /run/credentials/aivoicebus.service/observer\nStateDirectoryMode=0700\n' >"$N4/etc/systemd/system/aivoicebus-alt.service"
+nodectl 4 start aivoicebus-alt
+"$LAB/bins/forward" 127.0.0.14:7777 127.0.0.14:17780 >"$LAB/forward.log" 2>&1 &
+FWD=$!
+eventually "the node run its own way answers through its proxy" 15 curl -fsS "$(url 4)/healthz"
+sed 's#^n4:lab_n4:127.0.0.14$#n4:lab_n4:127.0.0.14 unit=aivoicebus-alt bin=/usr/local/lib/aivoicebus-alt/aivoicebus health=127.0.0.14:17780#' "$LAB/nodes.conf.std" >"$LAB/nodes.conf"
+# what a binary-only upgrade must not write: every file under /etc on the node
+etc_of() { (cd "$LAB/nodes/lab_n$1" && find etc -type f | sort | xargs sha256sum); }
+all_etc() { for i in 1 2 3 4 5; do etc_of "$i"; done; }
+altsum() { sha256sum "$ALTBIN" | cut -c1-16; }
+
+before=$(etc_of 4; altsum)
+out=$(AIVOICEBUS_BIN="$B63" deploy/install.sh --apply n4 2>&1); rc=$?
+[ $rc = 3 ] && has "a full install leaves a node with options alone" "only --binary-only upgrades it" "$out" || fail "full install on a node with options (exit $rc): $out"
+[ "$(etc_of 4; altsum)" = "$before" ] && pass "and changes nothing on it" || fail "a full install changed a node with options"
+out=$(deploy/rollout.sh "$REL63" --unsigned 2>&1)
+has "the plan gives that node the binary only" "n4: install the binary only" "$out"
+has "and the others a full install" "n1: install, verify" "$out"
+
+out=$(AIVOICEBUS_TOKEN_FILE="$MZ" AIVOICEBUS_BIN="$B63" deploy/install.sh --apply n2 2>&1); rc=$?
+[ $rc != 0 ] && has "a full install from a machine on its own token is refused" "same token appears twice" "$out" || fail "a full install went ahead with a machine token (exit $rc)"
+# that machine keeps no other machine's token either, while the nodes hold several: a write would be
+# refused, a binary-only upgrade writes none
+NOTOKENS="$LAB/no-machine-tokens"; mkdir -p "$NOTOKENS"
+out=$(AIVOICEBUS_MACHINE_TOKENS_DIR="$NOTOKENS" deploy/install.sh --tokens-only n2 2>&1); rc=$?
+[ $rc != 0 ] && has "from there a token write would be refused" "n2: mr (missing)" "$out" || fail "a machine keeping no tokens was not refused (exit $rc): $out"
+before=$(all_etc); std4=$(sha256sum "$N4/usr/local/bin/aivoicebus")
+out=$(AIVOICEBUS_MACHINE_TOKENS_DIR="$NOTOKENS" AIVOICEBUS_TOKEN_FILE="$MZ" deploy/rollout.sh "$REL63" --unsigned --apply --binary-only --canary n4 --soak 2 2>&1); rc=$?
+[ $rc = 0 ] && pass "a binary-only rollout from that machine succeeds" || { fail "binary-only rollout exit $rc"; echo "$out" | tail -25; }
+for i in 1 2 3 4 5; do [ "$(version_of $i)" = 6.3.0 ] && pass "node $i runs 6.3.0" || fail "node $i runs $(version_of $i)"; done
+[ "$(all_etc)" = "$before" ] && pass "no unit, settings or token file changed on any node" || fail "a binary-only rollout changed files under /etc"
+cmp -s "$ALTBIN" "$B63" && [ -x "$ALTBIN.prev" ] && pass "the node run its own way got the binary at its own path, the old one beside it" || fail "the binary at the other path"
+[ "$(sha256sum "$N4/usr/local/bin/aivoicebus")" = "$std4" ] && pass "and nothing at the usual path" || fail "the usual path was written too"
+
+BR=$(release_dir broken631 6.3.1 "$LAB/bins/broken")
+good=$(altsum)
+out=$(AIVOICEBUS_MACHINE_TOKENS_DIR="$NOTOKENS" AIVOICEBUS_TOKEN_FILE="$MZ" deploy/rollout.sh "$BR" --unsigned --apply --binary-only --canary n4 --soak 1 2>&1); rc=$?
+[ $rc != 0 ] && has "a release that will not start is rolled back on that node" "rolled back and healthy" "$out" || { fail "broken binary-only rollout (exit $rc)"; echo "$out" | tail -20; }
+[ "$(altsum)" = "$good" ] && [ "$(version_of 4)" = 6.3.0 ] && pass "it runs the release it had" || fail "after the rollback it runs $(version_of 4)"
+[ "$(all_etc)" = "$before" ] && pass "and a binary-only rollback writes no unit either" || fail "the rollback changed files under /etc"
+
+touch "$LAB/nodes/lab_n2/drop-self"
+out=$(AIVOICEBUS_BIN="$B63" deploy/install.sh --apply --binary-only n2 2>&1); rc=$?
+[ $rc = 0 ] && has "binary-only finds a node that drops its own address healthy by its socket" "cannot reach its own address" "$out" || fail "own-address drop, binary-only (exit $rc): $out"
+rm -f "$LAB/nodes/lab_n2/drop-self"
+out=$(AIVOICEBUS_NODE_REQUIRE_SIGNED=1 AIVOICEBUS_BIN="$B63" deploy/install.sh --apply --binary-only n2 2>&1); rc=$?
+[ $rc = 2 ] && has "binary-only refuses to be asked for a settings change" "leaves node.env" "$out" || fail "a settings change with --binary-only (exit $rc): $out"
+printf 'n2:lab_n2:127.0.0.12 bin=/usr/local/lib/aivoicebus-alt/aivoicebus\n' >"$LAB/wrong.conf"
+before=$(etc_of 2; sha256sum "$LAB/nodes/lab_n2/usr/local/bin/aivoicebus")
+out=$(AIVOICEBUS_NODES_CONF="$LAB/wrong.conf" AIVOICEBUS_BIN="$B63" deploy/install.sh --apply --binary-only n2 2>&1); rc=$?
+[ $rc = 3 ] && has "a unit that does not start the named binary is left alone" "does not start" "$out" || fail "wrong bin= (exit $rc): $out"
+[ "$(etc_of 2; sha256sum "$LAB/nodes/lab_n2/usr/local/bin/aivoicebus")" = "$before" ] && pass "and changes nothing" || fail "wrong bin= changed the node"
+printf 'n2:lab_n2:127.0.0.12 unit=a;b\n' >"$LAB/wrong.conf"
+out=$(AIVOICEBUS_NODES_CONF="$LAB/wrong.conf" deploy/install.sh --binary-only 2>&1); rc=$?
+[ $rc = 2 ] && has "an option with anything but plain characters is refused" "is not unit=NAME" "$out" || fail "bad option (exit $rc): $out"
+
+touch "$LAB/nodes/lab_n3/down"
+out=$(deploy/publish-release.sh "$REL63" --apply 2>&1); rc=$?
+[ $rc = 3 ] && has "publish-release.sh says which node it could not reach, and fails" "not published to: n3" "$out" || fail "publish with a node down (exit $rc): $out"
+rm -f "$LAB/nodes/lab_n3/down"
+rm -f "$LAB"/nodes/*/srv/aivoicebus-release/aivoicebus-linux-amd64 "$LAB"/nodes/*/srv/aivoicebus-release/manifest.json "$LAB"/nodes/*/srv/aivoicebus-release/manifest.sig
+
+# these scripts write no token file on such a node: a revoke goes past it, and is not done while it takes the token
+out=$(deploy/machine-token.sh revoke mr --apply 2>&1); rc=$?
+[ $rc != 0 ] && has "revoke is not done while the node run its own way takes the token" "Still accepting the token of mr, or not answering: n4\." "$out" || fail "revoke with a node run its own way (exit $rc): $out"
+lacks "and does not call that node unhealthy" "did not come back healthy" "$out"
+[ "$(code "$LAB/mr.token" "$(url 5)/v1/who")" = 401 ] && pass "the node after it refuses the token" || fail "node 5 still takes the revoked token"
+sed -i '/^mr:/d' "$N4/etc/aivoicebus/token"; nodectl 4 stop aivoicebus-alt; nodectl 4 start aivoicebus-alt # by hand
+refused4() { [ "$(code "$LAB/mr.token" "$(url 4)/v1/who")" = 401 ]; }
+eventually "taken out by hand there, it refuses the token" 15 refused4
+out=$(deploy/machine-token.sh revoke mr --apply 2>&1); rc=$?
+[ $rc = 0 ] && has "running the revoke again finishes it" "no node accepts mr's token" "$out" || fail "revoke did not finish (exit $rc): $out"
+out=$(deploy/machine-token.sh add ms --apply 2>&1); rc=$?
+[ $rc != 0 ] && has "add stops at that node" "n4 was left as it is" "$out" || fail "add past a node run its own way (exit $rc): $out"
+lacks "without calling it unhealthy" "did not come back healthy" "$out"
+out=$(deploy/machine-token.sh revoke ms --apply 2>&1); rc=$?
+[ $rc = 0 ] && pass "and the half-added token can be revoked" || fail "revoke of the half-added token (exit $rc): $out"
+
+# n4 goes back to the usual unit for the sections below
+kill "$FWD" 2>/dev/null; wait "$FWD" 2>/dev/null
+nodectl 4 stop aivoicebus-alt
+rm -f "$N4/etc/systemd/system/aivoicebus-alt.service"; rm -rf "$(dirname "$ALTBIN")"
+cp "$LAB/nodes.conf.std" "$LAB/nodes.conf"
+nodectl 4 start
+AIVOICEBUS_BIN="$B63" deploy/install.sh --apply n4 >/dev/null 2>&1
+eventually "n4 is back under the usual unit" 15 on_release 4 6.3.0
+out=$(deploy/machine-token.sh revoke mz --apply 2>&1); has "the deploying machine's token is revoked again" "no node accepts mz's token" "$out"
 
 section "removing a node, checked while the shared token is still in use"
 rmn() { AIVOICEBUS_HOST=labdeploy AIVOICEBUS_VERIFY_BIN="$NEW" deploy/remove-node.sh "$@" 2>&1; }

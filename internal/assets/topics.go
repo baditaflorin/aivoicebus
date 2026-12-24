@@ -7,7 +7,7 @@ import "strings"
 
 // topicWords are the other words an agent asks for a topic by.
 var topicWords = map[string]string{
-	"rules": "safety", "inbox": "read", "thread": "read", "reply": "send", "target": "targets", "selectors": "targets", "who": "targets",
+	"rules": "safety", "question": "answer", "questions": "answer", "inbox": "read", "thread": "read", "reply": "send", "target": "targets", "selectors": "targets", "who": "targets",
 	"amend": "retract", "task": "tasks", "claim": "tasks", "decline": "tasks", "handoff": "ask", "room": "ask", "standby": "wait",
 	"files": "share", "file": "share", "get": "share", "role": "roles", "caps": "roles", "owner": "machines", "owners": "machines",
 	"ssh": "machines", "ssh-keys": "machines", "needs": "person", "sound": "person", "secret": "secrets", "mcp": "setup",

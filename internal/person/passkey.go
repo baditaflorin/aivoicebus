@@ -186,6 +186,10 @@ func validNonce(s string) bool {
 
 var errChallenge = errors.New("the sign-in was changed after it was signed")
 
+// errOtherKey is everything right but the key. Mostly the browser offered several passkeys of the page and the person picked one that
+// was never enrolled here; it can as well be a stranger's, so it counts as no proof either way.
+var errOtherKey = errors.New("it was signed with a passkey that is not enrolled on this machine: another one of the person's, or not theirs")
+
 // verifyAssertion checks a WebAuthn assertion (https://www.w3.org/TR/webauthn-3/#sctn-verifying-assertion) for
 // an ES256 key. The signature counter is not looked at: a passkey that is synced between devices keeps it at 0.
 func verifyAssertion(k Passkey, challenge, clientData, authData, sig []byte) error {
@@ -221,7 +225,7 @@ func verifyAssertion(k Passkey, challenge, clientData, authData, sig []byte) err
 	case authData[32]&present == 0 || authData[32]&verified == 0:
 		return errors.New("it was made without the person's finger, face or passcode")
 	case !Verify(pub, append(bytes.Clone(authData), cd[:]...), sig):
-		return errors.New("the signature does not verify")
+		return errOtherKey
 	}
 	return nil
 }

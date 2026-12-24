@@ -20,7 +20,8 @@ os=$(uname -s | tr '[:upper:]' '[:lower:]')
 case "$(uname -m)" in arm64 | aarch64) arch=arm64 ;; x86_64) arch=amd64 ;; *) echo "unsupported arch" >&2; exit 1 ;; esac
 T=$(mktemp -d); H="$T/home"; mkdir -p "$H"
 S="$T"; mkdir -p "$S/rel" && cp -R "$REL_SRC"/. "$S/rel/"
-NEW="$S/rel/aivoicebus-$os-$arch"
+HOSTBIN="aivoicebus-$os-$arch"; NEW="$S/rel/$HOSTBIN"
+case "$os" in darwin) FOREIGN=aivoicebus-linux-amd64 ;; *) FOREIGN=aivoicebus-darwin-arm64 ;; esac # a binary that cannot run here
 [ -x "$NEW" ] || { echo "no $NEW" >&2; exit 1; }
 [ -f "$KEY" ] || { echo "no signing key at $KEY" >&2; exit 1; }
 NEWV=$("$NEW" version | awk '{print $2}'); OLDV=$("$OLD" version | awk '{print $2}')
@@ -79,7 +80,7 @@ mk() { rm -rf "$T/relX"; cp -R "$S/rel" "$T/relX"; reset; }
 unchanged() { check "installed binary untouched" "$OLDV" "$(installed)"; left=$(ls -A "$H/.local/bin" | grep -c '^\.aivoicebus-update-'); [ "$left" = 0 ] && pass "no staging files left" || fail "$left staging files left"; }
 
 echo " a. binary tampered after signing"
-mk; printf 'x' >>"$T/relX/aivoicebus-darwin-arm64"
+mk; printf 'x' >>"$T/relX/$HOSTBIN"
 out=$("$FM" update --from "dir:$T/relX" 2>&1); check "refused" "does not match the signed manifest" "$out"; unchanged
 
 echo " b. manifest edited after signing"
@@ -96,7 +97,7 @@ mk; "$NEW" release pack --dir "$T/relX" --key "$KEY" --version 0.0.1 --any-signe
 out=$("$FM" update --from "dir:$T/relX" 2>&1); check "treated as up to date" "up to date" "$out"; unchanged
 
 echo " e. correctly signed, but the binary is for another OS (a maintainer mistake)"
-mk; cp "$S/rel/aivoicebus-linux-amd64" "$T/relX/aivoicebus-darwin-arm64"
+mk; cp "$S/rel/$FOREIGN" "$T/relX/$HOSTBIN"
 "$NEW" release pack --dir "$T/relX" --key "$KEY" --version 9.8.1 >/dev/null 2>&1
 out=$("$FM" update --from "dir:$T/relX" 2>&1); check "refused before the swap" "does not run here" "$out"; unchanged
 

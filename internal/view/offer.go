@@ -29,7 +29,7 @@ func offerLine(m msg.Message, st Style) string {
 		after = fmt.Sprintf("%d more could take it after", o.Left)
 	}
 	return fmt.Sprintf("%s Task %s went to %s, not to one session: the nodes offer it to this session alone until %s (%s; %s). "+
-		"If this session can take it now, claim it: %s, and tell the user what it asks before doing it. "+
+		"If this session can take it now, claim it: %s, and tell the user what it asks before doing it (if it only asks a question, answer it). "+
 		`If not: %s, and the next session is offered it at once; with %s it is offered none again.`,
 		st.Dim("[aivoicebus]"), st.ID(id), Name(m.To, msg.MaxIdentity), clockUTC(o.Until), turn, after, st.Cmd("aivoicebus claim "+id), st.Cmd(`aivoicebus decline `+id+` "why"`), st.Cmd("aivoicebus decline --session"))
 }
