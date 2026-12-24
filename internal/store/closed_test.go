@@ -121,10 +121,14 @@ func TestAFinalStateClosesATaskNobodyTook(t *testing.T) {
 	s.InboxFor(a, false, nil)
 	s.InboxFor(b, false, nil)
 	for _, state := range []string{msg.StateDone, msg.StateDeclined} {
-		task := offerTask(t, s, "lap")
-		say := func(by, state string) {
+		// each its own words: the same task sent again within ten minutes is the first one
+		task, err := s.Send(msg.Message{From: offerBoss, To: "lap", Kind: msg.KindTask, Body: "roll out, to be " + state})
+		if err != nil {
+			t.Fatal(err)
+		}
+		say := func(by, said string) {
 			t.Helper()
-			if _, err := s.Send(msg.Message{From: by, To: offerBoss, Re: task.ID, Thread: task.Thread, Kind: msg.KindProgress, Body: msg.StateBody(state, "")}); err != nil {
+			if _, err := s.Send(msg.Message{From: by, To: offerBoss, Re: task.ID, Thread: task.Thread, Kind: msg.KindProgress, Body: msg.StateBody(said, "of the task to be "+state)}); err != nil {
 				t.Fatal(err)
 			}
 		}
