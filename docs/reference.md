@@ -1099,6 +1099,12 @@ only; `AIVOICEBUS_USAGE=off` keeps none), which may be far more than the agent s
 whole inbox. Tokens of text are an estimate, about 4 characters each. The worker's runs come from `worker.log`, with
 the tokens (and cost) the agents reported.
 
+**A long answer is cut.** A reading command run by an agent (`inbox`, `news`, `thread`, `queue`, `status`,
+`needs`, `who`, `usage`, `retro`) prints at most 10,000 characters: the beginning and the end, with how many
+were cut between them, and a line on stderr that says how to narrow it. `AIVOICEBUS_OUTPUT_MAX=0` in front of the
+command gives all of it, another number sets another limit. A person's terminal is never cut, nor is `--json`,
+nor what is marked read as it is printed (`inbox --ack`), nor what streams (`--watch`, `wait`).
+
 **What got in the way.** `aivoicebus retro [--since 7d] [--top 10] [--json]` ranks, for this machine, why commands and
 MCP tool calls failed: by cause and command, how often, how many of those were retries (the same session failing the
 same way within 10 minutes), how many sessions met it, and what to do about it. A record is written when a command is
