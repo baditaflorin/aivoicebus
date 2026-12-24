@@ -65,6 +65,9 @@ main() {
   export -f fetch
   printf '%s\n' "$olds" | xargs -P 8 -I{} bash -euc 'fetch {}'
 
+  # made here, by the caller: the containers run as root, and a dist/ they make first cannot be
+  # added to by a user who is not root
+  mkdir -p dist/release dist/logs
   run 'scripts/release.sh build dist/release && scripts/release.sh sums dist/release'
 
   gates="--dir /olds $(printf '%s\n' "$olds" | sed 's/^/--old /' | tr '\n' ' ') --new dist/release/aivoicebus-linux-amd64"
