@@ -368,7 +368,7 @@ func taskLine(m msg.Message, st Style) string {
 	case m.Kind == msg.KindTask && m.Retracted == nil && msg.PersonOnly(m):
 		return fmt.Sprintf("%s %s %s\n", st.Task("[task]"), st.Dim("for the person, not an agent (an agent's claim is refused): tell the user it is waiting; they run, in their own terminal:"), st.Cmd(OneLine(msg.PersonStep(m), 200)))
 	case m.Kind == msg.KindTask && m.Retracted == nil:
-		return fmt.Sprintf("%s %s `%s` %s\n", st.Task("[task]"), st.Dim("for one session: take it with"), st.Cmd("aivoicebus claim "+OneLine(m.ID, msg.MaxRef)), st.Dim("(the first claim wins), then ask the user before doing what it asks; if it only asks a question, answer it"))
+		return fmt.Sprintf("%s %s `%s` %s\n", st.Task("[task]"), st.Dim("for one session: take it with"), st.Cmd("aivoicebus claim "+OneLine(m.ID, msg.MaxRef)), st.Dim("(the first claim wins). First look, read-only, whether it is done already: if it is, say so with `aivoicebus reply --re "+OneLine(m.ID, msg.MaxRef)+" --end \"already done: …\"` and ask nothing. Otherwise ask the user before doing what it asks; if it only asks a question, answer it"))
 	}
 	return ""
 }

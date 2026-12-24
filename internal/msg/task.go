@@ -1,6 +1,9 @@
 package msg
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // A task is work for ONE session among those its address reaches, usually every session on one
 // machine (`aivoicebus task laptop-b "..."`). Every one of them is shown it until a session takes
@@ -77,4 +80,48 @@ func TaskOwner(from string, takes []TakeRef) (TakeRef, bool) {
 		}
 	}
 	return best, found
+}
+
+// ClaimLapse is how long the session that claimed a task may say nothing in its thread before the claim
+// stops counting and the task is open again. A session at work says how it goes every few minutes.
+const ClaimLapse = 12 * time.Hour
+
+// ClaimLapsed reports whether by's claim on task taskID no longer counts at now: by has said nothing in
+// the thread for ClaimLapse, had not answered or ended the task (that work was done), and its last word
+// was not that it is stuck (it waits for somebody, often the person). Once another session claimed after
+// such a silence the old claim stays lapsed, so a late word does not take the task back. thread is the
+// task's thread; a withdrawn message says nothing.
+func ClaimLapsed(taskID, by string, thread []Message, now time.Time) bool {
+	var words []Message
+	for _, m := range thread {
+		if m.From == by && m.Retracted == nil {
+			words = append(words, m)
+		}
+	}
+	slices.SortStableFunc(words, func(a, b Message) int { return a.At.Compare(b.At) })
+	silentAt := func(t time.Time) bool {
+		var last *Message
+		for i := range words {
+			if words[i].At.After(t) {
+				break
+			}
+			if (words[i].Kind == KindAnswer || words[i].Kind == KindEnd) && words[i].Re == taskID {
+				return false
+			}
+			last = &words[i]
+		}
+		if last == nil || IsStuck(last.Body) {
+			return false
+		}
+		if state, _, ok := StateOf(*last); ok && state == StateStuck {
+			return false
+		}
+		return t.Sub(last.At) >= ClaimLapse
+	}
+	for _, m := range thread {
+		if m.Kind == KindClaim && m.Re == taskID && m.From != by && m.Retracted == nil && silentAt(m.At) {
+			return true
+		}
+	}
+	return silentAt(now)
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -26,6 +27,13 @@ func Takes(ms []msg.Message, taskID string) []msg.TakeRef {
 		}
 	}
 	return out
+}
+
+// standing is Takes without the claims of sessions that went silent (msg.ClaimLapsed): what decides
+// whether a task can still be taken or passed on now.
+func standing(ms []msg.Message, taskID string) []msg.TakeRef {
+	now := time.Now()
+	return slices.DeleteFunc(Takes(ms, taskID), func(t msg.TakeRef) bool { return msg.ClaimLapsed(taskID, t.From, ms, now) })
 }
 
 // Find reads the thread a task is in and returns the task and the whole thread.
@@ -64,7 +72,7 @@ func Owner(c *client.Client, task msg.Message) (msg.TakeRef, bool, error) {
 	if err != nil {
 		return msg.TakeRef{}, false, err
 	}
-	owner, taken := msg.TaskOwner(task.From, Takes(ms, task.ID))
+	owner, taken := msg.TaskOwner(task.From, standing(ms, task.ID))
 	return owner, taken, nil
 }
 
@@ -124,7 +132,7 @@ func Claim(c *client.Client, me string, who Caller, id, body string, settle time
 	if who != Person && msg.PersonOnly(task) {
 		return r, &PersonOnlyError{Task: task}
 	}
-	if owner, taken := msg.TaskOwner(task.From, Takes(ms, id)); taken {
+	if owner, taken := msg.TaskOwner(task.From, standing(ms, id)); taken {
 		r.Owner, r.Mine, r.Already = owner, owner.From == me, owner.From == me
 		return r, nil
 	}

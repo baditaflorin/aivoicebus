@@ -46,7 +46,7 @@ func Decline(c *client.Client, me string, who Caller, id, note string, warn io.W
 	case !msg.Offered(task):
 		return r, fmt.Errorf("task %s was sent to %s by name, so there is no next session to offer it to: to say it will not be done, run `aivoicebus state %s declined \"why\"`", id, view.Name(task.To, msg.MaxIdentity), id)
 	}
-	if owner, taken := msg.TaskOwner(task.From, Takes(ms, id)); taken {
+	if owner, taken := msg.TaskOwner(task.From, standing(ms, id)); taken {
 		if owner.From == me {
 			return r, fmt.Errorf("task %s is yours (claim %s): to give it back, withdraw the claim with `aivoicebus retract %s`, and the nodes offer it again", id, owner.ID, owner.ID)
 		}

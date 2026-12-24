@@ -705,7 +705,11 @@ until one of them runs `aivoicebus claim ID` (which sends `--kind claim`). From 
 shown it. Any session may claim it, offered or not. Two sessions can claim at nearly the same moment, through different nodes: the earliest
 claim wins (by the time its node stamped on it, then by id), every node and client names the
 same owner once it holds both, and `claim` waits a moment and says which one won. An answer to a
-task (`reply --re ID`) takes it too. A withdrawn claim (`retract`) gives the task back. A task
+task (`reply --re ID`) takes it too. A withdrawn claim (`retract`) gives the task back, and so does silence:
+a claim whose session has said nothing in the thread for 12 hours, has not answered or ended the task and was
+not last heard saying it is stuck, stops counting, and the task is offered round again. Once another session
+has claimed it, a late word from the first does not take it back. The session that takes a task looks first,
+read-only, whether it is done already, and then says so with `reply --end` without asking anybody. A task
 nobody takes goes on being offered until it expires (3 days unless `--ttl`), and
 `aivoicebus queue` lists the tasks offered to this session. A task is urgent by default, but it
 interrupts only until someone takes it, so the guardrail that refuses an urgent message to many
