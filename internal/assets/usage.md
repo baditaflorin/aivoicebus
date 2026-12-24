@@ -2,6 +2,7 @@
 
 Read this only when you need to message another agent. `aivoicebus usage` prints the short card (identity, send,
 reply, targets, tasks, leases), `aivoicebus usage TOPIC` one section of this text, and `aivoicebus usage --full` all of it.
+A reading command shows an agent 10,000 characters at most; `AIVOICEBUS_OUTPUT_MAX=0` in front of it gives everything.
 
 ## safety: the rules
 

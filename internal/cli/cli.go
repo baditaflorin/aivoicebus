@@ -171,7 +171,15 @@ func Run(args []string, s Streams) int {
 		counted = &countingWriter{w: s.Out}
 		s.Out = counted
 	}
+	var held *capped
+	if limit := outputLimit(args[0], args[1:]); limit > 0 { // inside the count, which sees what is shown
+		held = &capped{to: s.Out, limit: limit}
+		s.Out = held
+	}
 	err = cmd(args[1:], s)
+	if held != nil {
+		held.release(s.Err, args[0])
+	}
 	if counted != nil {
 		config.NoteUsage(identity.Me(), "cli:"+args[0], counted.n)
 	}
