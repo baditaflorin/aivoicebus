@@ -118,7 +118,7 @@ func TestLeaseIteratorResumesAfterRewriteAndRejectsMidstreamIO(t *testing.T) {
 	go func() { s.Stats(); close(done) }()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(time.Minute): // a blocked rewrite never ends; a slow disk under a full check took over 5 s
 		t.Fatal("paused iterator blocked test-lane rewrite")
 	}
 	if got := collectLeaseIterator(t, it); len(got) != 600 {
