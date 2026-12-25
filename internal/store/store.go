@@ -370,9 +370,10 @@ func Open(dir, node string, opts ...Option) (*Store, error) {
 	}
 	s.journal = s.compactAge > 0 && s.history == nil
 	s.loadArrived()
+	var journal journalReplay
 	var jerr error
 	if s.history == nil {
-		jerr = s.loadJournal()
+		journal, jerr = readJournalRecords(dir)
 	}
 	err := readLines(filepath.Join(dir, "log.jsonl"), func(b []byte, over bool) {
 		var r msg.Record
@@ -384,12 +385,19 @@ func Open(dir, node string, opts ...Option) (*Store, error) {
 		} else if json.Unmarshal(b, &r) != nil {
 			return
 		}
+		journal.apply(s, r.Origin)
 		if r, ok := s.vetLocked(r); ok {
 			s.applyLocked(r)
 		}
+		journal.apply(s, r.Origin)
 	})
 	if terr := repairTail(filepath.Join(dir, "log.jsonl")); terr != nil && err == nil {
 		err = terr
+	}
+	if s.history == nil {
+		if terr := journal.finish(s); terr != nil && jerr == nil {
+			jerr = terr
+		}
 	}
 	s.loadPresence()
 	s.loadLimits()

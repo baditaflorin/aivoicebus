@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -270,6 +271,46 @@ func TestADamagedJournalIsLeftAlone(t *testing.T) {
 	openCompacting(t, dir, now.Add(30*24*time.Hour))
 	if got := fileText(t, path); !bytes.Equal([]byte(got), damaged) {
 		t.Fatal("a journal with a hole was rewritten:", got)
+	}
+}
+
+// A release without the journal pulls a lease origin into its log; this one then writes on after it. Nothing may be
+// skipped at the next start, or its number would be used twice.
+func TestAnOriginSpreadOverBothFilesIsReplayedInOrder(t *testing.T) {
+	dir, now := t.TempDir(), time.Now().UTC()
+	s := openCompacting(t, dir, now)
+	lease(t, s, "file:a", time.Hour)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// What the earlier release appends to the log: the next two records of the same origin.
+	var pulled []byte
+	for seq := uint64(2); seq <= 3; seq++ {
+		exp := now.Add(time.Hour)
+		m := msg.Message{ID: msg.NewID(), From: "air/claude.a", To: "air/claude.a", Kind: msg.KindLease, TTL: 3600, Body: msg.LeaseBody("file:pulled", ""), At: now, Exp: &exp}
+		m.Thread = m.ID
+		b, err := json.Marshal(msg.Record{Origin: "n1" + msg.LeaseOrigin, Seq: seq, Msg: &m})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pulled = append(append(pulled, b...), '\n')
+	}
+	if err := os.WriteFile(filepath.Join(dir, "log.jsonl"), pulled, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s = openCompacting(t, dir, now)
+	lease(t, s, "file:after", time.Hour)
+	for range 2 {
+		if got := s.VV()["n1"+msg.LeaseOrigin]; got != 4 {
+			t.Fatal("records were skipped:", got)
+		}
+		if len(s.Leases()) != 4 {
+			t.Fatal(s.Leases())
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		s = openCompacting(t, dir, now)
 	}
 }
 

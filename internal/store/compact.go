@@ -98,27 +98,60 @@ func readJournal(dir string, fn func(msg.Record)) (bad int, err error) {
 	return bad, err
 }
 
-// loadJournal applies the journal. It is read before the log, which may hold the same origins further on: what a release
-// that predates the journal pulled from the peers, or what arrived while compaction was off. A journal with a hole in it
-// is left as it is: compaction writes it from what is held, and would drop what comes after the hole.
-func (s *Store) loadJournal() error {
-	holes := 0
-	bad, err := readJournal(s.dir, func(r msg.Record) {
-		if r.Seq > s.logCount(r.Origin)+1 {
-			holes++
+// journalReplay is the journal's records as they are replayed among the log's. One origin may be spread over both
+// files: the log holds what a release that predates the journal pulled from the peers, or what arrived while compaction
+// was off, and the journal what came before and after. So each origin is applied in the order of its numbers, whichever
+// file a record is in.
+type journalReplay struct {
+	recs map[string]map[uint64]msg.Record // not applied yet, by origin and number
+	bad  int                              // lines that could not be read
+}
+
+func readJournalRecords(dir string) (journalReplay, error) {
+	j := journalReplay{recs: map[string]map[uint64]msg.Record{}}
+	var err error
+	j.bad, err = readJournal(dir, func(r msg.Record) {
+		if j.recs[r.Origin] == nil {
+			j.recs[r.Origin] = map[uint64]msg.Record{}
 		}
-		if r, ok := s.vetLocked(r); ok {
-			s.applyLocked(r)
-		}
+		j.recs[r.Origin][r.Seq] = r
 	})
-	if holes > 0 || bad > 1 { // one unreadable line may be the torn tail of a crash, which repairTail cuts
-		s.logf("the lease journal is damaged (%d lines unreadable, %d records past a hole): nothing is compacted", bad, holes)
+	return j, err
+}
+
+// apply applies the journal's records of origin that are next in its numbering.
+func (j journalReplay) apply(s *Store, origin string) {
+	for {
+		next := s.logCount(origin) + 1
+		r, ok := j.recs[origin][next]
+		if !ok {
+			return
+		}
+		delete(j.recs[origin], next)
+		if r, ok = s.vetLocked(r); !ok {
+			return
+		}
+		s.applyLocked(r)
+	}
+}
+
+// finish applies what is left once the log is read, and cuts a torn last line. A journal with a hole in it is left as
+// it is: compaction writes it from what is held, and would drop what comes after the hole.
+func (j journalReplay) finish(s *Store) error {
+	holes := 0
+	for _, o := range slices.Sorted(maps.Keys(j.recs)) {
+		j.apply(s, o)
+		for seq := range j.recs[o] {
+			if seq > s.logCount(o) {
+				holes++
+			}
+		}
+	}
+	if holes > 0 || j.bad > 1 { // one unreadable line may be the torn tail of a crash
+		s.logf("the lease journal is damaged (%d lines unreadable, %d records past a hole): nothing is compacted", j.bad, holes)
 		s.compactAge = 0
 	}
-	if terr := repairTail(filepath.Join(s.dir, leasesFile)); terr != nil && err == nil {
-		err = terr
-	}
-	return err
+	return repairTail(filepath.Join(s.dir, leasesFile))
 }
 
 // foldJournal puts the journal back into the log, ahead of what the log holds: lease retention indexes the log alone.
