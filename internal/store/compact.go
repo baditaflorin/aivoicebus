@@ -3,8 +3,10 @@ package store
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"io"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -154,7 +156,9 @@ func (j journalReplay) finish(s *Store) error {
 	return repairTail(filepath.Join(s.dir, leasesFile))
 }
 
-// foldJournal puts the journal back into the log, ahead of what the log holds: lease retention indexes the log alone.
+// foldJournal puts the journal back into the log, each origin in the order of its numbers: lease retention indexes the
+// log alone. The log's lines are copied as they are, the journal's records come in ahead of the first line of their
+// origin that follows them, and a number both files hold is written once.
 func foldJournal(dir string) error {
 	journal, logPath := filepath.Join(dir, leasesFile), filepath.Join(dir, "log.jsonl")
 	if _, err := os.Lstat(journal); err != nil {
@@ -166,25 +170,55 @@ func foldJournal(dir string) error {
 	if err := repairTail(logPath); err != nil {
 		return err
 	}
+	j, err := readJournalRecords(dir)
+	if err != nil {
+		return err
+	}
+	done := map[string]uint64{} // by journal origin: the number written last, without a hole before it
 	var werr error
-	err := replaceFile(logPath, func(w *bufio.Writer) error {
-		if _, err := readJournal(dir, func(r msg.Record) {
-			if werr == nil {
+	err = replaceFile(logPath, func(w *bufio.Writer) error {
+		upTo := func(o string, end uint64) {
+			for werr == nil && done[o]+1 < end {
+				r, ok := j.recs[o][done[o]+1]
+				if !ok {
+					return
+				}
+				delete(j.recs[o], r.Seq)
+				done[o] = r.Seq
 				werr = writeLine(w, r)
+			}
+		}
+		if err := readLines(logPath, func(line []byte, over bool) {
+			r, ok := headRecord(line)
+			if ok && journaled(r.Origin) {
+				upTo(r.Origin, r.Seq)
+				if r.Seq <= done[r.Origin] {
+					return
+				}
+				if r.Seq == done[r.Origin]+1 {
+					done[r.Origin] = r.Seq
+					delete(j.recs[r.Origin], r.Seq)
+				}
+			}
+			if over {
+				if ok {
+					werr = errors.Join(werr, writeLine(w, quarantine(r.Origin, r.Seq)))
+				}
+				return
+			}
+			if werr == nil {
+				_, werr = w.Write(line)
 			}
 		}); err != nil {
 			return err
 		}
-		f, err := os.Open(logPath)
-		if os.IsNotExist(err) {
-			return werr
-		}
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		if _, err := io.Copy(w, f); err != nil {
-			return err
+		for _, o := range slices.Sorted(maps.Keys(j.recs)) {
+			upTo(o, math.MaxUint64)
+			for _, seq := range slices.Sorted(maps.Keys(j.recs[o])) { // past a hole: kept, as replay keeps the log's
+				if werr == nil && seq > done[o] {
+					werr = writeLine(w, j.recs[o][seq])
+				}
+			}
 		}
 		return werr
 	})

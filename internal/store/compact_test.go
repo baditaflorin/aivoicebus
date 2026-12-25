@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -311,6 +312,29 @@ func TestAnOriginSpreadOverBothFilesIsReplayedInOrder(t *testing.T) {
 			t.Fatal(err)
 		}
 		s = openCompacting(t, dir, now)
+	}
+}
+
+// The same spread, put back for lease retention: it reads the log alone, front to back.
+func TestTheFoldWritesEachOriginInOrderAndOnce(t *testing.T) {
+	dir := t.TempDir()
+	line := func(origin string, seq uint64) string {
+		return `{"origin":"` + origin + `","seq":` + strconv.FormatUint(seq, 10) + `,"ack":{"id":"-","by":"-"}}` + "\n"
+	}
+	const l = "n1" + msg.LeaseOrigin
+	journal := line(l, 1) + line(l, 2) + line(l, 5) + line("n2"+msg.LeaseOrigin, 1)
+	log := line("n1", 1) + line(l, 2) + line(l, 3) + line(l, 4) + line("n1", 2)
+	for name, text := range map[string]string{"leases.jsonl": journal, "log.jsonl": log} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := foldJournal(dir); err != nil {
+		t.Fatal(err)
+	}
+	want := line("n1", 1) + line(l, 1) + line(l, 2) + line(l, 3) + line(l, 4) + line("n1", 2) + line(l, 5) + line("n2"+msg.LeaseOrigin, 1)
+	if got := fileText(t, filepath.Join(dir, "log.jsonl")); got != want {
+		t.Fatalf("got\n%s\nwant\n%s", got, want)
 	}
 }
 
