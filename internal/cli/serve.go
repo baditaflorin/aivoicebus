@@ -41,7 +41,7 @@ func serve(args []string, s Streams) error {
 		return err
 	}
 	if *compact != 0 && *compact < store.MinCompactAge {
-		return fmt.Errorf("--compact-after is 0 (off) or at least %s: under that a node tells senders that messages they got read went unread", store.MinCompactAge)
+		return fmt.Errorf("--compact-after is at least %s, or 0 (off): under that a node tells senders that messages they got read went unread; try again with `--compact-after 168h`, the default", store.MinCompactAge)
 	}
 	warn, err := checkListenAddr(*addr, *allowPublic)
 	if err != nil {
