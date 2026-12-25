@@ -78,7 +78,7 @@ func (s *Store) lapseLocked(m msg.Message, me string, person bool, now time.Time
 	if _, taken := s.taskOwnerLocked(m); taken || s.answeredLocked(m) {
 		return msg.Message{}, false
 	}
-	if _, closed := s.taskClosedLocked(m); closed { // by its sender: answeredLocked counts only the others
+	if _, done := s.taskDoneLocked(m); done { // by its sender, or ended under it: answeredLocked counts only others' direct replies
 		return msg.Message{}, false
 	}
 	// Which notice, and when it fell due. Its words are put together only for one not yet read.

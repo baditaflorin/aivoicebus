@@ -739,14 +739,21 @@ says so with the read, `prompt=1`; a hook that does not say it leaves this step 
 takes offers again), and a worker that runs named commands only (`offers=run`, set by the worker), which
 is offered `[run]` tasks and no other. A task sent to such a session by name reaches it as before.
 Nodes that know the label advertise `offers-label`; an older one goes on offering. The reader has
-just been seen, so this is "the next session of the best kind to read". That session holds the offer
+just been seen, so this is "the next session of the best kind to read".
+
+**Work in hand comes first.** A session that holds a lease, or a task it claimed and has not ended, answered or been
+silent on for an hour, stands behind every other one while somebody else is about to read the task (listening,
+prompted or titled and seen in the last 15 minutes), so it is not asked to say no. When nobody else is, it is offered
+the task as before. To be offered tasks whatever it holds, start it with `AIVOICEBUS_OFFERS=all` (label `offers=all`).
+
+That session holds the offer
 for **10 minutes**: it is shown the task in full with one line under it, `offered to this session alone
 until 14:40Z (first; 2 more could take it after)`, and the prompt hook shows it at the session's next
 prompt, once, not only at a session start. It either claims the task, or runs
 `aivoicebus decline ID "why"` (MCP: `aivoicebus_decline`): the sender is told why (a `progress`
 message, fyi, whose text starts `[decline]`) and the next session is offered the task at its next
-read. A session that does neither is passed over after 10 minutes; one whose offer ended is not offered
-it again. `decline` is not the conversation state `declined` (`state ID declined`), which says the
+read. A session that does neither is passed over after 10 minutes, which costs it no model request, and the offer line
+asks for `decline` only when the task cannot wait that long; one whose offer ended is not offered it again. `decline` is not the conversation state `declined` (`state ID declined`), which says the
 work will not be done at all; it refuses a task you sent, hold (retract your claim instead) or that
 someone took, one sent to you by name, and one for the person. A worker is offered a machine's tasks
 first; a task it will not take (a sender it does not allow, a wrong target...) it declines with its
@@ -764,7 +771,9 @@ sent it, how many sessions were offered it and its first words (not a sealed one
 (`aivoicebus claim ID` in a session they choose). A `decline` that leaves nobody else to offer it to
 tells the person at once. Its id is derived from the task's, so sessions that notice at the same
 moment make one message (a node refuses a second message under an id it holds); the nodes stop
-delivering it once the task is taken, withdrawn or expired. The session-start line for the person
+delivering it once the task is taken, done, withdrawn, settled by the person or expired. Done means closed as
+above, or an `[end]` that answers a reply in the task's own chain (a decline, a progress line, the note to the
+person) from whoever may close it; an end that answers another task in the thread is not this one's. The session-start line for the person
 shows it like any task for the person.
 
 **Nothing expires in silence.** A task nobody takes is told, by the node, to the session that sent it and to the
@@ -773,8 +782,8 @@ retraction notice). The sender gets `[untaken]` after 30 minutes and `[expired u
 each once, with why: nobody it reaches was seen, how many were shown it and passed it on, or that the named session
 never read it. The person gets the 30-minute line when no session was there to write it (same id as the written one,
 so there is only ever one), and an `[expired untaken]` line when it expires; `aivoicebus done ID` clears a line and
-leaves the task as it is. A node says an expiry for 72 hours after it. A task that was claimed, answered, withdrawn,
-replaced or settled gives no line, nor does an approval or token hand for the person (its sender asks again). The
+leaves the task as it is. A node says an expiry for 72 hours after it. A task that was claimed, answered, done,
+withdrawn, replaced or settled gives no line, nor does an approval or token hand for the person (its sender asks again). The
 lines quote nothing a peer wrote, move the task to nobody and need no approval to read: who may take it is unchanged.
 They need nodes of the release that has them; an older node says nothing, as before. A decline or an `[untaken]` line
 reaching `--wait-reply` or `ask` is shown and takes nothing, so `--fallback` still moves the task on.
@@ -1145,12 +1154,17 @@ By default (`--need person`) this machine's person hears it too: the whole reaso
 URL, a phone notification that carries who, which task and the reason cut to 80 characters, never
 the task's or anyone else's words.
 
-The person's copy goes away by itself once the agent that sent it answers (`reply --kind answer`) or ends
-(`reply --end`) the thread it was stuck in (`--re`), so finished work leaves no notice behind. Progress, a state,
-a plain reply, another `stuck`, a withdrawn answer and anyone else's words do not clear it; a notice sent without
-`--re` names no thread and stays; nothing that must be answered ever goes this way. The nodes judge it when mail
-is read and write nothing, `--all` and `thread ID` still show it, and a node of an older release goes on
-delivering it.
+The person's copy goes away by itself, so finished work leaves no notice behind:
+
+- the agent that sent it answers (`reply --kind answer`) or ends (`reply --end`) the thread it was stuck in (`--re`);
+- what it was stuck on (`--re`) is done or withdrawn after it said so: a task that was ended (by anyone who may
+  close it), given a final state, taken back or settled by the person, or a message that was retracted.
+
+Silence does not clear it: an agent that waits for the person says nothing, and the bus has no signal that a session
+ended. Nor do progress, a plain reply, another `stuck`, a withdrawn answer or someone else's answer; a notice sent
+without `--re` names no thread and stays; nothing that must be answered ever goes this way. The nodes
+judge it when mail is read and write nothing, `--all` and `thread ID` still show it, and a node of an older release goes
+on delivering it.
 
 `--need peer` asks one session listening right now (as `task --any`
 picks), and `--need WORD` one listening with that tool or capability (`--need codex`, `--need gpu`),
@@ -1884,7 +1898,7 @@ aivoicebus needs (air) 3 wait for the person: 1 approval, 1 question, 1 task; th
 An item leaves the list when it is **settled the way the existing commands settle it**, never by a rule of its own: the person
 answered it (`answer`, which acks it), approved or denied it (`approve` and `deny` ack the request for the person too, from 0.19.0:
 before, the request stayed listed by `answer`, `status` and the hooks until something else acked it), claimed it, settled it with
-`done`, its sender withdrew it (`retract`), a stuck agent answered or ended the thread it was stuck in, a task nobody took was taken or withdrawn, it passed its lifetime, a fleet-update task
+`done`, its sender withdrew it (`retract`), a stuck agent answered or ended the thread it was stuck in, its task was done or withdrawn, a task nobody took was taken, done or withdrawn, it passed its lifetime, a fleet-update task
 is for a release this machine already runs, its `--done-when` is met here, or a later message replaced it. The list is what a node
 hands the person when asked without making them a session (`inbox?peek=1`, never an acknowledgement, so looking changes nothing and
 the person never shows on the roster): the nodes apply their own settled rules, `needs` adds none. A message read by an agent on this

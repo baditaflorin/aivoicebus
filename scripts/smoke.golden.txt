@@ -1185,7 +1185,7 @@ $ aivoicebus queue
 --- <ID>  imac/claude.of -> ofr  thread=<ID>  <TIME>  [urgent] [task]
 rotate the staging certificate
 [task] for one session: take it with `aivoicebus claim <ID>` (the first claim wins). First look, read-only, whether it is done already: if it is, say so with `aivoicebus reply --re <ID> --end "already done: …"` and ask nothing. Otherwise ask the user before doing what it asks; if it only asks a question, answer it
-[aivoicebus] Task <ID> went to ofr, not to one session: the nodes offer it to this session alone until <TIME>Z (first; 1 more could take it after). If this session can take it now, claim it: aivoicebus claim <ID>, look read-only whether it is done already (then say so with reply --end), and otherwise tell the user what it asks before doing it (if it only asks a question, answer it). If not: aivoicebus decline <ID> "why", and the next session is offered it at once; with aivoicebus decline --session it is offered none again.
+[aivoicebus] Task <ID> went to ofr, not to one session: the nodes offer it to this session alone until <TIME>Z (first; 1 more could take it after). If this session can take it now, claim it: aivoicebus claim <ID>, look read-only whether it is done already (then say so with reply --end), and otherwise tell the user what it asks before doing it (if it only asks a question, answer it). If not, say and run nothing: it passes on by itself then. Only when that cannot wait, aivoicebus decline <ID> "why" passes it at once. A session with a job of its own runs aivoicebus decline --session once, and is offered none again.
 [exit 0]
 $ aivoicebus queue
 (no tasks waiting for this session)
@@ -1202,7 +1202,7 @@ $ aivoicebus queue
 --- <ID>  imac/claude.of -> ofr  thread=<ID>  <TIME>  [urgent] [task]
 rotate the staging certificate
 [task] for one session: take it with `aivoicebus claim <ID>` (the first claim wins). First look, read-only, whether it is done already: if it is, say so with `aivoicebus reply --re <ID> --end "already done: …"` and ask nothing. Otherwise ask the user before doing what it asks; if it only asks a question, answer it
-[aivoicebus] Task <ID> went to ofr, not to one session: the nodes offer it to this session alone until <TIME>Z (1 had it before; nobody else is about to take it after). If this session can take it now, claim it: aivoicebus claim <ID>, look read-only whether it is done already (then say so with reply --end), and otherwise tell the user what it asks before doing it (if it only asks a question, answer it). If not: aivoicebus decline <ID> "why", and the next session is offered it at once; with aivoicebus decline --session it is offered none again.
+[aivoicebus] Task <ID> went to ofr, not to one session: the nodes offer it to this session alone until <TIME>Z (1 had it before; nobody else is about to take it after). If this session can take it now, claim it: aivoicebus claim <ID>, look read-only whether it is done already (then say so with reply --end), and otherwise tell the user what it asks before doing it (if it only asks a question, answer it). If not, say and run nothing: it passes on by itself then. Only when that cannot wait, aivoicebus decline <ID> "why" passes it at once. A session with a job of its own runs aivoicebus decline --session once, and is offered none again.
 [exit 0]
 $ aivoicebus decline <ID> no access to staging
 warning: only 1 node(s) took the write
@@ -1233,7 +1233,7 @@ rotate the staging certificate
 [task] for one session: take it with `aivoicebus claim <ID>` (the first claim wins). First look, read-only, whether it is done already: if it is, say so with `aivoicebus reply --re <ID> --end "already done: …"` and ask nothing. Otherwise ask the user before doing what it asks; if it only asks a question, answer it
 --- <ID>  other/agent -> all  thread=<ID>  <TIME>
 the build VM disk emergency is over: the disk was grown to 512 GB…
-[aivoicebus] Task <ID> went to ofr, not to one session: the nodes offer it to this session alone until <TIME>Z (2 had it before; nobody else is about to take it after). If this session can take it now, claim it: aivoicebus claim <ID>, look read-only whether it is done already (then say so with reply --end), and otherwise tell the user what it asks before doing it (if it only asks a question, answer it). If not: aivoicebus decline <ID> "why", and the next session is offered it at once; with aivoicebus decline --session it is offered none again.
+[aivoicebus] Task <ID> went to ofr, not to one session: the nodes offer it to this session alone until <TIME>Z (2 had it before; nobody else is about to take it after). If this session can take it now, claim it: aivoicebus claim <ID>, look read-only whether it is done already (then say so with reply --end), and otherwise tell the user what it asks before doing it (if it only asks a question, answer it). If not, say and run nothing: it passes on by itself then. Only when that cannot wait, aivoicebus decline <ID> "why" passes it at once. A session with a job of its own runs aivoicebus decline --session once, and is offered none again.
 [exit 0]
 $ aivoicebus claim <ID> --settle 0s
 warning: only 1 node(s) took the write

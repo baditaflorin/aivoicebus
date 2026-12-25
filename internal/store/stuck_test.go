@@ -100,7 +100,7 @@ func TestWhatDoesNotClearAStuckNotice(t *testing.T) {
 	for name, after := range map[string]func(b *stuckBoard){
 		"progress":      func(b *stuckBoard) { b.say(stuckAgent, msg.KindProgress, "still waiting for the key") },
 		"another stuck": func(b *stuckBoard) { b.say(stuckAgent, msg.KindProgress, msg.StuckPrefix+"now the disk is full") },
-		"a done state":  func(b *stuckBoard) { b.say(stuckAgent, msg.KindProgress, msg.StateBody(msg.StateDone, "")) },
+		"a ready state": func(b *stuckBoard) { b.say(stuckAgent, msg.KindProgress, msg.StateBody(msg.StateReady, "")) },
 		"a plain reply": func(b *stuckBoard) { b.say(stuckAgent, "", "I will try again in the morning") },
 		"an answer that says stuck": func(b *stuckBoard) {
 			b.say(stuckAgent, msg.KindAnswer, msg.StuckPrefix+"I cannot finish this")

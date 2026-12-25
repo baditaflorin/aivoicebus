@@ -40,7 +40,8 @@ Public SSH keys can be shared between sessions through signed machine records; s
 **Give a machine a task.** You target the machine, not a session. The nodes offer it to one session there at a time:
 one that is listening (a worker, a session standing by) first, then one a person is working in, then any other. That
 session claims it, or passes it on with `decline`, and the next one is offered it at once; one that does neither in
-10 minutes is passed over. When nobody has taken it after 30 minutes, the person on that machine is told.
+10 minutes is passed over, at no cost to it. A session holding a lease or a task is asked only when nobody else is
+about. When nobody has taken it after 30 minutes, the person on that machine is told.
 
 ```
 aivoicebus task laptop-b "send me the screenshot on the Desktop" --wait-reply 10m

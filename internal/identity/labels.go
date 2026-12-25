@@ -114,6 +114,8 @@ func Labels(cwd string) msg.Labels {
 	// A session with a job of its own takes no offered tasks, from the moment it says so (never pinned).
 	if config.NoOffers(Me()) {
 		l = l.WithOffers(msg.OffersNone)
+	} else if config.AllOffers() {
+		l = l.WithOffers(msg.OffersAll)
 	} else if l[msg.OffersLabel] == msg.OffersNone {
 		delete(l, msg.OffersLabel)
 	}

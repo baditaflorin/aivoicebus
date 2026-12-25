@@ -30,7 +30,7 @@ func offerLine(m msg.Message, st Style) string {
 	}
 	return fmt.Sprintf("%s Task %s went to %s, not to one session: the nodes offer it to this session alone until %s (%s; %s). "+
 		"If this session can take it now, claim it: %s, look read-only whether it is done already (then say so with reply --end), and otherwise tell the user what it asks before doing it (if it only asks a question, answer it). "+
-		`If not: %s, and the next session is offered it at once; with %s it is offered none again.`,
+		`If not, say and run nothing: it passes on by itself then. Only when that cannot wait, %s passes it at once. A session with a job of its own runs %s once, and is offered none again.`,
 		st.Dim("[aivoicebus]"), st.ID(id), Name(m.To, msg.MaxIdentity), clockUTC(o.Until), turn, after, st.Cmd("aivoicebus claim "+id), st.Cmd(`aivoicebus decline `+id+` "why"`), st.Cmd("aivoicebus decline --session"))
 }
 

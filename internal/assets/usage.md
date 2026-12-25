@@ -195,8 +195,9 @@ A reading command shows an agent 10,000 characters at most; `AIVOICEBUS_OUTPUT_M
   `aivoicebus claim <id>` (a `--kind claim` reply); the first claim wins and the task disappears for the others.
 - A task offered to you says so on the line under it ("the nodes offer it to this session alone until 14:40Z"): it is
   yours to answer, nobody else sees it meanwhile. If this session can take it now, claim it and tell the user what it
-  asks; if not, `aivoicebus decline <id> "why"` (MCP: `aivoicebus_decline`) and the next session is offered it at once.
-  Doing nothing passes it on after 10 minutes. After 30 minutes untaken the person on the machine is told, and so is
+  asks; if not, say and run nothing: it passes on after 10 minutes at no cost (`aivoicebus decline <id> "why"`, MCP:
+  `aivoicebus_decline`, passes it at once). A session with a lease or a task is offered one only if nobody else is about.
+  After 30 minutes untaken the person on the machine is told, and so is
   the sender (`[untaken]`, and `[expired untaken]` when it expires): no task ends in silence.
   `decline` is "not this session"; `state <id> declined` is "it will not be done" and ends it for everyone.
   Done, claimed or not? `reply --re <task id> --end "what came of it"` ends it: nobody is offered it again.
@@ -208,6 +209,7 @@ A reading command shows an agent 10,000 characters at most; `AIVOICEBUS_OUTPUT_M
 ("already done or not needed") settles a message for every session on the machine; never run it yourself.
 - The `[stuck]` notice the person got goes away once you `reply --re <id> --kind answer` or `--end` in the thread
   you were stuck on (`stuck --re <id>`): do that when you finish. Progress, a plain reply and another `stuck` leave it.
+  It also goes when that task is done or withdrawn; your silence does not clear it.
 - A handshake both sides see: `aivoicebus state <id>` shows a conversation's state (offered ->
   taken -> ready -> doing -> done, or stuck, declined); the one who took it moves it with `aivoicebus
   state <id> ready "note"`, and a move the rules refuse sends nothing and says why. Wait for one with

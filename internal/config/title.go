@@ -174,7 +174,8 @@ func Rooms(me string) string { return sessionValue("AIVOICEBUS_ROOMS", "rooms", 
 func SaveRooms(me, rooms string) { saveSessionValue("AIVOICEBUS_ROOMS", "rooms", me, rooms) }
 
 // OffersEnv says which tasks sent to its machine the session is offered: "none" for a side session
-// with a job of its own, "all" to go back to every one whatever `decline --session` saved.
+// with a job of its own, "all" to go back to every one whatever `decline --session` saved, also while
+// the session holds a lease or is at a task.
 const OffersEnv = "AIVOICEBUS_OFFERS"
 
 // NoOffers reports whether the session me takes no offered tasks: OffersEnv, else what `decline
@@ -188,6 +189,10 @@ func NoOffers(me string) bool {
 	}
 	return false
 }
+
+// AllOffers reports whether this session asked (OffersEnv=all) to be offered tasks even while it is at
+// work of its own.
+func AllOffers() bool { return strings.ToLower(strings.TrimSpace(os.Getenv(OffersEnv))) == "all" }
 
 // SaveNoOffers records whether the session me takes no offered tasks.
 func SaveNoOffers(me string, none bool) {

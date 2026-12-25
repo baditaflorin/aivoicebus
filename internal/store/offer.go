@@ -130,6 +130,7 @@ func (s *Store) offerTiersLocked(m msg.Message, steps []msg.OfferStep, now time.
 			tiers[k] = t
 		}
 	}
+	s.yieldBusyLocked(tiers, now)
 	return tiers
 }
 
@@ -197,7 +198,8 @@ func (s *Store) escalationLocked(id string) (msg.Message, bool) {
 }
 
 // escalationSettledLocked reports whether e, which told the person nobody took a task, has nothing
-// left to say: the task was taken, closed, withdrawn or has expired. Its job is done, so it is not delivered.
+// left to say: the task was taken, is done (taskDoneLocked), was settled by that person, or has expired.
+// Its job is done, so it is not delivered.
 func (s *Store) escalationSettledLocked(e msg.Message, now time.Time) bool {
 	t, ok := s.byIDLocked(e.Re)
 	if !ok {
@@ -206,10 +208,10 @@ func (s *Store) escalationSettledLocked(e msg.Message, now time.Time) bool {
 	if _, taken := s.taskOwnerLocked(t); taken {
 		return true
 	}
-	if _, closed := s.taskClosedLocked(t); closed {
+	if _, done := s.taskDoneLocked(t); done {
 		return true
 	}
-	return s.retractedLocked(t.ID, t.From) || t.Expired(now)
+	return s.settledForLocked(t, e.To) || t.Expired(now)
 }
 
 // pruneOffersLocked forgets the offers of tasks that no longer go round: not held, taken, closed,
