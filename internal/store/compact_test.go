@@ -338,6 +338,31 @@ func TestTheFoldWritesEachOriginInOrderAndOnce(t *testing.T) {
 	}
 }
 
+// The copy of the log as it was is made once, and emptied a month later: a later compaction makes no new one.
+func TestTheCopyOfTheLogIsMadeOnce(t *testing.T) {
+	dir, now := t.TempDir(), time.Now().UTC()
+	s := openCompacting(t, dir, now)
+	page := msg.Message{From: "air/question.1", To: "hub/answers", Body: msg.PageWirePrefix + "held e30]"}
+	sendAs(t, s, page)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	before := filepath.Join(dir, "log.jsonl.before-compaction")
+	at := now.Add(8 * 24 * time.Hour)
+	s = openCompacting(t, dir, at)
+	if fileText(t, before) == "" {
+		t.Fatal("no copy")
+	}
+	sendAs(t, s, page)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = openCompacting(t, dir, at.Add(40*24*time.Hour))
+	if _, err := os.Stat(before); err != nil || fileText(t, before) != "" {
+		t.Fatal("after a month the copy is empty and there:", err, fileText(t, before))
+	}
+}
+
 func mapsEqual(a, b map[string]uint64) bool {
 	ka, kb := make([]string, 0, len(a)), make([]string, 0, len(b))
 	for k := range a {

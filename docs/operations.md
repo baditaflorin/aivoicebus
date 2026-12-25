@@ -302,8 +302,8 @@ Every record a node holds is in `log.jsonl` or `leases.jsonl` (replayed at start
 
 What it takes away: `thread` and `receipts` no longer find an expired lease or a page message, or who read an expired message
 (nor can a retraction of it then say who had). Dashboards that pull as records arrive keep the originals.
-The first compaction keeps the log as it was in `log.jsonl.before-compaction` for 30 days; delete it at once if the disk needs
-it. Lease retention (`--lease-retention` observe or on) turns both off and puts the journal back into the log
+The first compaction keeps the log as it was in `log.jsonl.before-compaction` for 30 days, after which the file is left empty;
+empty it sooner if the disk needs the room. Lease retention (`--lease-retention` observe or on) turns both off and puts the journal back into the log
 (`leases.jsonl.folded` is what was put back). A journal found damaged is left as it is and nothing is compacted: the node says
 so as it starts.
 

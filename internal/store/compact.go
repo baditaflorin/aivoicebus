@@ -358,12 +358,13 @@ func (s *Store) compactableLocked(cut time.Time) []testRef {
 }
 
 // compactLocked replaces what compactableLocked finds by placeholders, in memory, in what peers are served and on disk.
-// The first time it changes the log it keeps a copy of it as it was, for a month.
+// The first time it changes the log it keeps a copy of it as it was, for a month. The copy is then emptied, not removed:
+// that it is there is what says the first time has been.
 func (s *Store) compactLocked(now time.Time) {
 	s.lastCompact = now
 	before := filepath.Join(s.dir, beforeFile)
-	if fi, err := os.Lstat(before); err == nil && now.Sub(fi.ModTime()) > backupKept {
-		_ = os.Remove(before)
+	if fi, err := os.Lstat(before); err == nil && fi.Mode().IsRegular() && fi.Size() > 0 && now.Sub(fi.ModTime()) > backupKept {
+		_ = os.Truncate(before, 0)
 	}
 	drop := s.compactableLocked(now.Add(-s.compactAge))
 	if len(drop) == 0 {
