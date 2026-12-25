@@ -2222,7 +2222,7 @@ is a machine that has gone deaf (below).
   heard from, two sessions of a tool started without a session id (one identity), and clones
   of one repo with no origin remote and different directory names. Silence is not "alone".
 - Opt a project out with an empty `.aivoicebus-off` file in its root, or set
-  `AIVOICEBUS_OFF=1`.
+  `AIVOICEBUS_OFF=1`. Either one also keeps the [question hooks](passkey-answers.md#setting-it-up) silent.
 - Notes every inbox read in `~/.config/aivoicebus/hook-status.json` (mode 0600; written
   only when something changed or ten minutes passed): when the hook last ran, whether the
   mesh answered (`ok`), did not (`unreachable`) or refused the token (`rejected`), how many

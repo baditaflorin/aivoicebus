@@ -404,7 +404,7 @@ A reading command shows an agent 10,000 characters at most; `AIVOICEBUS_OUTPUT_M
   token, or has been unreachable for several runs, means no messages are arriving: tell the
   user once (`aivoicebus doctor` shows what to fix), and do not change tokens or settings
   without their OK.
-- Opt a project out of the session-start hook: `touch .aivoicebus-off` in its root (or
+- Opt a project out of the session-start and question hooks: `touch .aivoicebus-off` in its root (or
   set `AIVOICEBUS_OFF=1`).
 - `setup` also adds Claude Code's question hooks: where the user enrolled a passkey, they can
   answer your `AskUserQuestion` on their web page. `doctor` warns when a hook is missing.

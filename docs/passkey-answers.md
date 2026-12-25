@@ -180,6 +180,8 @@ the direct child of the agent, which it watches and wakes, and nothing may follo
 A machine with no passkey gets them too. Its hooks send no question, only a notice, at most once an hour, that it
 has no passkey: that is how the page knows which computer still needs one. Hooks added by hand earlier are replaced
 by these, not added twice. `doctor` warns when one of the three is missing or different, and `uninstall` removes them.
+In a project with a `.aivoicebus-off` file in its root, or in a session with `AIVOICEBUS_OFF` set, all three send
+nothing, the notice included.
 
 An earlier try woke an idle session with a signed text (`Stop` hook, `asyncRewake`). It was delivered, but the sessions did not take it as the
 person's answer, because Claude Code marks such text as not user input. That is right, and it is why the text that wakes a session now carries none.
