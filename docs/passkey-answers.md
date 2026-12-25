@@ -41,12 +41,28 @@ An answer from the page may approve a merge, a deploy or a load of data that its
 page while a sign-in lasts can approve one too. A load that replaces what is there stays in the app, and so does anything else about production. It must never authorise deleting data, spending money, anything else irreversible, or wider access. The agent sees an
 ordinary answer to its question, so this is not enforced by the signature. Two things stand in its way, and neither is a proof:
 
-- The hook keeps a question in the agent's app when its words, options or descriptions sound like one of these (`notFromAPage` in
-  `internal/hook/question.go`, English and Romanian), and refuses an answer from the page that does. It matches words: a question that hides
-  what it is about ("Shall I go on?") gets through, and a harmless one is sometimes kept in the app.
+- The hook keeps a question in the agent's app when its words, options or descriptions sound like one of these (`person.KeptBy` in
+  `internal/person/kept.go`, English and Romanian), and refuses an answer from the page that does. It matches words: a question that hides
+  what it is about ("Shall I go on?") gets through, and a harmless one is sometimes kept in the app. A few words of design and engineering
+  that hold one of those stems ("drop-down", "payload", "bundle budget") are taken out first; keep that list short, since each one
+  widens what the page may decide. Letting such a question be answered away from its machine, with a touch of its own, is proposed and
+  not built: [passkey-destructive-answers.md](passkey-destructive-answers.md).
 - With every answer the agent is told that it came from the page and does not authorise any of these. An agent can ignore that.
 
 The agent's own permission prompts are untouched: no answer from here approves one.
+
+## Where a kept question waits
+
+The page says where to answer it, instead of offering an answer of its own:
+
+- **A question an agent waits with** (`AskUserQuestion`): while questions are kept for the page, the hook tells it once that one waits on
+  this machine, with the word that keeps it (`app_only` in `person.Question`). The question and its header go, the choices do not.
+  Nothing listens for an answer, and the relay refuses one. A relay that does not know the field refuses the whole notice. The page drops it
+  when the session brings another question or is seen at work again. With no hold, nothing is sent: these words stay on the machine.
+- **A question a turn ended with**: the page has its text already from the activity log, and asks the relay which of those it may not decide
+  (`POST /check`, the same list).
+
+The machine records every question it keeps and the word, in its audit file (`aivoicebus audit`).
 
 ## How long a question waits, and when the app asks instead
 
@@ -55,6 +71,7 @@ of up to 5 minutes (the relay keeps the open questions in a file, `answers.Optio
 own app, when:
 
 - no passkey is enrolled on the machine, or the mesh cannot be reached: at once;
+- the question is one the page may not decide: at once, after the notice above;
 - no hold is on: at once when the page says so of itself (below), else after its reply, or 5 seconds without one;
 - the hold ends, by its time or because the person ends it on the page;
 - the person hands the question back, on the page or at the computer;
@@ -160,7 +177,8 @@ aivoicebus person passkey list
 aivoicebus person passkey untrust NAME
 ```
 
-and Claude Code gets these hooks (`setup` does not install it). It is Claude Code's documented way to give `AskUserQuestion` its answers
+and Claude Code gets these hooks. `setup` does not install any of them, and `uninstall` does not remove them. **Put in all three**:
+with `PreToolUse` alone, no question a turn ended with is ever offered to the page. The first is Claude Code's documented way to give `AskUserQuestion` its answers
 ([hooks](https://code.claude.com/docs/en/hooks)). The timeout is longer than the longest hold; a hook cut off by it leaves the question to the app. The last two are for turns that are over:
 
 ```json

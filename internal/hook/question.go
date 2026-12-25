@@ -7,11 +7,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
-	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -37,34 +38,9 @@ var (
 	QuestionLost  = 5 * time.Minute  // without a word from the mesh or the page, and the app asks: longer than a restart
 )
 
-// notFromAPage finds what an answer from a web page must never authorise: deletions, spending, what cannot be undone,
-// wider access. Merges, deploys and loads of data may be approved from the page. It matches words, so it is a net and not a proof: it errs towards asking in the app, and an agent
-// that words such a question otherwise gets past it.
-var notFromAPage = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:` + strings.Join([]string{
-	`delet`, `remov`, `eras`, `wip(?:e|ing)`, `destroy`, `drop`, `purg`, `truncat`, `overwrit`, `discard`, `prun`, `uninstall`, `rm[^\p{L}]`, `force`, `hard reset`, `reset --hard`,
-	`pay`, `paid`, `buy`, `purchas`, `spend`, `cost`, `pric`, `invoice`, `billing`, `subscri`, `money`, `refund`, `budget`,
-	`irrevers`, `permanent`, `cannot be undone`, `can't be undone`, `publish`, `release`,
-	`access`, `permission`, `grant`, `authori[sz]`, `privileg`, `sudo`, `admin`, `credential`, `password`, `passkey`, `secret`, `token`, `firewall`, `make public`, `expos`, `disabl`, `bypass`,
-	`șterg`, `şterg`, `sterg`, `elimin`, `plăt`, `plat[ae]`, `cumpăr`, `cumpar`, `cheltui`, `ireversibil`, `acces`, `permisiun`, `parol`,
-}, "|") + `)|[$€£]\s?\d|\d\s?[$€£]`)
-
-var (
-	aboutProduction = regexp.MustCompile(`(?i)(?:^|[^\p{L}])production`)
-	mergeOrDeploy   = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:merg(?:e|ing)|deploy)`)
-	loadsData       = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:load(?:s|ed|ing)?|import(?:s|ed|ing|ă|a|ăm|am|ați|ul|ului|are|area)?|[îi]nc[ăa]rc\p{L}*)(?:$|[^\p{L}])`)
-	replacesData    = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:replac|instead of|[îi]nlocui|suprascri)`)
-	// loadOnServers is the other load: how busy a server is, and what is named after it.
-	loadOnServers = regexp.MustCompile(`(?i)load[\s-]*(?:balanc|test|averag|shed|limit|spike|on[^\p{L}]|is[^\p{L}])\p{L}*|(?:production|server|database|cpu|system|memory|disk|high|heavy|peak)\s+load(?:$|[^\p{L}])`)
-)
-
 // AskedInTheApp reports whether text, one question with its choices, is about something an answer from a page may not
-// decide. Production alone is such a thing; merging, deploying or loading data to production is not, unless the load
-// replaces what is there.
-func AskedInTheApp(text string) bool {
-	load := loadsData.MatchString(loadOnServers.ReplaceAllString(text, " "))
-	return notFromAPage.MatchString(text) || load && replacesData.MatchString(text) ||
-		aboutProduction.MatchString(text) && !load && !mergeOrDeploy.MatchString(text)
-}
+// decide (person.KeptBy says which word made it so).
+func AskedInTheApp(text string) bool { return person.KeptBy(text) != "" }
 
 // words are all the texts in a JSON value, as a person reads them: in the JSON itself a line break is a backslash and
 // an n, which would hide the word after it.
@@ -174,15 +150,43 @@ func TellUnknown(u person.Unknown) {
 	if err != nil {
 		return
 	}
+	soon(func() { _ = newMailbox(c, answersPage(), q.Machine, q.ID).tell("", person.WireUnknown, u) })
+}
+
+// soon runs send, and waits 2 seconds for it at most: somebody waits for the caller.
+func soon(send func()) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_ = newMailbox(c, answersPage(), q.Machine, q.ID).tell("", person.WireUnknown, u)
+		send()
 	}()
 	select {
 	case <-done:
 	case <-time.After(2 * time.Second):
 	}
+}
+
+// auditKept records on this machine which word kept a question of session away from the page.
+func auditKept(session, word string) {
+	config.Audit(identity.Me(), "question kept in the app", "session "+session+" word "+strconv.Quote(word))
+}
+
+// sayWhereItWaits tells the page, only while it keeps the person's questions, that one waits in the app on this machine.
+// The questions go without their choices: nothing there answers them.
+func sayWhereItWaits(c *client.Client, page, session, agent, title string, asks []person.Ask, word string) {
+	if said, ok := readPage(c, page); !ok || said.hold.IsZero() {
+		return
+	}
+	bare := make([]person.Ask, len(asks))
+	for i, a := range asks {
+		bare[i] = person.Ask{Question: a.Question, Header: a.Header}
+	}
+	q, err := NewQuestion(session, agent, title, bare)
+	if err != nil || len(q.Asked) > msg.MaxBody/2 {
+		return
+	}
+	q.AppOnly = word
+	soon(func() { _ = newMailbox(c, page, q.Machine, q.ID).tell("", person.WireAsk, q) })
 }
 
 // hold is until when m asks this machine to keep its questions, and the page it was signed on. The sign-in is kept,
@@ -407,8 +411,9 @@ func takeAnswer(body string, q person.Question) ([]string, string, error) {
 		switch {
 		case strings.TrimSpace(s) == "":
 			return nil, name, errIncomplete
-		case AskedInTheApp(words(asks[i]) + s): // "yes, to production" is judged with what was asked
-			return nil, name, errAtTheComputer
+		}
+		if w := person.KeptBy(words(asks[i]) + s); w != "" { // "yes, to production" is judged with what was asked
+			return nil, name, fmt.Errorf("%w (the word %q)", errAtTheComputer, w)
 		}
 	}
 	return a.Answers, name, nil
@@ -500,9 +505,14 @@ func RunQuestion(ctx context.Context, args []string, stdin io.Reader, out io.Wri
 		}
 		var each []json.RawMessage
 		_ = json.Unmarshal(tool.Questions, &each) // it is a list: claudeAsks read it
-		forTheApp := slices.ContainsFunc(each, func(one json.RawMessage) bool { return AskedInTheApp(words(one)) })
-		answers, ok := takeEnded(in.SessionID, asks, forTheApp)
-		if forTheApp {
+		word := ""
+		for i := 0; i < len(each) && word == ""; i++ {
+			word = person.KeptBy(words(each[i]))
+		}
+		answers, ok := takeEnded(in.SessionID, asks, word != "")
+		if word != "" {
+			auditKept(in.SessionID, word)
+			sayWhereItWaits(c, page, in.SessionID, toolArg(args), sessionTitle(in.hookInput, identity.Me(), 1<<20), asks, word)
 			return
 		}
 		if !ok {

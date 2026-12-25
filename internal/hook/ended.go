@@ -134,6 +134,13 @@ func noteClosing(session string, input json.RawMessage) {
 		return
 	}
 	c := closing{At: time.Now()}
+	all := in.Ask
+	for _, a := range in.Actions {
+		all += "\n" + a.Label + "\n" + a.Action
+	}
+	if w := person.KeptBy(all); w != "" {
+		auditKept(session, w)
+	}
 	if _, ok := endingQuestion(input); ok {
 		c.Ask = &person.Ask{Question: in.Ask}
 		for _, a := range in.Actions {
@@ -167,7 +174,11 @@ func closingQuestion(session, last string) (person.Ask, bool) {
 	}
 	last = strings.TrimSpace(last)
 	line := strings.Trim(last[strings.LastIndexByte(last, '\n')+1:], " \t*_")
-	if !strings.HasSuffix(line, "?") || len([]rune(line)) > maxClosing || AskedInTheApp(line) {
+	if !strings.HasSuffix(line, "?") || len([]rune(line)) > maxClosing {
+		return person.Ask{}, false
+	}
+	if w := person.KeptBy(line); w != "" {
+		auditKept(session, w)
 		return person.Ask{}, false
 	}
 	return person.Ask{Question: line}, true
