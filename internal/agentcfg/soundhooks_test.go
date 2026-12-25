@@ -316,10 +316,10 @@ func TestSetupAndTheSoundHooksLeaveEachOthersHooksAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	doc = jsonOf(t, path)
-	if hookStatus(doc) != "current" || len(commandsOf(doc, "UserPromptSubmit")) != 1 || len(commandsOf(doc, "SessionStart")) != 1 {
+	if hookStatus(doc) != "current" || specsStatus(doc, questionHookSpecs) != "current" || len(commandsOf(doc, "UserPromptSubmit")) != 1 || len(commandsOf(doc, "SessionStart")) != 2 {
 		t.Fatalf("setup's hooks survive: %v", doc["hooks"])
 	}
-	if len(commandsOf(doc, "Stop")) != 0 || len(commandsOf(doc, "Notification")) != 0 {
+	if len(commandsOf(doc, "Stop")) != 1 || len(commandsOf(doc, "Notification")) != 0 { // the one Stop hook left is a question hook
 		t.Fatalf("ours are gone: %v", doc["hooks"])
 	}
 }

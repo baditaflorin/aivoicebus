@@ -357,7 +357,7 @@ aivoicebus uninstall --purge       # also the config directory (token included) 
 ## What it puts on your machine
 
 Config and token in `~/.config/aivoicebus/`, the binary in `~/.local/bin/aivoicebus`, a node's data in the
-`--data` directory you choose. `setup` also edits `~/.claude/settings.json` (two hook entries, other hooks kept),
+`--data` directory you choose. `setup` also edits `~/.claude/settings.json` (two session hooks and three [question hooks](docs/passkey-answers.md#setting-it-up), other hooks kept),
 a marked block in `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` and `~/.gemini/GEMINI.md`, and one line in `~/.zshrc` (and, only with `--tools grokbot`, a start-up script and one line in `~/.bashrc`). Files
 it rewrites are backed up first, and `uninstall` removes exactly what it added. Nothing is sent anywhere except to
 the nodes you configure, the file pipe when you send a file through it, and github.com for `update` when you have no

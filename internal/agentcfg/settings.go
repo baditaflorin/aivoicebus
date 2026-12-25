@@ -19,12 +19,14 @@ func hooksOf(entry any) []any {
 
 // hookSpec is one Claude Code hook event aivoicebus installs an entry for.
 type hookSpec struct {
-	event   string
-	command string
-	timeout int              // in the unit the tool reads (seconds for Claude and Codex, milliseconds for Gemini)
-	name    string           // a handler name, for tools that show one (Gemini CLI); "" for none
-	sound   bool             // an entry of `aivoicebus sound hooks install` (soundhooks.go), not of the session hooks
-	kind    func(h any) bool // when set, says which hooks are of this spec's kind (deliverhooks.go)
+	event       string
+	matcher     string // the entry's matcher; "" for an entry without one
+	command     string
+	timeout     int              // in the unit the tool reads (seconds for Claude and Codex, milliseconds for Gemini)
+	asyncRewake bool             // the hook runs on after its event and may wake the session (Claude Code)
+	name        string           // a handler name, for tools that show one (Gemini CLI); "" for none
+	sound       bool             // an entry of `aivoicebus sound hooks install` (soundhooks.go), not of the session hooks
+	kind        func(h any) bool // when set, says which hooks are of this spec's kind (deliverhooks.go, questionhooks.go)
 }
 
 // hookSpecs: a session start reads and shows the inbox; a prompt submit is a silent,
@@ -36,7 +38,26 @@ var hookSpecs = []hookSpec{
 
 func (sp hookSpec) isCanonical(h any) bool {
 	m, _ := h.(map[string]any)
-	return m["type"] == "command" && commandOf(h) == sp.command && secondsOf(m["timeout"]) == sp.timeout
+	async, _ := m["asyncRewake"].(bool)
+	return m["type"] == "command" && commandOf(h) == sp.command && secondsOf(m["timeout"]) == sp.timeout && async == sp.asyncRewake
+}
+
+// count says how many hooks in an event's entries are of this spec's kind, and how many of those are exactly
+// the one it writes, under its matcher.
+func (sp hookSpec) count(entries []any) (found, canonical int) {
+	for _, e := range entries {
+		em, _ := e.(map[string]any)
+		matched := sp.matcher == "" || em["matcher"] == sp.matcher
+		for _, h := range hooksOf(e) {
+			if sp.owns(h) {
+				found++
+				if matched && sp.isCanonical(h) {
+					canonical++
+				}
+			}
+		}
+	}
+	return found, canonical
 }
 
 // secondsOf reads a timeout as JSON decoding gives it (float64) or as this package
@@ -64,7 +85,9 @@ func isSoundHook(h any) bool {
 	return isAiVoiceBus(h) && strings.Contains(commandOf(h), soundHookMarker)
 }
 
-func isSessionHook(h any) bool { return isAiVoiceBus(h) && !isSoundHook(h) && !isDeliverHook(h) }
+func isSessionHook(h any) bool {
+	return isAiVoiceBus(h) && !isSoundHook(h) && !isDeliverHook(h) && !isQuestionHook(h)
+}
 
 // owns reports whether h is a hook of the kind this spec installs.
 func (sp hookSpec) owns(h any) bool {
@@ -118,18 +141,7 @@ func (sp hookSpec) ensure(hooks map[string]any) (bool, error) {
 		return false, errors.New(`"hooks.` + sp.event + `" is not a list`)
 	}
 
-	found, canonical := 0, 0
-	for _, e := range entries {
-		for _, h := range hooksOf(e) {
-			if sp.owns(h) {
-				found++
-				if sp.isCanonical(h) {
-					canonical++
-				}
-			}
-		}
-	}
-	if found == 1 && canonical == 1 {
+	if found, canonical := sp.count(entries); found == 1 && canonical == 1 {
 		return false, nil
 	}
 
@@ -159,7 +171,14 @@ func (sp hookSpec) ensure(hooks map[string]any) (bool, error) {
 	if sp.name != "" {
 		h["name"] = sp.name
 	}
-	kept = append(kept, map[string]any{"hooks": []any{h}})
+	if sp.asyncRewake {
+		h["asyncRewake"] = true
+	}
+	entry := map[string]any{"hooks": []any{h}}
+	if sp.matcher != "" {
+		entry["matcher"] = sp.matcher
+	}
+	kept = append(kept, entry)
 	hooks[sp.event] = kept
 	return true, nil
 }
@@ -174,18 +193,7 @@ func specsStatus(doc map[string]any, specs []hookSpec) string {
 	current, missing := 0, 0
 	for _, sp := range specs {
 		entries, _ := hooks[sp.event].([]any)
-		found, canonical := 0, 0
-		for _, e := range entries {
-			for _, h := range hooksOf(e) {
-				if sp.owns(h) {
-					found++
-					if sp.isCanonical(h) {
-						canonical++
-					}
-				}
-			}
-		}
-		switch {
+		switch found, canonical := sp.count(entries); {
 		case found == 0:
 			missing++
 		case found == 1 && canonical == 1:

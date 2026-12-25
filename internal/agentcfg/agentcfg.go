@@ -1,5 +1,5 @@
 // Package agentcfg installs and checks aivoicebus's footprint on one machine:
-// the env file, the shell line, the Claude Code session-start hook, and the
+// the env file, the shell line, the Claude Code hooks, and the
 // instruction blocks agent tools read. Everything it writes comes from this
 // binary (the hook command and the embedded texts), so a machine is only ever
 // as stale as its binary, and `setup` brings the rest back in line.
@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -397,22 +398,29 @@ func (in *installer) claudeHook() {
 		in.add("claude hook", Failed, err.Error())
 		return
 	}
-	changed, err := ensureHook(doc)
+	// The session and question hooks go in with one write, so that the one copy taken is of the file as it was.
+	status := func(specs []hookSpec) string {
+		if specsStatus(doc, specs) == "current" {
+			return OK
+		}
+		return Changed
+	}
+	session, question := status(hookSpecs), status(questionHookSpecs) // of the file as it was
+	changed, err := ensureHooks(doc, slices.Concat(hookSpecs, questionHookSpecs))
 	if err != nil {
 		in.add("claude hook", Failed, "settings.json left alone: "+err.Error())
 		return
 	}
-	if !changed {
-		in.add("claude hook", OK, path)
-		return
+	if changed {
+		out, _ := json.MarshalIndent(doc, "", "  ")
+		in.backup(path)
+		if err := in.write(path, string(out)+"\n", 0o755); err != nil {
+			in.add("claude hook", Failed, err.Error())
+			return
+		}
 	}
-	out, _ := json.MarshalIndent(doc, "", "  ")
-	in.backup(path)
-	if err := in.write(path, string(out)+"\n", 0o755); err != nil {
-		in.add("claude hook", Failed, err.Error())
-		return
-	}
-	in.add("claude hook", Changed, path)
+	in.add("claude hook", session, path)
+	in.add(questionHooksName, question, path)
 }
 
 func (in *installer) instructions() {

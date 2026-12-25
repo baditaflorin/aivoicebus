@@ -442,6 +442,9 @@ func pageIsUp(ctx context.Context, origin string) bool {
 // RunQuestion is `aivoicebus question-hook --tool claude`, a PreToolUse hook on AskUserQuestion and on the desktop app's
 // wrap_up, which ends a turn with a question. It prints a decision about the call, or nothing.
 func RunQuestion(ctx context.Context, args []string, stdin io.Reader, out io.Writer) {
+	if _, err := os.Stat(OptOutFile); err == nil {
+		return // a project that opted out, as for the session hook: nothing of it goes to the page
+	}
 	var in struct {
 		hookInput
 		Event string          `json:"hook_event_name"`

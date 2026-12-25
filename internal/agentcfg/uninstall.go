@@ -24,8 +24,8 @@ type RemoveOptions struct {
 	ListenerStop func()
 }
 
-// Uninstall removes what Setup added and nothing else: the session hooks in
-// ~/.claude/settings.json, the marked block in each tool's instruction file, the line in
+// Uninstall removes what Setup added and nothing else: the hooks in
+// ~/.claude/settings.json (question hooks added by hand too), the marked block in each tool's instruction file, the line in
 // ~/.zshrc, and the env, state and hook-status files, and the listener's launchd agent when
 // `aivoicebus listen install` put one there (it stops it first; Setup never does). Everything it
 // edits is backed up first.
@@ -60,8 +60,8 @@ func Uninstall(o RemoveOptions) ([]Step, error) {
 	return in.steps, nil
 }
 
-// removeHook takes every aivoicebus hook out of doc, the session hooks and the taps of `sound hooks install`
-// alike, and leaves the rest. It reports whether doc changed.
+// removeHook takes every aivoicebus hook out of doc, the session and question hooks and the taps of
+// `sound hooks install` alike, and leaves the rest. It reports whether doc changed.
 func removeHook(doc map[string]any) (bool, error) { return removeHooksWhere(doc, isAiVoiceBus) }
 
 // removeHooksWhere takes the hooks of doc that drop says are ours out of it, an entry that held nothing else
