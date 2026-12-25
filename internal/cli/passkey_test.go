@@ -41,7 +41,7 @@ func TestEnrollingAPasskeyIsThePersonsAlone(t *testing.T) {
 	if ks, _ := person.Passkeys(); len(ks) != 0 {
 		t.Fatal(ks)
 	}
-	if code, out, e := trust(); code != 0 || !strings.Contains(out, "does not show those answers") {
+	if code, out, e := trust(); code != 0 || !strings.Contains(out, "does not show those answers") || !strings.Contains(out, "Now run `aivoicebus setup`") {
 		t.Fatalf("%d %s %s", code, out, e)
 	}
 	if _, out, _ := run(t, "", "person", "passkey", "list"); !strings.Contains(out, fp) || !strings.Contains(out, persontest.Origin) {

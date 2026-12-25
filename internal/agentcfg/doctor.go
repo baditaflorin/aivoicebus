@@ -87,11 +87,11 @@ func Doctor(o DoctorOptions) []Check {
 		add("token", LevelOK, fmt.Sprintf("%s (mode %04o)", p.Token(), fi.Mode().Perm()))
 	}
 
-	// Claude Code hook
+	// Claude Code hooks
+	var doc map[string]any
 	if raw, err := os.ReadFile(p.Settings()); err != nil {
 		add("claude hook", LevelFail, "no "+p.Settings())
 	} else {
-		var doc map[string]any
 		if json.Unmarshal(raw, &doc) != nil {
 			add("claude hook", LevelFail, "settings.json is not valid JSON")
 		} else if st := hookStatus(doc); st == "current" {
@@ -99,6 +99,9 @@ func Doctor(o DoctorOptions) []Check {
 		} else {
 			add("claude hook", LevelFail, "the hooks are "+st+"; `aivoicebus doctor --fix` installs the current ones")
 		}
+	}
+	if c, ok := questionHookCheck(p, doc); ok {
+		cs = append(cs, c)
 	}
 
 	// Codex runs its hooks only once a person trusted them, and says nothing while it does not.

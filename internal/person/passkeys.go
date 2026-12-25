@@ -45,6 +45,11 @@ func Passkeys() ([]Passkey, error) {
 	if dir == "" {
 		return nil, errors.New("no home directory")
 	}
+	return PasskeysIn(dir)
+}
+
+// PasskeysIn is Passkeys for the config directory dir, for setup and doctor, which can look at another home.
+func PasskeysIn(dir string) ([]Passkey, error) {
 	text, err := config.ReadSmall(dir + "/" + passkeyFile)
 	if err != nil {
 		return nil, err

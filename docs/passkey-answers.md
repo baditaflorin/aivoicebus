@@ -160,17 +160,27 @@ aivoicebus person passkey list
 aivoicebus person passkey untrust NAME
 ```
 
-and Claude Code gets these hooks (`setup` does not install it). It is Claude Code's documented way to give `AskUserQuestion` its answers
-([hooks](https://code.claude.com/docs/en/hooks)). The timeout is longer than the longest hold; a hook cut off by it leaves the question to the app. The last two are for turns that are over:
+and then runs `aivoicebus setup` (or `aivoicebus doctor --fix`), which adds these three hooks to Claude Code's
+`~/.claude/settings.json`. It is Claude Code's documented way to give `AskUserQuestion` its answers
+([hooks](https://code.claude.com/docs/en/hooks)).
 
 ```json
 {"hooks": {"PreToolUse": [{"matcher": "AskUserQuestion|mcp__ccd_turn__wrap_up",
-  "hooks": [{"type": "command", "command": "aivoicebus question-hook --tool claude", "timeout": 30000}]}],
+  "hooks": [{"type": "command", "command": "[ -x \"$HOME/.local/bin/aivoicebus\" ] || exit 0; exec \"$HOME/.local/bin/aivoicebus\" question-hook --tool claude", "timeout": 30000}]}],
  "Stop": [{
-  "hooks": [{"type": "command", "command": "aivoicebus question-hook --tool claude", "timeout": 30000, "asyncRewake": true}]}],
+  "hooks": [{"type": "command", "command": "[ -x \"$HOME/.local/bin/aivoicebus\" ] || exit 0; exec \"$HOME/.local/bin/aivoicebus\" question-hook --tool claude", "timeout": 30000, "asyncRewake": true}]}],
  "SessionStart": [{"matcher": "resume",
-  "hooks": [{"type": "command", "command": "aivoicebus question-hook --tool claude", "timeout": 30000, "asyncRewake": true}]}]}}
+  "hooks": [{"type": "command", "command": "[ -x \"$HOME/.local/bin/aivoicebus\" ] || exit 0; exec \"$HOME/.local/bin/aivoicebus\" question-hook --tool claude", "timeout": 30000, "asyncRewake": true}]}]}}
 ```
+
+The last two are for turns that are over: with `PreToolUse` alone, no question a turn ended with is offered to the page.
+The timeout is longer than the longest hold; a hook cut off by it leaves the question to the app. `exec` makes the program
+the direct child of the agent, which it watches and wakes, and nothing may follow it: the wake is its exit status 2.
+
+`setup` adds them only where a passkey is enrolled, because without one the `Stop` hook still writes to the page, to say
+so. Hooks added by hand earlier are replaced by these, not added twice. Without a passkey `setup` leaves what is there
+alone, also after `untrust`. `doctor` warns when a passkey is enrolled and one of the three is missing or different, and
+`uninstall` removes them.
 
 An earlier try woke an idle session with a signed text (`Stop` hook, `asyncRewake`). It was delivered, but the sessions did not take it as the
 person's answer, because Claude Code marks such text as not user input. That is right, and it is why the text that wakes a session now carries none.

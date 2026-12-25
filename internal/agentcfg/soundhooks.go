@@ -203,19 +203,8 @@ func SoundHooksStatus(o SoundHookOptions) []SoundHookState {
 		hooks, _ := doc["hooks"].(map[string]any)
 		current, missing := 0, 0
 		for _, sp := range t.specs {
-			found, canonical := 0, 0
 			entries, _ := hooks[sp.event].([]any)
-			for _, e := range entries {
-				for _, h := range hooksOf(e) {
-					if sp.owns(h) {
-						found++
-						if sp.isCanonical(h) {
-							canonical++
-						}
-					}
-				}
-			}
-			switch {
+			switch found, canonical := sp.count(entries); {
 			case found == 0:
 				missing++
 			case found == 1 && canonical == 1:
