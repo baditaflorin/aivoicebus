@@ -156,8 +156,11 @@ type Store struct {
 	purgedRefs  map[testRef]bool
 	nTest       int
 	nTestAck    int
-	lastSweep   time.Time // when expired test messages were last looked for
-	lastRewrite time.Time // when log.jsonl was last rewritten for the purge
+	lastSweep   time.Time     // when expired test messages were last looked for
+	lastRewrite time.Time     // when log.jsonl was last rewritten for the purge
+	compactAge  time.Duration // WithCompaction: 0 never
+	journal     bool          // this node's lease records go to leases.jsonl
+	lastCompact time.Time
 
 	// Offers (see msg/offer.go and offer.go here): the sessions this node delivered each offered task
 	// to, and when (this node's memory only: a restart forgets it, and the acknowledgements every node
@@ -357,10 +360,21 @@ func Open(dir, node string, opts ...Option) (*Store, error) {
 	for _, o := range opts {
 		o(s)
 	}
+	if m := s.leaseRetention.Mode; m == LeaseRetentionObserve || m == LeaseRetentionOn {
+		if err := foldJournal(dir); err != nil {
+			return nil, err
+		}
+	}
 	if err := s.initLeaseRetention(); err != nil {
 		return nil, err
 	}
+	s.journal = s.compactAge > 0 && s.history == nil
 	s.loadArrived()
+	var journal journalReplay
+	var jerr error
+	if s.history == nil {
+		journal, jerr = readJournalRecords(dir)
+	}
 	err := readLines(filepath.Join(dir, "log.jsonl"), func(b []byte, over bool) {
 		var r msg.Record
 		if over { // too long to parse: only its place in the numbering is kept
@@ -371,16 +385,29 @@ func Open(dir, node string, opts ...Option) (*Store, error) {
 		} else if json.Unmarshal(b, &r) != nil {
 			return
 		}
+		journal.apply(s, r.Origin)
 		if r, ok := s.vetLocked(r); ok {
 			s.applyLocked(r)
 		}
+		journal.apply(s, r.Origin)
 	})
 	if terr := repairTail(filepath.Join(dir, "log.jsonl")); terr != nil && err == nil {
 		err = terr
 	}
+	if s.history == nil {
+		if terr := journal.finish(s); terr != nil && jerr == nil {
+			jerr = terr
+		}
+	}
 	s.loadPresence()
 	s.loadLimits()
+	if err != nil || jerr != nil {
+		s.compactAge = 0 // what was not read whole is not written anew
+	}
 	s.sweepLocked(s.now().UTC()) // test messages that expired while the node was down lose their bodies now
+	if err == nil {
+		err = jerr
+	}
 	if err == nil && s.historyErr != nil {
 		err = s.historyErr
 	}
@@ -597,7 +624,7 @@ func (s *Store) applyLocked(r msg.Record) bool {
 			} // one ordered On tape includes ordinary arrivals too
 		}
 	}
-	if r.Ack != nil {
+	if r.Ack != nil && !r.IsCompacted() {
 		key := r.Origin + "/" + strconv.FormatUint(r.Seq, 10)
 		if !s.deferAckLocked(*r.Ack, key) {
 			s.applyAckViewLocked(*r.Ack, key)
@@ -1019,7 +1046,10 @@ func forgedView(m msg.Message) msg.Message {
 // commitLocked appends a locally originated record durably, then applies it.
 func (s *Store) commitLocked(r msg.Record) error {
 	r.Origin = s.node
-	r.Seq = s.logCount(s.node) + 1
+	if s.journal && s.leaseRecordLocked(r) {
+		r.Origin += msg.LeaseOrigin
+	}
+	r.Seq = s.logCount(r.Origin) + 1
 	if err := s.appendRecord(r); err != nil {
 		return err
 	}
@@ -1731,6 +1761,18 @@ func (s *Store) InboxLane(me string, all bool, labels msg.Labels, lane bool) []m
 		out = append(out, s.unreadNoticesLocked(me, now)...)
 	}
 	return out
+}
+
+// Declare notes that me was heard from and what it declares, without reading its mail: the answers page says so
+// what it would otherwise be asked with a message.
+func (s *Store) Declare(me string, labels msg.Labels) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now().UTC()
+	s.seen[me] = seenInfo{at: now, labels: labels, labelsAt: now, title: s.seen[me].title, since: s.firstHeardLocked(me, now), prompted: s.seen[me].prompted}
+	s.pruneSeenLocked(now)
+	s.presenceDirty = true
+	s.flushPresenceLocked(now, false)
 }
 
 // Peek is what waits unread for me, read by someone else: an agent's standby looks at what waits

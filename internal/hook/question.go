@@ -121,7 +121,7 @@ func newMailbox(c *client.Client, page, machine, id string) mailbox {
 func (b mailbox) tell(re, kind string, v any) error {
 	body, err := person.Wire(kind, v)
 	if err == nil {
-		_, err = b.c.Send(msg.Message{ID: msg.NewID(), From: b.me, To: b.page, Re: re, Prio: msg.PrioFYI, Body: body})
+		_, err = b.c.Send(msg.Message{ID: msg.NewID(), From: b.me, To: b.page, Re: re, Prio: msg.PrioFYI, Body: body, TTL: int64(person.WireTTL / time.Second)})
 	}
 	return err
 }
@@ -185,17 +185,29 @@ func TellUnknown(u person.Unknown) {
 	}
 }
 
-// hold is until when m asks this machine to keep its questions, and the page it was signed on.
+// hold is until when m asks this machine to keep its questions, and the page it was signed on. The sign-in is kept,
+// so that the page is not asked for it again.
 func hold(m msg.Message) (until time.Time, page string, err error) {
 	var s person.SignIn
 	if err = person.Unwire(m.Body, &s); err == nil {
+		keepSignIn(s)
 		until, err = person.JudgeHold(s, time.Now())
 	}
 	return until, originOf(s), err
 }
 
-// HoldIsOn asks the page whether the person has it keep questions now. It believes only a hold they signed.
+// HoldIsOn is whether the person has the page keep questions now. It believes only a hold they signed. It writes a
+// message only for a hold this machine was not shown yet.
 func HoldIsOn(ctx context.Context, c *client.Client, page, machine string) bool {
+	if said, ok := readPage(c, page); ok {
+		if said.hold.IsZero() {
+			return false
+		}
+		if s, ok := keptSignIn(said.hold); ok {
+			_, err := person.JudgeHold(s, time.Now())
+			return err == nil
+		}
+	}
 	q, err := NewQuestion("", "", "", nil)
 	if err != nil {
 		return false
@@ -224,20 +236,35 @@ func HoldIsOn(ctx context.Context, c *client.Client, page, machine string) bool 
 // is refused is told to the page and changes nothing.
 func AwaitAnswer(ctx context.Context, c *client.Client, page string, q person.Question) (answers []string, ok bool) {
 	b := newMailbox(c, page, q.Machine, q.ID)
+	said, known := readPage(c, page)
+	if known && said.hold.IsZero() {
+		return nil, false // no hold is on: the app asks, and nothing is written
+	}
 	if len(q.Asked) > msg.MaxBody/2 || keepQuestion(q) != nil {
 		return nil, false
 	}
 	defer func() { _, _ = TakeBack(q.ID) }()
-	if b.tell("", person.WireAsk, q) != nil {
+	begun := time.Now()
+	until, origin, re := begun.Add(QuestionReply), "", ""
+	if known {
+		if s, ok := keptSignIn(said.hold); ok {
+			if t, err := person.JudgeHold(s, begun); err == nil {
+				until, origin, re = t, originOf(s), person.HoldRef(s) // the page need not send it again
+			}
+		}
+	}
+	if b.tell(re, person.WireAsk, q) != nil {
 		return nil, false
 	}
+	gone := false // the page let the question go itself
 	defer func() {
-		if !ok {
+		// A page that says its state lets go of what it does not keep: the question it released, and all of them
+		// when the hold is over (answers).
+		if !ok && !(known && (gone || origin != "" && !time.Now().Before(until))) {
 			_ = b.tell("", person.WireOutcome, person.Outcome{State: person.Closed})
 		}
 	}()
-	begun := time.Now()
-	until, origin, mesh, up, still := begun.Add(QuestionReply), "", begun, begun, begun
+	mesh, up, still := begun, begun, begun
 	probe := time.NewTicker(QuestionProbe)
 	defer probe.Stop()
 	for time.Now().Before(until) && time.Since(mesh) < QuestionLost && time.Since(up) < QuestionLost && questionKept(q.ID) {
@@ -256,6 +283,7 @@ func AwaitAnswer(ctx context.Context, c *client.Client, page string, q person.Qu
 				}
 				until, origin = t, o // the newest the person signed: it may also be shorter
 			case person.WireRelease:
+				gone = true
 				return nil, false
 			case person.WireAnswer:
 				got, name, err := takeAnswer(m.Body, q)
@@ -272,7 +300,9 @@ func AwaitAnswer(ctx context.Context, c *client.Client, page string, q person.Qu
 		}
 		if origin != "" && time.Since(still) > QuestionStill { // a page that forgot the question lets it go
 			still = time.Now()
-			_ = b.tell("", person.WireHeld, person.Held{ID: q.ID})
+			if now, ok := readPage(c, page); !ok || !known || now.id != said.id {
+				_ = b.tell("", person.WireHeld, person.Held{ID: q.ID})
+			}
 		}
 		poll := QuestionPoll
 		if time.Since(begun) > time.Minute {

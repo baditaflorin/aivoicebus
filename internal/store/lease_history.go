@@ -687,6 +687,9 @@ func (s *Store) appendRecord(r msg.Record) error {
 		return s.historyErr
 	}
 	path := filepath.Join(s.dir, "log.jsonl")
+	if s.journal && journaled(r.Origin) {
+		path = filepath.Join(s.dir, leasesFile)
+	}
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err

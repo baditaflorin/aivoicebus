@@ -31,9 +31,10 @@ import (
 
 // Times of an ended question; tests shorten them.
 var (
-	EndedPoll     = 5 * time.Second // between looks at the mesh and the sessions
-	EndedFastPoll = time.Second     // while the person is signed in on the page
-	EndedAskAgain = 5 * time.Minute // for a woken session to ask its question again
+	EndedPoll     = 5 * time.Second  // between looks at the mesh and the sessions
+	EndedFastPoll = time.Second      // while the person is signed in on the page
+	EndedAskAgain = 5 * time.Minute  // for a woken session to ask its question again
+	EndedPageRead = 10 * time.Second // between reads of what the page says of itself
 	endedAttach   = 15 * time.Second
 )
 
@@ -448,6 +449,9 @@ type listener struct {
 	told map[string]string // what the page was last told of each question, by id
 	fast time.Time         // until when the person is signed in on the page
 	busy time.Time         // when a question was last open
+	said pageSaid          // what the page said of itself, and when it was read
+	says bool
+	read time.Time
 }
 
 func endedSessions() (out []string) {
@@ -463,13 +467,23 @@ func (l *listener) outcome(id string, o person.Outcome) bool {
 	return l.b.tell("", person.WireOutcome, o) == nil
 }
 
-// offer tells the page of a question, or that its session can no longer (or again) be reached, once.
-func (l *listener) offer(e *ended, reachable bool) {
+// away reports whether the page says that nobody looks at it. A page that does not say is offered everything.
+func (l *listener) away(now time.Time) bool {
+	if now.Sub(l.read) >= EndedPageRead {
+		l.said, l.says = readPage(l.b.c, l.b.page)
+		l.read = now
+	}
+	return l.says && !l.said.here
+}
+
+// offer tells the page of a question, or that its session can no longer (or again) be reached, once, and only while
+// somebody is there to see it.
+func (l *listener) offer(e *ended, reachable bool, now time.Time) {
 	state := "awake"
 	if !reachable {
 		state = "asleep"
 	}
-	if l.told[e.Q.ID] != state && l.b.tell("", person.WireEnded, person.Ended{Question: e.Q, Asleep: !reachable}) == nil {
+	if l.told[e.Q.ID] != state && !l.away(now) && l.b.tell("", person.WireEnded, person.Ended{Question: e.Q, Asleep: !reachable}) == nil {
 		l.told[e.Q.ID] = state
 	}
 }
@@ -569,7 +583,7 @@ func (l *listener) look(session string, now time.Time) string {
 		return drop()
 	}
 	if len(e.Answers) == 0 {
-		l.offer(e, reachable)
+		l.offer(e, reachable, now)
 	} else if e.reachable() {
 		l.wake(e)
 	}

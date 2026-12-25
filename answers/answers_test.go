@@ -273,7 +273,8 @@ func TestWhatTheRelayRefuses(t *testing.T) {
 		"air/question.3": {ID: "3", Machine: "air", Asked: "no", At: time.Now()},
 	} {
 		body, _ := person.Wire(person.WireAsk, q)
-		if ps := l.r.take(msg.Message{From: from, Body: body}, time.Now()); len(ps) != 0 || len(l.r.s.Items) != 0 {
+		ps := l.r.take(msg.Message{From: from, Body: body}, time.Now()) // it is told to ask in its app
+		if len(ps) != 1 || ps[0].kind != person.WireRelease || len(l.r.s.Items) != 0 {
 			t.Errorf("%s: %+v", from, ps)
 		}
 	}

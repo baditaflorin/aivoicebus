@@ -55,7 +55,7 @@ of up to 5 minutes (the relay keeps the open questions in a file, `answers.Optio
 own app, when:
 
 - no passkey is enrolled on the machine, or the mesh cannot be reached: at once;
-- no hold is on: as soon as the page says so, or after 5 seconds without a word from it;
+- no hold is on: at once when the page says so of itself (below), else after its reply, or 5 seconds without one;
 - the hold ends, by its time or because the person ends it on the page;
 - the person hands the question back, on the page or at the computer;
 - the page's server or the mesh has been silent for 5 minutes, or the page no longer knows the question (looked at every 10 minutes).
@@ -66,6 +66,32 @@ While a question waits, the app at the computer shows its tool as running. To an
 aivoicebus person questions              # the questions kept here
 aivoicebus person questions take [ID]    # all of them, or one: the app asks within a few seconds
 ```
+
+## What the page says of itself
+
+A hook should not write a message to learn what rarely changes. The relay declares it instead, as labels of the identity
+`hub/join-reader` (a probe identity: no session, offered no task), which the nodes keep in their rosters and pass on to each
+other. No record is added to the log.
+
+| Label | Meaning |
+|---|---|
+| `page` | an id of the relay, a new one when it forgot what it kept |
+| `hold` | until when questions are kept for the person (unix seconds), `0` when they are not |
+| `here` | `1` while the person is signed in on the page or looked at it in the last 90 seconds |
+
+It is said when it changes, at once after an action on the page, and once a minute. What a hook makes of it:
+
+- `hold=0`: it asks in the app at once and writes nothing.
+- A hold: the sign-in behind it is asked for once, kept in `person-hold.json` on the machine and checked again each time it is
+  used. A question then names it, and the page does not send it again.
+- `here=0`: a question of a turn that is over is not offered yet. It is, within seconds, when somebody looks.
+- A relay that says nothing (an older one), or not for 3 minutes: the hook asks by message, as before.
+
+A forged state can make a hook ask in the app, or offer a question to the page; it cannot make it believe a hold, which only the
+person's signature does. A machine token speaks only for its own machine's name. A dashboard should read the questions with
+`?hidden=1` while nobody can see them (a background tab), or the person counts as looking for as long as the tab is open.
+
+Every message between a hook and the page expires after an hour.
 
 ## Questions at the end of a turn
 
@@ -78,8 +104,8 @@ permission rules. Questions the page may not decide, and buttons only the app ca
 
 ## Questions of a turn that is over
 
-A turn that ended with a question, in `wrap_up` or as the last line of the closing message, is offered to the page too, hold or no hold. Nobody
-waits for it, so the page keeps it apart from the questions of agents that stopped. An answer takes two steps, and what wakes the session is
+A turn that ended with a question, in `wrap_up` or as the last line of the closing message, is offered to the page too, hold or no hold, when
+somebody is there to see it. Nobody waits for it, so the page keeps it apart from the questions of agents that stopped. An answer takes two steps, and what wakes the session is
 never the answer:
 
 1. The machine checks the signed answer exactly as above, for this session and these words, and keeps it.
@@ -98,7 +124,7 @@ hours after the turn ended. Any word written to the session there starts it, and
 adds that what the person wrote since counts more. While a hold is on, closing questions go to the question tool, and a session that waits in it is not paused.
 
 What it costs: a waiting hook is a shell asleep on a named pipe (nothing polls). One listener a machine, `question-hook --listen`, looks at the
-mesh every 5 seconds, every second while the person is signed in; a hook starts it, and it ends when no question is left. Not on Windows.
+mesh every 5 seconds, every second while the person is signed in, and reads what the page says at most every 10 seconds; a hook starts it, and it ends when no question is left. Not on Windows.
 
 ## The parts
 

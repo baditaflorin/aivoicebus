@@ -817,6 +817,32 @@ func (c *Client) keepLane(ms []msg.Message) []msg.Message {
 	return out
 }
 
+// Declare tells every node what me is and does, without reading its mail (the nodes put it in their rosters). A node
+// that predates it answers with the mail, which is thrown away. It reports no error when one node took it.
+func (c *Client) Declare(me string, labels msg.Labels) error {
+	q := "/v1/inbox?me=" + url.QueryEscape(me) + "&declare=1&" + msg.ParamLabels + "=" + url.QueryEscape(labels.String())
+	errs := make([]error, len(c.URLs))
+	var wg sync.WaitGroup
+	for i, u := range c.URLs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var ms []msg.Message
+			errs[i] = c.do([]string{u}, "GET", q, nil, &ms)
+		}()
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err == nil {
+			return nil
+		}
+	}
+	if len(errs) == 0 {
+		return ErrNoURL
+	}
+	return errs[0]
+}
+
 // Peek is what waits unread for me, read on someone else's behalf: the node does not make me a
 // session on its roster (msg.FeatureInboxPeek; an older node does, so ask Health first).
 func (c *Client) Peek(me string) ([]msg.Message, error) {

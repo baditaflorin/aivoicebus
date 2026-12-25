@@ -2,11 +2,15 @@ package person
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
 	"time"
+
+	"github.com/baditaflorin/aivoicebus/internal/msg"
 )
 
 // What an agent's hook and a page say to each other, as the bodies of ordinary messages. Nothing here names an
@@ -14,6 +18,26 @@ import (
 
 // PageDefault is the identity a page answers under.
 const PageDefault = "hub/answers"
+
+// WireTTL is how long a message between a hook and a page matters: what nobody read by then is of no use to anybody.
+const WireTTL = time.Hour
+
+// What a page says of itself, so that a hook need not ask it with a message: it declares these labels under
+// PageReader, and the nodes pass them on in their rosters. No message is written for it.
+const (
+	LabelPage = "page" // an id of the relay, a new one when it forgot what it had kept
+	LabelHold = "hold" // unix seconds until when questions are kept for the person, "0" when they are not
+	LabelHere = "here" // "1" while the person is signed in on the page or looks at it, else "0"
+)
+
+// PageReader is the identity page declares those under. It is a join probe's (msg.IsProbe): no session, offered no task.
+func PageReader(page string) string { return msg.HostOf(page) + "/" + msg.ProbeReaderAgent }
+
+// HoldRef names a sign-in in the Re of a question, so that a page that has the same one need not send it again.
+func HoldRef(s SignIn) string {
+	sum := sha256.Sum256([]byte(s.Nonce))
+	return "hold." + hex.EncodeToString(sum[:8])
+}
 
 // The kinds of a Wire body.
 const (
@@ -88,7 +112,7 @@ const (
 	Waking = "waking" // the session was woken and is to ask its question again
 )
 
-const wireStart = "[person answer v1 "
+const wireStart = msg.PageWirePrefix
 
 // Wire is v as a message body.
 func Wire(kind string, v any) (string, error) {
