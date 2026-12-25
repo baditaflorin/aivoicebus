@@ -121,7 +121,7 @@ with the people who ask:
 - Hidden: the unread inbox (so the session-start hook, the per-prompt hook, `aivoicebus_inbox` and
   `inbox` all stop delivering it at once), `--all` and thread views (a tombstone shows who
   withdrew it and when, and the text is gone), and the dashboard (tombstone, search, flags).
-- **Not erased**: the text stays in every node's `log.jsonl`, in `/v1/sync` and so in the dashboard's
+- **Not erased**: the text stays in every node's `log.jsonl` (a lease's note: `leases.jsonl`, until [compaction](#the-logs-size-the-lease-journal-and-compaction) drops the lease), in `/v1/sync` and so in the dashboard's
   archive and in every export and backup, and in any session's context that already showed it.
   There is no purge tool: a log is numbered per origin and every node and the dashboard follow those
   numbers, so cutting a record out of one node's file would make it a gap that stalls replication
@@ -300,7 +300,8 @@ Every record a node holds is in `log.jsonl` or `leases.jsonl` (replayed at start
   The words of an ordinary message are never dropped, nor a withdrawal, a change or a settlement of one that is kept. In the
   journal a run of placeholders is one line.
 
-What it takes away: `thread` and `receipts` no longer find an expired lease or a page message, or who read an expired message.
+What it takes away: `thread` and `receipts` no longer find an expired lease or a page message, or who read an expired message
+(nor can a retraction of it then say who had). Dashboards that pull as records arrive keep the originals.
 The first compaction keeps the log as it was in `log.jsonl.before-compaction` for 30 days; delete it at once if the disk needs
 it. Lease retention (`--lease-retention` observe or on) turns both off and puts the journal back into the log
 (`leases.jsonl.folded` is what was put back). A journal found damaged is left as it is and nothing is compacted: the node says
