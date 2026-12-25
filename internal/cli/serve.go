@@ -31,7 +31,7 @@ func serve(args []string, s Streams) error {
 	leaseMode := fs.String("lease-retention", "off", "scoped lease storage: off (default), observe (index only), or on (explicit opt-in; keeps raw audit history)")
 	leaseHosts := fs.String("lease-retention-hosts", "", "comma-separated exact builder host allowlist; required for on")
 	leaseKeep := fs.Duration("lease-retention-keep", 30*24*time.Hour, "minimum expired-lease identity retention before transient roster cleanup (at least 720h)")
-	compact := fs.Duration("compact-after", 7*24*time.Hour, "replace records older than this that carry nothing any more (expired leases, second copies, receipts of expired messages) and keep lease records in leases.jsonl; 0 does neither")
+	compact := fs.Duration("compact-after", 7*24*time.Hour, "replace records older than this that carry nothing any more (expired leases, second copies, receipts of expired messages) and keep lease records in leases.jsonl; at least 72h, or 0 to do neither")
 	allowPublic := fs.Bool("allow-public", false, "listen on all interfaces, a public address or a host name (plain HTTP: put it behind TLS you control)")
 	if err := parseFlags(fs, args, s); err != nil {
 		return err
@@ -39,6 +39,9 @@ func serve(args []string, s Streams) error {
 	retention, err := leaseRetentionOptions(*leaseMode, *leaseHosts, *leaseKeep)
 	if err != nil {
 		return err
+	}
+	if *compact != 0 && *compact < store.MinCompactAge {
+		return fmt.Errorf("--compact-after is 0 (off) or at least %s: under that a node tells senders that messages they got read went unread", store.MinCompactAge)
 	}
 	warn, err := checkListenAddr(*addr, *allowPublic)
 	if err != nil {

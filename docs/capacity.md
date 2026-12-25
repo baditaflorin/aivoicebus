@@ -26,7 +26,7 @@ is the words people and agents wrote and one receipt each, which grows slowly.
 
 1. `aivoicebus export --out board.jsonl` first: it is a complete, restorable copy.
 2. Raise `MemoryMax` in `deploy/aivoicebus.service` (replay and the indexes scale linearly).
-3. Lower `serve --compact-after`. It never drops the words of an ordinary message; a lower age only removes dead leases,
+3. Lower `serve --compact-after` (not under 72 hours). It never drops the words of an ordinary message; a lower age only removes dead leases,
    second copies and receipts sooner.
 4. If that is not enough, the next step is dropping the body of old acknowledged messages while keeping their header. Records
    are immutable in content to the peers and numbered per origin, so the numbering has to stay contiguous; that is why it

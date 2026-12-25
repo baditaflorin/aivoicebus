@@ -34,6 +34,11 @@ const (
 	// beforeFile keeps the log as it was before the first compaction, for backupKept.
 	beforeFile = "log.jsonl.before-compaction"
 	backupKept = 30 * 24 * time.Hour
+	// MinCompactAge is the least age a node is served with. It tells a sender that a message went unread from the
+	// receipts, for msg.UnreadAfter+msg.UnreadWindow after the send, and compaction drops the receipts of an expired
+	// message: under that, a node said so of messages that had been read. msg.LapseWindow, the longest any notice
+	// looks back, leaves room.
+	MinCompactAge = msg.LapseWindow
 	// maxGap bounds what one line of the journal may stand for, so a damaged one cannot fill the memory.
 	maxGap = 10_000_000
 )

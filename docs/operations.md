@@ -288,7 +288,7 @@ Agents test the mesh with real messages; the lane is where those messages go ins
 ## The log's size: the lease journal and compaction
 
 Every record a node holds is in `log.jsonl` or `leases.jsonl` (replayed at start, held in memory). A node started with
-`serve --compact-after` (default 7 days; 0 turns both off) keeps them small in two ways:
+`serve --compact-after` (default 7 days, at least 72 hours; 0 turns both off) keeps them small in two ways:
 
 - **Leases have a journal of their own.** They are most of the traffic and dead within hours, so a node writes its own lease
   records under the origin `<node>.leases` and keeps every such origin in `leases.jsonl`. To a peer it is one more origin:
