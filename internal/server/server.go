@@ -520,6 +520,14 @@ func NewHandler(s *store.Store, token string, opts ...Option) http.Handler {
 	mux.HandleFunc("/v1/leases", readonly(func(w http.ResponseWriter, r *http.Request, _ Principal) {
 		streamLeases(w, r, s)
 	}))
+	mux.HandleFunc("/v1/rules", readonly(func(w http.ResponseWriter, r *http.Request, _ Principal) { // standing rules, read or not (store/rules.go)
+		me := r.URL.Query().Get("me")
+		if !msg.ValidIdentity(me) {
+			http.Error(w, "me required (at most 200 characters, no control characters)", http.StatusBadRequest)
+			return
+		}
+		js(w, s.Rules(me, msg.ParseLabels(r.URL.Query().Get(msg.ParamLabels))))
+	}))
 	mux.HandleFunc("/v1/receipts", readonly(func(w http.ResponseWriter, r *http.Request, _ Principal) {
 		id := r.URL.Query().Get("id")
 		if !msg.ValidRef(id) {

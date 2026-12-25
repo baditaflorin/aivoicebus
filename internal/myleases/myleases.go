@@ -16,6 +16,7 @@ import (
 
 	"github.com/baditaflorin/aivoicebus/internal/client"
 	"github.com/baditaflorin/aivoicebus/internal/config"
+	"github.com/baditaflorin/aivoicebus/internal/identity"
 	"github.com/baditaflorin/aivoicebus/internal/msg"
 	"github.com/baditaflorin/aivoicebus/internal/outbox"
 	"github.com/baditaflorin/aivoicebus/internal/view"
@@ -44,6 +45,10 @@ type held struct {
 	TTL   string    `json:"ttl"`
 	Since time.Time `json:"since"` // when it was taken, not when it was last extended
 	Until time.Time `json:"until"`
+	// Repo and Origin are where the session worked when it took the lease (empty outside a repository),
+	// so the session that works there next can be told of it (InRepo).
+	Repo   string `json:"repo,omitempty"`
+	Origin string `json:"origin,omitempty"`
 }
 
 func decode(text string) []held {
@@ -74,8 +79,9 @@ func same(me, key string) func(held) bool {
 // Note records that me holds key until until. Taking a lease again keeps the time it was first taken,
 // so extending by hand does not start the limit anew unless the lease had ended.
 func Note(me, key, note, ttl string, until time.Time) {
+	l := identity.Labels("")
 	edit(func(hs []held) []held {
-		h := held{Me: me, Key: key, Note: note, TTL: ttl, Since: time.Now().UTC(), Until: until.UTC()}
+		h := held{Me: me, Key: key, Note: note, TTL: ttl, Since: time.Now().UTC(), Until: until.UTC(), Repo: l["repo"], Origin: l["origin"]}
 		if i := slices.IndexFunc(hs, same(me, key)); i >= 0 {
 			if time.Now().Before(hs[i].Until) {
 				h.Since = hs[i].Since
@@ -84,6 +90,32 @@ func Note(me, key, note, ttl string, until time.Time) {
 		}
 		return append(hs, h)
 	})
+}
+
+// Held is a lease a session on this machine took and has not released: it may have run out.
+type Held struct {
+	Me, Key, Note, Origin string
+	Until                 time.Time
+}
+
+// InRepo is the leases noted in the repository repo and not released, oldest first, at most forget
+// past their end.
+func InRepo(repo string) []Held {
+	dir := config.Dir()
+	if dir == "" || repo == "" {
+		return nil
+	}
+	text, err := config.ReadSmall(dir + "/" + file)
+	if err != nil {
+		return nil
+	}
+	var out []Held
+	for _, h := range decode(text) {
+		if h.Repo == repo && time.Since(h.Until) <= forget {
+			out = append(out, Held{Me: h.Me, Key: h.Key, Note: h.Note, Origin: h.Origin, Until: h.Until})
+		}
+	}
+	return out
 }
 
 // Forget drops the note on key: it was released.

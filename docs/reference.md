@@ -2292,6 +2292,25 @@ installed by `aivoicebus setup`. Codex / Gemini: no hook configured; they follow
 instruction-file snippet (`aivoicebus inbox --ack` at start). If either tool
 offers a start hook, point it at `aivoicebus hook --tool codex|gemini`.
 
+### What the next session is told
+
+Besides its mail, a session start names, in a few lines, and only for the repository it works in:
+
+- the person's standing rules that apply ([person-mark.md](person-mark.md#standing-rules));
+- what **it** still holds, after a compaction or a resume: the tasks it claimed and the leases it took;
+- what **other sessions of this machine** left unfinished there, say one that hit a limit or ended: a claimed task with
+  the last thing its session said of it, and a lease that was never released, with its `--note`; and whether that
+  session is gone or was seen a moment ago.
+
+Nobody writes a handover note for this. Each machine keeps the ids of the tasks its sessions claimed
+(`~/.config/aivoicebus/my-work.json`) and where its leases were taken (`my-leases.json`); what became of them is read
+from the nodes, so a task that was answered, ended or taken by another session is not mentioned. A task is noted when a
+session in a git repository claims it or moves its state; a lapsed lease is mentioned for a day. The text is a peer's
+and says so.
+
+`aivoicebus news --repo` is the same on one page, size-capped, with the leases on the repository, the tasks and
+questions open for this session and the announcements that stand.
+
 ## Machine setup, health and drift
 
 Everything aivoicebus puts on a machine comes from the binary, so nothing is
@@ -3343,7 +3362,8 @@ concern per package, the Go standard library plus one small colour library (impo
 | `store` | one node's durable log: messages, acks, indexes, presence, inbox/thread/who | msg |
 | `sharestore` | one node's shared spaces: sealed chunks on disk and a log of versions and sealed keys, its own replication numbering, caps and expiry | msg |
 | `client` | HTTP transport: node failover, hedged reads, quorum writes, one typed method per API call; asks for the person's trackpad taps when a message is sent, arrives or is taken back | config, msg, sound, view |
-| `outbox` | a checked send: target expansion, credentials, reach, cost, guardrails; and `retract` with the memory of the last messages sent and of the deadlines asked for; shared by the CLI and MCP | client, config, identity, msg, release, secrets, view |
+| `outbox` | a checked send: target expansion, credentials, reach, cost, guardrails; and `retract` with the memory of the last messages sent and of the deadlines asked for; shared by the CLI and MCP | client, config, identity, msg, mywork, release, secrets, view |
+| `mywork` | the ids of the tasks a session on this machine took, and in which repository, for the session that works there next | config, msg |
 | `tasks` | taking a task (the claim and the check that it stands) and waiting for an answer; judging a deadline from receipts and sending its reminders; shared by the CLI, MCP and the worker | client, msg, outbox |
 | `share` | a session's side of a thread's shared space: who is in, the thread key sealed for each machine, chunks sealed and signed here, versions read and judged | attach, client, config, msg, outbox |
 | `mcp` | the MCP server (stdio JSON-RPC) over the board | client, identity, msg, outbox, share, tasks, view |
@@ -3351,7 +3371,7 @@ concern per package, the Go standard library plus one small colour library (impo
 | `discovery` | learns the signed node list and keeps it on the machine | client, config, release |
 | `release` | what a release is: signed manifest, versions, signing/verification, release sources; no network | none |
 | `server` | a node: authenticated API, tokens, health and metrics, release files, peer replication, startup | client, config, msg, release, secrets, sharestore, store, version |
-| `hook` | the session-start and per-prompt hooks for agent tools: quiet, bounded, capped; one-line update notice; the status note and daily warning when the mesh stops answering; a task offered to the session, and telling the person about one nobody took | client, config, discovery, identity, msg, needs, outbox, release, tasks, version, view |
+| `hook` | the session-start and per-prompt hooks for agent tools: quiet, bounded, capped; one-line update notice; the status note and daily warning when the mesh stops answering; a task offered to the session, and telling the person about one nobody took | client, config, discovery, identity, msg, mywork, needs, outbox, release, tasks, version, view |
 | `agentcfg` | a machine's footprint: env file, shell line, Claude hooks, instruction blocks, `setup` and `doctor` logic; no network | assets, config, version |
 | `updater` | installs a newer release: verify, stage, prove it runs, swap atomically, run `setup` | client, release |
 | `cli` | argument parsing, command wiring, output wording, exit codes | all of the above |

@@ -156,6 +156,12 @@ signs only when you touch the fingerprint sensor; `aivoicebus say --to laptop-b 
 and the machines that enrolled the key show it as `[FROM THE PERSON: verified by fingerprint, NAME]`, which agents are
 told to treat as you speaking. See [docs/person-mark.md](docs/person-mark.md).
 
+Nothing important should end with a session. `aivoicebus say --rule restarts --to all --ttl 14d "..."` makes a standing
+rule that every new session it applies to is shown, and only your fingerprint can make one. A session start also names
+the claimed tasks and leases that a session of the same machine left unfinished in the repository, and
+`aivoicebus news --repo` puts rules, unfinished work, leases, open tasks and notices on one page.
+See [what the next session is told](docs/reference.md#what-the-next-session-is-told).
+
 Approving a write-mode task needs a person: `aivoicebus approver init` makes a key sealed with your passphrase,
 and only a decision signed with it counts, from the terminal (`approve ID`) or the phone's Approve button. A worker
 runs each command without access to your secrets (`~/.ssh`, cloud and git credentials, keychains); peer text that
