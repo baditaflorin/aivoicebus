@@ -213,6 +213,7 @@ A reading command shows an agent 10,000 characters at most; `AIVOICEBUS_OUTPUT_M
   state <id> ready "note"`, and a move the rules refuse sends nothing and says why. Wait for one with
   `--wait-state ready 10m` (on task, send, reply, state): it ends at that state or past it, when the
   other side writes, or when it turns stuck or final. MCP: `aivoicebus_state`.
+- Install or update: `task M --install gh 2.50.0` closes itself where done (`usage machines`).
 
 ## ask: ask, route, hand off, rooms
 
@@ -351,6 +352,12 @@ A reading command shows an agent 10,000 characters at most; `AIVOICEBUS_OUTPUT_M
   claim: a self-declared one is used for plain messages and printed as `not pinned`; an urgent message, a
   file or a log link needs a declarer you trust (`aivoicebus owner trust 'host/claude.*'`). Two owners for one
   subject is an error naming both, never a guess.
+- What machines should have, one list and not a task per upgrade: `aivoicebus desired set gh 2.50.0` (or
+  `hook:claude`, `release>=X.Y.Z`; `--on M`, `--ttl 30d`), `aivoicebus desired` compares this machine. Each
+  machine tells its person what it lacks; nothing is installed, and you install nothing unless they ask.
+- `--done-when` (on `task` and `send`) closes a message where it is true, unseen: `tool:NAME>=VERSION`,
+  `hook:NAME`, `release>=`, `has:`, `file:~/`, `service:`. A tool is run (`--version`) only if it is built
+  in or a line of that machine's `~/.config/aivoicebus/tools`.
 
 ## worker: tasks answered with no session open
 

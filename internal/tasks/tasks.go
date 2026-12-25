@@ -271,6 +271,7 @@ func Wait(ctx context.Context, c *client.Client, me string, f Filter, d, every t
 		}
 		var got []msg.Message
 		tell := false
+		ms = Open(c, me, ms) // neither a record of what machines should have nor a task already done here wakes anyone
 		for _, m := range ms {
 			if !f.Match(m) {
 				continue

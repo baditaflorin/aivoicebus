@@ -37,7 +37,7 @@ var allowed = map[string][]string{
 	"share":      {"attach", "client", "config", "msg", "outbox"},
 	"client":     {"config", "msg", "person", "sound", "view"}, // view: a node's words reach callers only as safe lines; sound: the person's trackpad taps for a send, an arrival (by what it is, in its sender's pitch) and a retraction
 	"server":     {"client", "config", "msg", "release", "secrets", "sharestore", "store", "version"},
-	"wants":      {"identity", "msg", "release", "version"},
+	"wants":      {"agentcfg", "config", "identity", "msg", "release", "version"},                                                                               // agentcfg: whether a hook is configured (hook: conditions); config: the tool list and cache
 	"needs":      {"client", "msg", "release", "view"},                                                                                                          // client: the look at the person's inbox; view: every word of a peer's reaches a list only as a safe line
 	"hook":       {"client", "config", "discovery", "identity", "msg", "myleases", "needs", "outbox", "person", "release", "tasks", "version", "view", "wants"}, // person: judging an answer the person signed with a passkey; tasks: telling the person about a task nobody took
 	"agentcfg":   {"assets", "config", "version"},
@@ -45,10 +45,10 @@ var allowed = map[string][]string{
 	"discovery":  {"client", "config", "release"},
 	"updater":    {"client", "release"},
 	"mcp":        {"assets", "attach", "client", "config", "identity", "msg", "outbox", "share", "tasks", "view"},
-	"myleases":   {"client", "config", "msg", "outbox", "view"},                    // the note of what a session holds, and its renewal; used by the commands and the hooks
-	"tasks":      {"client", "msg", "outbox", "view"},                              // view: alert times as a person reads them
-	"status":     {"client", "config", "msg", "needs", "release", "view", "wants"}, // needs: what counts as waiting for the person
-	"forward":    {"client", "config", "msg", "outbox", "view"},
+	"myleases":   {"client", "config", "msg", "outbox", "view"},                     // the note of what a session holds, and its renewal; used by the commands and the hooks
+	"tasks":      {"client", "config", "msg", "outbox", "release", "view", "wants"}, // view: alert times as a person reads them; wants: a task already done here is closed, not listed; release: whether a node applies that
+	"status":     {"client", "config", "msg", "needs", "release", "view", "wants"},  // needs: what counts as waiting for the person
+	"forward":    {"client", "config", "msg", "outbox", "tasks", "view"},
 	"worker":     {"client", "config", "msg", "outbox", "tasks", "view"},
 	"outbox":     {"client", "config", "identity", "msg", "release", "secrets", "view"},
 	"cli":        {"agentcfg", "assets", "attach", "client", "config", "credstore", "discovery", "forward", "hook", "identity", "listen", "mcp", "msg", "myleases", "needs", "outbox", "person", "release", "secrets", "server", "share", "sound", "sshkeys", "status", "store", "tasks", "term", "transcript", "updater", "version", "view", "wants", "worker"},

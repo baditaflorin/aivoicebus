@@ -1964,13 +1964,61 @@ later are not shown it) and tells the sender once with `[done: condition met]`.
 | `service:LABEL` | a launchd (macOS) or systemd (Linux) unit of that label is loaded, by one bounded local probe |
 
 Anything else is refused when the message is sent, and the text of a message is never executed or put in a command: the
-condition is parsed into one of the four above, or it is not a condition. It is the last line of the body
+condition is parsed into one of the four above or the two below, or it is not a condition. It is the last line of the body
 (`[done-when: release>=0.15.0]`, plus `[key: K]` and `[supersedes: ID]`, see below), so every node of every release carries it;
 a client that predates it shows the line and settles nothing. A sender learns only "condition met", never which path or fact;
 a `file:` condition still tells a sender that a path under the home directory exists, so give the person's machine nothing you
 would not tell the sender. The hook writes the settle only to nodes that apply it (0.15.0 on); against older ones it hides the
 message locally and writes nothing. `--done-when` does not combine with `--private` or `--file`. MCP: `done_when` on
 `aivoicebus_send` and `aivoicebus_task`.
+
+**Tools and hooks.** Two more conditions cover installs and updates:
+
+| condition | true when |
+|---|---|
+| `tool:NAME>=VERSION` | the tool `NAME` says that version or later (a pre-release of `VERSION` is before it). `aivoicebus` is this program's release and `fleet-guard` its `~/.fleet-guard/VERSION`; the others are run |
+| `hook:NAME` | that aivoicebus hook is configured: `claude`, `codex`, `gemini` (the session-start hook) or `claude-question` (the question hook). Present, of any release; whether Codex trusts it is not checked |
+
+A condition is data from a peer, so what may be run is decided on the reading machine. A `tool:` condition runs only a
+name built into the program (`claude`, `codex`, `docker`, `fleet-ctx`, `gemini`, `gh`, `git`, `go`, `jq`, `node`,
+`npm`, `python3`, `rg`, `uv`, each with the one argument that prints its version) or a line of
+`~/.config/aivoicebus/tools` on that machine (run as `NAME --version`). The name is one plain word, looked up on `PATH`
+and then in `~/.local/bin`, never a path; it is run directly (no shell), in the root directory, with no input, for at
+most a second (less in a hook), and its answer is kept for ten minutes while the file does not change. What cannot be
+worked out in time or at all is no, and the message is shown as usual. A sender learns only that the condition was met;
+by asking for one version after another it can narrow down the version of a listed tool, as `has:fleet-guard:...`
+already allows, so list only what you would tell it.
+
+**Closed before anyone is offered it.** A message whose condition is met is closed by the first reading on the machine
+(the session-start and prompt hooks, `inbox`, `queue`, `wait`, the MCP tools, a worker, a forwarder): no session is
+shown it, nothing is claimed or run, and its sender gets `[done: condition met] already done there`.
+
+**Installs and updates.** `task MACHINE --install TOOL VERSION ["more"]` writes the sentence, the condition
+(`tool:TOOL>=VERSION`, or `release>=VERSION` for `aivoicebus`) and `--key install:TOOL` together, so asking again about the
+same tool replaces the earlier task. MCP: `install` on `aivoicebus_task`. A task that reads as an install or update (a
+checkable tool followed by a version, a package manager's install command, `aivoicebus setup`) and has no condition is
+sent as written, with a hint naming the flags.
+
+A release that predates `tool:` and `hook:` shows the line and settles nothing.
+
+### What each machine should have (`desired`)
+
+One list, instead of a task per upgrade per machine:
+
+    aivoicebus desired set gh 2.50.0 --why "the new API"
+    aivoicebus desired set hook:claude-question --on build-box
+    aivoicebus desired
+
+A record is an ordinary `fyi` note (`[desired] CONDITION`, with `[key: desired:...]`) to every machine or to one: who set
+it is its sender, it lapses with its `--ttl` (30 days at most and by default), and a later record about the same thing
+replaces it, whoever sent it. No node knows anything about it, so nothing has to be upgraded to carry it; a client that
+predates it shows the note. A client that knows it never lists it as mail. At session start each machine compares itself
+and, when something is missing, says so in **one line** to the session, which tells the person; the same missing things
+are said again only after a day, and not in quiet hours. `aivoicebus desired` lists every record that stands here with
+`ok`, `missing` or `unchecked` (a tool that is not on this machine's list). **Nothing is installed, run or sent back**:
+no machine reports whether it has what was asked. Its setter takes a record back with `retract ID`; the person hides one
+on their machine with `done ID`. A `file:` record takes a narrower path (letters, digits, `. _ @ + -`), since the line
+names it.
 
 ### A message that replaces another (--key, --supersedes)
 

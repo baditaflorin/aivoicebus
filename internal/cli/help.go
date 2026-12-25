@@ -60,6 +60,7 @@ var helpTopics = []struct{ name, summary string }{
 	{"claim", "take a task for this session (the first claim wins)"},
 	{"decline", "not this session: pass a task offered to it on to the next session at once, and tell the sender why; decline --session: offer this session none"},
 	{"queue", "list the tasks waiting for this session's machine"},
+	{"desired", "one list of what each machine should have: `desired set gh 2.50.0` (or hook:claude, release>=X.Y.Z); each machine compares itself and tells its person what is missing; installs nothing"},
 	{"wait", "block until a message arrives (in a thread, or from someone), for agent-to-agent conversations"},
 	{"handoff", "hand work to another agent: a task with the goal, repo, branch, commit, push state and (--diff) your changes"},
 	{"ssh-keys", "publish and retrieve signed SSH public keys and known host keys"},

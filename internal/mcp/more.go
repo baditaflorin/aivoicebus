@@ -62,11 +62,13 @@ var taskTool = tool{
 		"confirm_caps": flag("an owner:... target whose record nobody pinned is only previewed until this is true: anyone with the token can write one, so look at who it resolved to first"),
 		"key":          str("optional: a later message with the same key to the same target from this machine replaces this one"),
 		"supersedes":   str("optional: id of an earlier message of yours that this one replaces"),
-		"done_when":    str("optional: a condition the receiving machine checks itself; when true the message settles there: release>=X.Y.Z, has:FACT, file:~/PATH or service:LABEL"),
+		"done_when":    str("optional: a condition the receiving machine checks itself; when true the message settles there: release>=X.Y.Z, has:FACT, file:~/PATH, service:LABEL, tool:NAME>=VERSION or hook:NAME"),
+		"install":      str("for an install or update: \"TOOL VERSION\" (gh 2.50.0); adds that sentence and its done_when, so a machine that has it closes the task itself"),
 		"wait_seconds": map[string]any{"type": "integer", "description": fmt.Sprintf("wait this long for the answer (at most %d); 0: return at once", maxWaitSeconds)},
 	}),
 	run: func(s *Server, raw json.RawMessage) (string, error) {
 		var a struct {
+			Install              string
 			To, Body, TTL, Needs string
 			DoneWhen             string `json:"done_when"`
 			Key, Supersedes      string
@@ -80,7 +82,23 @@ var taskTool = tool{
 		if err != nil {
 			return "", err
 		}
-		why := ""
+		why, hint := "", ""
+		if a.Install != "" {
+			tool, v, _ := strings.Cut(strings.TrimSpace(a.Install), " ")
+			cond, err := msg.InstallCond(tool, v)
+			switch {
+			case err != nil:
+				return "", errors.New("install is \"TOOL VERSION\", such as \"gh 2.50.0\": call it again with that")
+			case a.DoneWhen != "":
+				return "", errors.New("install writes its own done_when: call it again with one of the two")
+			}
+			a.Body, a.DoneWhen = msg.InstallText(tool, v)+"\n"+a.Body, cond.String()
+			if a.Key == "" && msg.ValidWantKey("install:"+strings.ToLower(tool)) {
+				a.Key = "install:" + strings.ToLower(tool)
+			}
+		} else if add := msg.InstallHint(a.Body, nil); add != "" && a.DoneWhen == "" {
+			hint = "\nhint: this reads as an install or update; with install or done_when a machine that has it closes the task itself"
+		}
 		if r, text, isOwner, err := ownerRoute(c, a.To, tasks.OwnerRouteOpts{}); isOwner {
 			switch {
 			case err != nil:
@@ -127,7 +145,7 @@ var taskTool = tool{
 		if err != nil {
 			return "", err
 		}
-		res := why + fmt.Sprintf("task %s sent (thread %s); %s", out.ID, out.Thread, strings.Join(plan.Notes, "; "))
+		res := why + fmt.Sprintf("task %s sent (thread %s); %s", out.ID, out.Thread, strings.Join(plan.Notes, "; ")) + hint
 		if a.WaitSeconds > 0 {
 			res += "\n" + waitAnswer(c, identity.Me(), out.Thread, a.WaitSeconds)
 		} else {
@@ -151,7 +169,7 @@ var queueTool = tool{
 			return "", err
 		}
 		var ts []msg.Message
-		for _, m := range ms {
+		for _, m := range tasks.Open(c, identity.Me(), ms) {
 			if m.Kind == msg.KindTask {
 				ts = append(ts, m)
 			}
