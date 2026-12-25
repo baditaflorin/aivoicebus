@@ -2281,7 +2281,8 @@ and the message comes at the next session start.
 **The report** reads the hooks' log (`deliver.d/log.jsonl`: ids, times and reasons, no words) and the transcripts of
 the same sessions, times the installed hook, and says what the numbers allow: shadow passes with 30 decisions, a
 hook of at most 20 ms (p95) and a median of at most 2 minutes for urgent messages and answers; a step that shows
-messages also needs at most 10% of deliveries followed by 3 or more bus calls in the next 10 tool calls.
+messages also needs at most 10% of deliveries followed by 3 or more bus calls in the next 10 tool calls, and
+10 deliveries with that much work after them before it says so.
 
 Claude Code: `PostToolUse` and `Stop` entries in `~/.claude/settings.json`. Codex: the same events in
 `~/.codex/hooks.json`, after `aivoicebus trust-codex`. `setup` never adds them; it keeps the ones there current.
