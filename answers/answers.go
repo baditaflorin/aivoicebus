@@ -8,7 +8,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -18,6 +20,7 @@ import (
 	"os"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -84,9 +87,17 @@ const (
 	strange  = 24 * time.Hour // how long a machine's word that it does not know the person's passkey is shown
 )
 
+// The relay says on the mesh's roster what a hook would otherwise ask it with a message every time: which relay it is,
+// until when questions are kept here and whether the person is looking (person.LabelPage and on).
+const (
+	stateEvery = time.Minute      // said again this often, unchanged too: a hook takes an old word for none
+	hereFor    = 90 * time.Second // after the last look at the page the person still counts as there
+)
+
 // Relay has the open questions and the hold that keeps them here.
 type Relay struct {
 	c       *client.Client
+	tell    *client.Client // says the state: a short wait, so that a node that does not answer delays little
 	me      string
 	every   time.Duration
 	file    string
@@ -94,10 +105,17 @@ type Relay struct {
 	s       kept
 	saved   string
 	trouble string
+	looked  time.Time  // the last look at the page by somebody who saw it
+	saying  sync.Mutex // one declares at a time; it guards the two below
+	said    string     // the state last declared, and when
+	saidAt  time.Time
+	gave    map[string]string // a hook's inbox -> the sign-in (its nonce) it was last sent
 }
 
 // kept is what outlasts a restart. Nothing in it can answer: the temporary keys never leave the browsers.
 type kept struct {
+	// Page names what this file keeps: a relay that starts without it has another, and the hooks then ask it anew.
+	Page  string           `json:"page"`
 	Items map[string]*Item `json:"items"`
 	Hold  person.SignIn    `json:"hold"` // the newest sign-in, for its hold
 	// SignIns are the nonces seen and when their hold ends; Ended is true once the person ended the hold. No browser
@@ -137,6 +155,13 @@ func New(o Options) *Relay {
 			log.Printf("answers: the kept questions cannot be read; their agents ask in their own apps")
 			r.s = kept{}
 		}
+	}
+	r.gave = map[string]string{}
+	r.tell = &client.Client{URLs: o.Nodes, Token: o.Token, Timeout: 3 * time.Second, Warn: io.Discard, Silent: true}
+	if r.s.Page == "" {
+		var id [8]byte
+		_, _ = rand.Read(id[:]) // a zero id only makes the hooks ask more
+		r.s.Page = hex.EncodeToString(id[:])
 	}
 	if r.s.Items == nil {
 		r.s.Items = map[string]*Item{}
@@ -187,7 +212,7 @@ func (r *Relay) post(ps []parcel) error {
 	for _, p := range ps {
 		body, err := person.Wire(p.kind, p.v)
 		if err == nil {
-			_, err = r.c.Send(msg.Message{ID: msg.NewID(), From: r.me, To: p.to, Prio: msg.PrioFYI, Body: body})
+			_, err = r.c.Send(msg.Message{ID: msg.NewID(), From: r.me, To: p.to, Prio: msg.PrioFYI, Body: body, TTL: int64(person.WireTTL / time.Second)})
 		}
 		if err != nil && first == nil {
 			first = err
@@ -206,6 +231,27 @@ func (r *Relay) Run(ctx context.Context) {
 			return
 		case <-t.C:
 			r.turn(time.Now())
+			r.declare(time.Now())
+		}
+	}
+}
+
+// declare says the state of the page when it changed, or when it was said a while ago.
+func (r *Relay) declare(now time.Time) {
+	r.saying.Lock()
+	defer r.saying.Unlock()
+	r.mu.Lock()
+	l := msg.Labels{person.LabelPage: r.s.Page, person.LabelHold: "0", person.LabelHere: "0"}
+	if r.s.Hold.Hold > now.Unix() {
+		l[person.LabelHold] = strconv.FormatInt(r.s.Hold.Hold, 10)
+	}
+	if r.s.Hold.Exp > now.Unix() || now.Sub(r.looked) < hereFor {
+		l[person.LabelHere] = "1"
+	}
+	r.mu.Unlock()
+	if state := l.String(); state != r.said || now.Sub(r.saidAt) >= stateEvery {
+		if r.tell.Declare(person.PageReader(r.me), l) == nil {
+			r.said, r.saidAt = state, now
 		}
 	}
 }
@@ -284,7 +330,7 @@ func (r *Relay) take(m msg.Message, now time.Time) []parcel {
 	defer r.save()
 	host := msg.HostOf(m.From)
 	switch person.WireKind(m.Body) {
-	case person.WireAsk, person.WireHeld, person.WireEnded:
+	case person.WireAsk, person.WireHeld:
 		delete(r.s.Strangers, host) // it says so again if it still does not know the passkey
 	}
 	switch person.WireKind(m.Body) {
@@ -302,16 +348,23 @@ func (r *Relay) take(m msg.Message, now time.Time) []parcel {
 		var q person.Question
 		var asks []person.Ask
 		if person.Unwire(m.Body, &q) != nil || json.Unmarshal([]byte(q.Asked), &asks) != nil || q.ID == "" || q.Machine != msg.HostOf(m.From) ||
-			now.Sub(q.At) > time.Minute { // stale: it is in the app already
-			return nil
+			now.Sub(q.At) > time.Minute { // stale
+			return []parcel{{m.From, person.WireRelease, struct{}{}}} // never nothing: a hook that has the sign-in waits without a reply
 		}
 		ps := r.held(m.From, now)
-		if ps[0].kind == person.WireSignIn && r.s.Items[q.ID] == nil {
+		if ps[0].kind != person.WireSignIn {
+			return ps
+		}
+		if r.s.Items[q.ID] == nil {
 			if r.count(false) >= maxItems {
 				return []parcel{{m.From, person.WireRelease, struct{}{}}}
 			}
 			r.s.Items[q.ID] = &Item{Question: q, State: Waiting, From: m.From}
 		}
+		if m.Re == person.HoldRef(r.s.Hold) {
+			return nil // the hook has this sign-in already, and said so
+		}
+		r.gave[m.From] = r.s.Hold.Nonce
 		return ps
 	case person.WireEnded:
 		var e person.Ended
@@ -328,7 +381,9 @@ func (r *Relay) take(m msg.Message, now time.Time) []parcel {
 		default:
 			return nil
 		}
-		if r.s.Hold.Exp > now.Unix() {
+		if r.s.Hold.Exp > now.Unix() && r.gave[m.From] != r.s.Hold.Nonce { // once a sign-in and inbox, however many questions it offers
+			r.gave[m.From] = r.s.Hold.Nonce
+			delete(r.s.Strangers, host)                            // it says so again if it still does not know the passkey
 			return []parcel{{m.From, person.WireSignIn, r.s.Hold}} // the person may answer any moment
 		}
 	case person.WireHeld:
@@ -399,11 +454,18 @@ func bad(w http.ResponseWriter, code int, why string) {
 	reply(w, code, map[string]string{"error": why})
 }
 
-// Handler serves GET / (the questions), and POST /signin, /passkey (a public key the browser made), /unhold, /answer and /release. Whoever mounts it lets only
+// Handler serves GET / (the questions; with ?hidden=1 it does not count as the person looking), and POST /signin, /passkey (a public key the browser made), /unhold, /answer and /release. Whoever mounts it lets only
 // the person's own web session in, and refuses requests from other sites.
 func (r *Relay) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) { r.list(w) })
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, q *http.Request) {
+		if q.URL.Query().Get("hidden") != "1" { // a tab nobody sees is nobody looking
+			r.mu.Lock()
+			r.looked = time.Now()
+			r.mu.Unlock()
+		}
+		r.list(w)
+	})
 	post := func(path string, do func(d *json.Decoder) (ps []parcel, code int, why string)) {
 		mux.HandleFunc("POST "+path, func(w http.ResponseWriter, q *http.Request) {
 			d := json.NewDecoder(http.MaxBytesReader(w, q.Body, maxBody))
@@ -417,6 +479,7 @@ func (r *Relay) Handler() http.Handler {
 				bad(w, http.StatusBadGateway, "The message network cannot be reached. Nothing was sent.")
 				return
 			}
+			r.declare(time.Now()) // at once: a hook that asks right after this finds it
 			r.list(w)
 		})
 	}
@@ -448,6 +511,7 @@ func (r *Relay) Handler() http.Handler {
 		for _, it := range r.s.Items { // what waits already now waits for as long as this says
 			if it.Done.IsZero() && !told[it.From] {
 				told[it.From] = true
+				r.gave[it.From] = s.Nonce
 				ps = append(ps, parcel{it.From, person.WireSignIn, s})
 			}
 		}

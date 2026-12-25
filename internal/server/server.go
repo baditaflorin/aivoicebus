@@ -369,6 +369,11 @@ func NewHandler(s *store.Store, token string, opts ...Option) http.Handler {
 		if who.Host != "" { // the machine a token is bound to is not for the client to declare
 			labels["machine"] = hostOf(me)
 		}
+		if r.URL.Query().Get("declare") == "1" { // what me is and does, and no read of its mail (client.Declare)
+			s.Declare(me, labels)
+			js(w, []msg.Message{})
+			return
+		}
 		all := r.URL.Query().Get("all") == "1"
 		lane := r.URL.Query().Get(msg.ParamLane) == msg.LaneTest // msg.FeatureTestLane: test messages are in a read only when it asks, and its reader opted in
 		if t := msg.CleanTitle(r.URL.Query().Get(msg.ParamTitle)); t != "" {

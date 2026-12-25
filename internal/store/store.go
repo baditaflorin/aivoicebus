@@ -1733,6 +1733,18 @@ func (s *Store) InboxLane(me string, all bool, labels msg.Labels, lane bool) []m
 	return out
 }
 
+// Declare notes that me was heard from and what it declares, without reading its mail: the answers page says so
+// what it would otherwise be asked with a message.
+func (s *Store) Declare(me string, labels msg.Labels) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now().UTC()
+	s.seen[me] = seenInfo{at: now, labels: labels, labelsAt: now, title: s.seen[me].title, since: s.firstHeardLocked(me, now), prompted: s.seen[me].prompted}
+	s.pruneSeenLocked(now)
+	s.presenceDirty = true
+	s.flushPresenceLocked(now, false)
+}
+
 // Peek is what waits unread for me, read by someone else: an agent's standby looks at what waits
 // for its machine's person (<machine>/human) to tell them. It does not make me a session on the
 // roster (no person was there), and leaves my notices for me.
