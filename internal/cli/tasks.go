@@ -494,6 +494,7 @@ func waitCmd(args []string, s Streams) error {
 	noAck := fs.Bool("no-ack", false, "leave what arrives unread (by default it is marked read once shown)")
 	only := fs.String("only", tasks.OnlyAll, "what ends the wait: all (any message), tasks, replies (a message that answers another), or addressed (all but a plain note to everyone that names neither this machine nor this repository: it waits in the inbox). A task meant for the person is never one: the wait says once that it waits for them")
 	test := fs.Bool("test", false, "also wait for test messages (needs AIVOICEBUS_TEST=1)")
+	notices := fs.Bool("notices", false, "also end the wait on a notice (an fyi to a group): by default it waits in the inbox, since it expects no reply; a wait with --thread or --from takes what it names")
 	if err := parseFlags(fs, args, s); err != nil {
 		return err
 	}
@@ -514,8 +515,12 @@ func waitCmd(args []string, s Streams) error {
 	}
 	me := identity.Me()
 	var tell []msg.Message
-	f := tasks.Filter{Thread: *thread, From: *from, Only: *only, Person: personNews(me, &tell)}
+	passed := 0
+	f := tasks.Filter{Thread: *thread, From: *from, Only: *only, Person: personNews(me, &tell), Notices: *notices, Passed: func(msg.Message) { passed++ }}
 	ms, err := waitFor(c, me, f, *d, *every)
+	if passed > 0 {
+		fmt.Fprintf(s.Err, "%d fyi notice(s) to a group did not end the wait (a notice expects no reply): `aivoicebus inbox` has them, `aivoicebus wait --notices` wakes on them\n", passed)
+	}
 	if errors.Is(err, tasks.ErrTimeout) {
 		fmt.Fprintf(s.Err, "nothing arrived in %s\n", d.String())
 		return exitError{exitTimeout}

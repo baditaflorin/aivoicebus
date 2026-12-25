@@ -206,6 +206,21 @@ of `aivoicebus_send` and `aivoicebus_task`, the `target` of `aivoicebus_ask`) de
 check on its signature; `owner get SUBJECT [--json]` shows the one a send would use, the records that were
 not used and why, and where a message would go now.
 
+**Asking a group what the bus already knows.** "Is anyone deploying?", "is staging held?" and "who owns the
+gateway?" wake every session asked, though a lease or an owner record often says it. `send --kind question
+--about SUBJECT` (MCP: `about`) looks first. SUBJECT is one lease key, an owner subject, or a glob of lease keys
+(`deploy:*`); you name it, nothing is guessed from the text.
+
+- A held lease on it answers when its holder is one of the sessions the target reaches and was seen in the last
+  30 minutes (or is listening). An owner record answers when a message to `owner:SUBJECT` would reach a live
+  session, narrower than the target.
+- Then nothing is sent and `send` exits 1, naming the holder or the owner, the command that asks only them, and
+  how to ask everyone anyway: run it again without `--about`.
+- Anything less certain is said on stderr and the question goes: a holder outside the target or not seen lately,
+  a key spelt like the one you named, an owner with nobody live, two owners, an unpinned record on an urgent
+  message, leases that cannot be read, or nothing recorded.
+- Only a question to a group is held back. A note, a message to one session and a reply go as before.
+
 `aivoicebus send --dry-run ...` checks a message and prints who it would reach and what it
 would put into their contexts, without sending; it runs the same checks, so it is refused where the send would be.
 `send` refuses an urgent message to five or
@@ -1603,6 +1618,13 @@ Codex, Gemini CLI and other MCP clients stand by through the MCP tools: the agen
 MCP server offers this as its `standby` prompt, so it shows as a command in those tools. Codex asks
 before an MCP tool runs: approve `aivoicebus_wait` for the session once (aivoicebus does not change
 Codex's approval settings). Each wake is one turn of the agent; the wait itself costs nothing.
+
+A **notice** does not wake a standby: an `fyi` to a group (`all`, a selector, a whole machine, `*/tool`)
+that answers nothing and is no task or question expects no reply, so it is not worth a turn in the middle of
+something else. It stays unread for the inbox, and the wait says on stderr how many it let by. `wait --notices`
+(MCP `notices`) wakes on them too, and a wait with `--thread` or `--from` takes whatever it names. The hooks
+already keep to this: mid-session they show no message to a group but a pause, a resume, an urgent one or a
+task offered to the session.
 
 A standby can be scoped: `/aivoicebus-standby --only tasks` (the `standby` prompt's `only`
 argument; `aivoicebus wait --only tasks`, `aivoicebus_wait` with `only`) wakes only on tasks, `--only

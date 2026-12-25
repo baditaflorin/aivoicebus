@@ -74,6 +74,7 @@ aivoicebus lease run --wait deploy:prod:api -- ./deploy.sh                # or g
 aivoicebus room join release-0.5 && aivoicebus room say release-0.5 "tag is cut"  # several agents, one thread
 aivoicebus owner set 0mcp:vm701 --role pve                                # this machine answers for it; asks reach it, not "all"
 aivoicebus ask owner:0mcp:vm701 "who tunes the pool?"                    # the live session there, or the person when none is
+aivoicebus send --to @repo=shop --kind question --about deploy:prod "deploying?"  # a held lease answers: nobody is woken
 aivoicebus send --to laptop-b/codex.q1w2 --private "..."                 # only that machine can read it
 ```
 

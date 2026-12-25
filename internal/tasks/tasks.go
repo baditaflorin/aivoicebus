@@ -202,8 +202,17 @@ type Filter struct {
 	Person       func(msg.Message) bool
 	// Stop, when set, picks claims and progress messages that end the wait like an answer instead
 	// of going to Progress (a wait for a conversation state stops on a state message).
-	Stop  func(msg.Message) bool
-	names []string // what names the waiting session, its machine and repository: set by Wait
+	Stop func(msg.Message) bool
+	// A notice (Notice) does not end a wait that names no thread and no sender: it stays unread. Notices
+	// lets it end one all the same; Passed, when set, is told of each one that did not, once.
+	Notices bool
+	Passed  func(msg.Message)
+	names   []string // what names the waiting session, its machine and repository: set by Wait
+}
+
+// passes reports whether m is let by: a notice, in a wait that asked for nothing in particular.
+func (f Filter) passes(m msg.Message) bool {
+	return !f.Notices && f.Thread == "" && f.From == "" && Notice(m)
 }
 
 // Match reports whether m is what the wait is for.
@@ -243,6 +252,7 @@ func Wait(ctx context.Context, c *client.Client, me string, f Filter, d, every t
 	peek = peek && person && !msg.IsHuman(me)
 	var gen uint64
 	hasGen := false
+	passed := map[string]bool{} // the notices let by, so that each is told once
 	for {
 		var ms []msg.Message
 		var err error
@@ -273,6 +283,13 @@ func Wait(ctx context.Context, c *client.Client, me string, f Filter, d, every t
 		tell := false
 		for _, m := range ms {
 			if !f.Match(m) {
+				continue
+			}
+			if f.passes(m) {
+				if f.Passed != nil && !passed[m.ID] {
+					passed[m.ID] = true
+					f.Passed(m)
+				}
 				continue
 			}
 			if person && msg.PersonOnly(m) {

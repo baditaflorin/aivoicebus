@@ -137,6 +137,7 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 	doneWhen := fs.String("done-when", "", "a condition the receiving machine checks by itself, with no network and no model: when it is true the message is settled there and costs its readers nothing. release>=X.Y.Z (the installed release), has:FACT (as who --has), file:~/PATH (exists), service:LABEL (a launchd/systemd unit is loaded)")
 	wantKey := fs.String("key", "", "name what this message is for (letters, digits . _ : @ -): a later message with the same key to the same target from this machine replaces it, for every session that has not read it (update-0own)")
 	supersedes := fs.String("supersedes", "", "the id of an earlier message this machine sent, which this one replaces: sessions that have not read it are shown only this one")
+	about := fs.String("about", "", "what a question to a group is about: a lease key or owner subject (deploy:prod, service:gateway, deploy:*). When a lease held by one of them, or an owner record, already answers it, nothing is sent and you are told who")
 	asJSON := fs.Bool("json", false, "print the result as JSON")
 	private := fs.Bool("private", false, "seal the text to the recipient machine's key: nodes and every other reader see only that a private message went there (one machine or session, not a selector or all)")
 	deadline := fs.Duration("deadline", 0, "start a conversation that closes this long after it starts (e.g. 1h): the nodes refuse later messages in it, an [end] always goes")
@@ -237,6 +238,9 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 			return outbox.Usagef("--fallback does not combine with --private, --file or --tail")
 		}
 	}
+	if *about != "" && (*file != "" || *tail != "") {
+		return outbox.Usagef("--about goes with a question in words, not with --file or --tail: run it again without it")
+	}
 	if *private && (*doneWhen != "" || *wantKey != "" || *supersedes != "") {
 		return outbox.Usagef("--done-when, --key and --supersedes do not combine with --private: a node and the receiving machine read them before they open the text; send it without --private, or without them")
 	}
@@ -275,6 +279,11 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 	inferred, err := inferRe(c, re, *to, reply, s)
 	if err != nil {
 		return err
+	}
+	if *about != "" { // before owner: is resolved: a target that names one owner is not a group
+		if err := askAbout(c, *about, *to, *kind, *prio, s); err != nil {
+			return err
+		}
 	}
 	if err := ownerTarget(c, to, kind, &body, *prio, false, s); err != nil {
 		return err

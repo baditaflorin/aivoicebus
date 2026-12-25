@@ -193,11 +193,13 @@ var waitTool = tool{
 		"from":    str("only a message from this session, tool (host/tool) or machine (host)"),
 		"only":    map[string]any{"type": "string", "enum": []string{tasks.OnlyAll, tasks.OnlyTasks, tasks.OnlyReplies, tasks.OnlyAddressed}, "description": "what ends the wait: all (default), tasks, replies (a message that answers another), or addressed (all but a plain note to everyone that names neither this machine nor this repository)"},
 		"seconds": map[string]any{"type": "integer", "description": fmt.Sprintf("give up after this many seconds (default 120, at most %d)", maxWaitSeconds)},
+		"notices": flag("also end the wait on a notice (an fyi to a group): by default it waits in the inbox, since it expects no reply"),
 	}),
 	run: func(s *Server, raw json.RawMessage) (string, error) {
 		var a struct {
 			Thread, From, Only string
 			Seconds            int
+			Notices            bool
 		}
 		if err := decode(raw, &a); err != nil {
 			return "", err
@@ -225,7 +227,12 @@ var waitTool = tool{
 			tell = append(tell, m)
 			return true
 		}}
+		passed := 0
+		f.Notices, f.Passed = a.Notices, func(msg.Message) { passed++ }
 		ms, err := tasks.Wait(context.Background(), c, me, f, time.Duration(a.Seconds)*time.Second, 2*time.Second)
+		if passed > 0 {
+			fmt.Fprintf(&progress, "%d fyi notice(s) to a group did not end the wait (a notice expects no reply): aivoicebus_inbox has them, notices: true wakes on them\n", passed)
+		}
 		if errors.Is(err, tasks.ErrTimeout) {
 			return framed(progress.String(), fmt.Sprintf("nothing arrived in %ds; call aivoicebus_wait again to keep waiting", a.Seconds)), nil
 		}

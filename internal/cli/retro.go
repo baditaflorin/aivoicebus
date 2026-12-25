@@ -124,6 +124,7 @@ var frictionHints = map[string]string{
 	"worker-error":         "the worker's run failed: `aivoicebus worker log`",
 	"worker-skipped":       "the worker left a task alone: `aivoicebus worker log` says why",
 	"lease-held":           "someone else holds the lease",
+	"answered-by-record":   "send --about answered a question from a lease or owner record: nothing to do",
 	"resent":               "the same words were sent again within 10 minutes: the sender could not tell it had gone",
 	"moved-on":             "nobody took a task in time and --fallback moved it to another machine",
 }

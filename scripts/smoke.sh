@@ -478,4 +478,15 @@ step hook --tool claude
 step claim "$OT" --settle 0s
 as imac/claude.of
 stepo status "$OT"
+echo "# asking a group what the bus knows: a held lease answers a question about its key and nothing is sent; a notice (an fyi to a group) does not end a wait"
+as hold/zed.h1
+"$BIN" inbox --ack >/dev/null 2>&1 # declares the session, and clears the earlier broadcasts
+step lease take deploy:smoke:api --note "shipping" --settle 0s
+as ask/claude.q9
+step send --to '*/zed' --kind question --about deploy:smoke:api "is anyone deploying?"
+step send --to '*/zed' --kind question --about migrate:smoke --dry-run "is anyone migrating?"
+step send --to '*/zed' --prio fyi "the new build host is ready"
+as hold/zed.h1
+step wait --for 1500ms --every 1s
+step wait --notices --for 5s
 kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true; PID="" # the node is stopped before the EXIT trap removes its data: one still flushing on SIGTERM made that rm fail ("Directory not empty") and the script exit 1
