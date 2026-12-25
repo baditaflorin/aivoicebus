@@ -19,6 +19,7 @@ func TestMain(m *testing.M) {
 	Deadline, PromptDeadline, refreshBudget = time.Minute, time.Minute, time.Minute
 	os.Setenv("AIVOICEBUS_DETECT", "off")
 	notifyPerson = func(int) {}
+	notifyTouched = func() {}
 	startAuto = func() error { return nil }
 	startWatcher = func() {}
 	os.Exit(m.Run())

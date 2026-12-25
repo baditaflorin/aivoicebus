@@ -475,7 +475,7 @@ func bad(w http.ResponseWriter, code int, why string) {
 	reply(w, code, map[string]string{"error": why})
 }
 
-// Handler serves GET / (the questions; with ?hidden=1 it does not count as the person looking), and POST /signin, /passkey (a public key the browser made), /unhold, /answer, /release and /check (which of some texts a page may not decide, and for which word). Whoever mounts it lets only
+// Handler serves GET / (the questions; with ?hidden=1 it does not count as the person looking), and POST /signin, /passkey (a public key the browser made), /unhold, /answer, /touched, /release and /check (which of some texts a page may not decide, and for which word). Whoever mounts it lets only
 // the person's own web session in, and refuses requests from other sites.
 func (r *Relay) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -602,9 +602,31 @@ func (r *Relay) Handler() http.Handler {
 		if it.AppOnly != "" {
 			return nil, http.StatusConflict, "That one can only be answered on " + it.Machine + "."
 		}
+		if it.Touch != "" {
+			return nil, http.StatusConflict, "That one needs a touch of its own."
+		}
 		it.State, it.Why, it.Sent = Sent, "", time.Now()
 		r.save()
 		return []parcel{{it.From, person.WireAnswer, a}}, 0, ""
+	})
+	// A touched answer is one the passkey signed itself. The relay only carries it: the machine checks it.
+	post("/touched", func(d *json.Decoder) ([]parcel, int, string) {
+		var t person.Touched
+		if d.Decode(&t) != nil || t.KeyID != "" {
+			return nil, http.StatusBadRequest, "That is not an answer signed with a passkey."
+		}
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		it := r.s.Items[t.Question]
+		if it == nil || !it.Done.IsZero() || it.State != Waiting && it.State != person.Refused {
+			return nil, http.StatusConflict, "That question no longer waits here."
+		}
+		if it.Touch == "" || !slices.Contains(it.By, person.TouchPasskey) {
+			return nil, http.StatusConflict, "That computer takes no touched answer to it from this page."
+		}
+		it.State, it.Why, it.Sent = Sent, "", time.Now()
+		r.save()
+		return []parcel{{it.From, person.WireTouched, t}}, 0, ""
 	})
 	mux.HandleFunc("POST /check", func(w http.ResponseWriter, q *http.Request) {
 		var b struct {

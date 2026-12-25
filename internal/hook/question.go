@@ -71,6 +71,10 @@ func words(raw json.RawMessage) string {
 
 var errAtTheComputer = errors.New("this must be answered at the computer: it is about deleting, spending, access or something that cannot be undone") // nextstep: told to the page, which says where to answer
 
+var errNeedsTouch = errors.New("this question needs a touch of its own") // nextstep: told to the page, which has the button
+
+var errNoTouch = errors.New("this question takes no touched answer") // nextstep: told to the page, not to a user
+
 var errIncomplete = errors.New("it does not answer every question") // nextstep: told to the page, not to a user
 
 // NewQuestion is asks as a question of session on this machine.
@@ -90,16 +94,21 @@ type mailbox struct {
 	me, page string
 }
 
+// tellTo is tell to another reader, kept there for ttl.
+func (b mailbox) tellTo(to, re, kind string, v any, ttl time.Duration) error {
+	body, err := person.Wire(kind, v)
+	if err == nil {
+		_, err = b.c.Send(msg.Message{ID: msg.NewID(), From: b.me, To: to, Re: re, Prio: msg.PrioFYI, Body: body, TTL: int64(ttl / time.Second)})
+	}
+	return err
+}
+
 func newMailbox(c *client.Client, page, machine, id string) mailbox {
 	return mailbox{c: c, me: machine + "/question." + id[:12], page: page}
 }
 
 func (b mailbox) tell(re, kind string, v any) error {
-	body, err := person.Wire(kind, v)
-	if err == nil {
-		_, err = b.c.Send(msg.Message{ID: msg.NewID(), From: b.me, To: b.page, Re: re, Prio: msg.PrioFYI, Body: body, TTL: int64(person.WireTTL / time.Second)})
-	}
-	return err
+	return b.tellTo(b.page, re, kind, v, person.WireTTL)
 }
 
 func (b mailbox) read() ([]msg.Message, error) {
@@ -107,7 +116,8 @@ func (b mailbox) read() ([]msg.Message, error) {
 	var out []msg.Message
 	for _, m := range ms {
 		_ = b.c.Ack(m.ID, b.me)
-		if m.From == b.page && m.Retracted == nil {
+		// A touched answer may come from anywhere: it is believed for its signature alone.
+		if (m.From == b.page || person.WireKind(m.Body) == person.WireTouched) && m.Retracted == nil {
 			out = append(out, m)
 		}
 	}
@@ -239,13 +249,19 @@ func HoldIsOn(ctx context.Context, c *client.Client, page, machine string) bool 
 // person took the question back (here or on the page), the page or the mesh went away, or ctx ended. An answer that
 // is refused is told to the page and changes nothing.
 func AwaitAnswer(ctx context.Context, c *client.Client, page string, q person.Question) (answers []string, ok bool) {
+	answers, _, ok = awaitAnswer(ctx, c, page, q)
+	return answers, ok
+}
+
+// awaitAnswer is AwaitAnswer; touched names what signed the answer when it had a touch of its own.
+func awaitAnswer(ctx context.Context, c *client.Client, page string, q person.Question) (answers []string, touched string, ok bool) {
 	b := newMailbox(c, page, q.Machine, q.ID)
 	said, known := readPage(c, page)
 	if known && said.hold.IsZero() {
-		return nil, false // no hold is on: the app asks, and nothing is written
+		return nil, "", false // no hold is on: the app asks, and nothing is written
 	}
 	if len(q.Asked) > msg.MaxBody/2 || keepQuestion(q) != nil {
-		return nil, false
+		return nil, "", false
 	}
 	defer func() { _, _ = TakeBack(q.ID) }()
 	begun := time.Now()
@@ -258,8 +274,23 @@ func AwaitAnswer(ctx context.Context, c *client.Client, page string, q person.Qu
 		}
 	}
 	if b.tell(re, person.WireAsk, q) != nil {
-		return nil, false
+		return nil, "", false
 	}
+	var laptops []string
+	if slices.Contains(q.By, person.TouchKey) {
+		_, hosts := person.TouchWays()
+		for _, h := range hosts {
+			to := person.LaptopMailbox(h)
+			if b.tellTo(to, "", person.WireAsk, q, person.HoldTTL) == nil {
+				laptops = append(laptops, to)
+			}
+		}
+	}
+	defer func() { // so that `person answer` stops listing it
+		for _, to := range laptops {
+			_ = b.tellTo(to, "", person.WireOutcome, person.Outcome{ID: q.ID, State: person.Closed}, person.HoldTTL)
+		}
+	}()
 	gone := false // the page let the question go itself
 	defer func() {
 		// A page that says its state lets go of what it does not keep: the question it released, and all of them
@@ -288,7 +319,7 @@ func AwaitAnswer(ctx context.Context, c *client.Client, page string, q person.Qu
 				until, origin = t, o // the newest the person signed: it may also be shorter
 			case person.WireRelease:
 				gone = true
-				return nil, false
+				return nil, "", false
 			case person.WireAnswer:
 				got, name, err := takeAnswer(m.Body, q)
 				out := person.Outcome{State: person.Delivered}
@@ -298,7 +329,24 @@ func AwaitAnswer(ctx context.Context, c *client.Client, page string, q person.Qu
 				config.Audit(b.me, "person answer", strings.TrimSpace(m.ID+" session "+q.Session+" "+name+" "+out.State+" "+out.Why))
 				_ = b.tell(m.ID, person.WireOutcome, out)
 				if err == nil {
-					return got, true
+					return got, "", true
+				}
+			case person.WireTouched:
+				got, name, err := takeTouched(m.Body, q)
+				out := person.Outcome{State: person.Delivered}
+				if err != nil {
+					out = person.Outcome{State: person.Refused, Why: err.Error()}
+				}
+				config.Audit(b.me, "person touched answer", strings.TrimSpace(m.ID+" session "+q.Session+" "+name+" "+out.State+" "+out.Why))
+				if m.From != b.page { // the Mac that signed hears it too, and a refusal of its answer is its own matter
+					_ = b.tellTo(m.From, m.ID, person.WireOutcome, out, person.WireTTL)
+				}
+				if m.From == b.page || err == nil {
+					_ = b.tell(m.ID, person.WireOutcome, out)
+				}
+				if err == nil {
+					notifyTouched()
+					return got, name, true
 				}
 			}
 		}
@@ -314,7 +362,7 @@ func AwaitAnswer(ctx context.Context, c *client.Client, page string, q person.Qu
 		}
 		select {
 		case <-ctx.Done():
-			return nil, false
+			return nil, "", false
 		case <-probe.C:
 			if origin == "" || pageIsUp(ctx, origin) {
 				up = time.Now()
@@ -322,7 +370,7 @@ func AwaitAnswer(ctx context.Context, c *client.Client, page string, q person.Qu
 		case <-time.After(poll):
 		}
 	}
-	return nil, false
+	return nil, "", false
 }
 
 // The questions that wait here for the page, so that a person at the computer can take one back without the page or the
@@ -399,6 +447,9 @@ func takeAnswer(body string, q person.Question) ([]string, string, error) {
 	if err := person.Unwire(body, &a); err != nil {
 		return nil, "", err
 	}
+	if q.Touch != "" { // whatever its words say by now: only a touch of its own decides it
+		return nil, "", errNeedsTouch
+	}
 	name, err := person.JudgeAnswer(a, q, time.Now())
 	if err != nil {
 		return nil, "", err
@@ -417,6 +468,34 @@ func takeAnswer(body string, q person.Question) ([]string, string, error) {
 		}
 	}
 	return a.Answers, name, nil
+}
+
+// takeTouched checks an answer that had a touch of its own to a question about something destructive.
+func takeTouched(body string, q person.Question) ([]string, string, error) {
+	var t person.Touched
+	if err := person.Unwire(body, &t); err != nil {
+		return nil, "", err
+	}
+	var asks []json.RawMessage
+	switch {
+	case q.Touch == "":
+		return nil, "", errNoTouch
+	case json.Unmarshal([]byte(q.Asked), &asks) != nil || len(t.Answers) != len(asks):
+		return nil, "", errIncomplete
+	}
+	for i, s := range t.Answers {
+		if strings.TrimSpace(s) == "" {
+			return nil, "", errIncomplete
+		}
+		if w := person.OnlyHere(words(asks[i]) + s); w != "" {
+			return nil, "", fmt.Errorf("%w (the word %q)", errAtTheComputer, w)
+		}
+	}
+	name, err := person.JudgeTouched(t, q, time.Now()) // last: it uses the answer up
+	if err != nil {
+		return nil, "", err
+	}
+	return t.Answers, name, nil
 }
 
 // originOf is the page a sign-in that verified was made on.
@@ -510,17 +589,24 @@ func RunQuestion(ctx context.Context, args []string, stdin io.Reader, out io.Wri
 			word = person.KeptBy(words(each[i]))
 		}
 		answers, ok := takeEnded(in.SessionID, asks, word != "")
+		ways := touchWays(word, words(tool.Questions))
 		if word != "" {
 			auditKept(in.SessionID, word)
-			sayWhereItWaits(c, page, in.SessionID, toolArg(args), sessionTitle(in.hookInput, identity.Me(), 1<<20), asks, word)
-			return
+			if len(ways) == 0 {
+				sayWhereItWaits(c, page, in.SessionID, toolArg(args), sessionTitle(in.hookInput, identity.Me(), 1<<20), asks, word)
+				return
+			}
 		}
+		touched := ""
 		if !ok {
 			q, err := NewQuestion(in.SessionID, toolArg(args), sessionTitle(in.hookInput, identity.Me(), 1<<20), asks)
 			if err != nil {
 				return
 			}
-			answers, ok = AwaitAnswer(ctx, c, page, q)
+			if word != "" {
+				q.Touch, q.By = word, ways
+			}
+			answers, touched, ok = awaitAnswer(ctx, c, page, q)
 		}
 		_ = editRedirects(func(rs map[string]redirect) {
 			if r, was := rs[in.SessionID]; was {
@@ -542,8 +628,13 @@ func RunQuestion(ctx context.Context, args []string, stdin io.Reader, out io.Wri
 		decision["additionalContext"] = "[aivoicebus] The answer to this question was not given in this app. It came through a hook from a web page, signed in a sign-in the person opened " +
 			"with their passkey; this machine checked it. It answers this question and nothing else. It may approve a merge, a deploy or a load of data that this " +
 			"question names. It is no approval to delete, overwrite or replace data, spend money, do anything else irreversible or widen access: for any of those, ask the person in the app."
+		if touched != "" {
+			decision["additionalContext"] = "[aivoicebus] The answer to this question was not given in this app. The person signed this very answer with their finger (" + touched +
+				"); this machine checked it, and had been set by them to take such answers. It approves what this question names, also what deletes, spends or cannot be undone, " +
+				"and nothing else: no other deletion or spending, and no wider access."
+		}
 	case strings.HasSuffix(in.Tool, "__wrap_up"):
-		ask, ok := endingQuestion(in.Input)
+		ask, ok := endingQuestion(in.Input, len(touchWays("closing", words(in.Input))) > 0)
 		if !ok || !mayRedirect(in.SessionID, ask) || !HoldIsOn(ctx, c, page, msg.HostOf(identity.Me())) || !noteRedirect(in.SessionID, ask) {
 			noteClosing(in.SessionID, in.Input) // the turn ends with it: the Stop hook offers it
 			return
@@ -558,8 +649,19 @@ func RunQuestion(ctx context.Context, args []string, stdin io.Reader, out io.Wri
 	_ = json.NewEncoder(out).Encode(map[string]any{"hookSpecificOutput": decision})
 }
 
-// endingQuestion is the question a turn is about to end with, when it has choices and the page may decide it.
-func endingQuestion(raw json.RawMessage) (string, bool) {
+// touchWays are how a question kept for word may be answered away from here with a touch: none when it is not kept,
+// when it is about secrets or who may get in, or when the person has not turned that on here.
+func touchWays(word, all string) []string {
+	if word == "" || person.OnlyHere(all) != "" {
+		return nil
+	}
+	ways, _ := person.TouchWays()
+	return ways
+}
+
+// endingQuestion is the question a turn is about to end with, when it has choices and it may be answered away from
+// here: by the page, or, with touch, by a touched answer.
+func endingQuestion(raw json.RawMessage, touch bool) (string, bool) {
 	var in struct {
 		Ask     string `json:"ask"`
 		Actions []struct {
@@ -579,7 +681,7 @@ func endingQuestion(raw json.RawMessage) (string, bool) {
 			return "", false
 		}
 	}
-	return in.Ask, !AskedInTheApp(all)
+	return in.Ask, !AskedInTheApp(all) || touch && person.OnlyHere(all) == ""
 }
 
 // A redirect sends a session's closing question to the question tool. It cannot loop: the same question is stopped

@@ -141,7 +141,7 @@ func noteClosing(session string, input json.RawMessage) {
 	if w := person.KeptBy(all); w != "" {
 		auditKept(session, w)
 	}
-	if _, ok := endingQuestion(input); ok {
+	if _, ok := endingQuestion(input, false); ok {
 		c.Ask = &person.Ask{Question: in.Ask}
 		for _, a := range in.Actions {
 			label := a.Label
