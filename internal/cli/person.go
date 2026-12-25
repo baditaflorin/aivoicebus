@@ -28,6 +28,7 @@ const personUsage = `usage:
 
   aivoicebus person passkey trust NAME PUBLIC-KEY PAGE   believe answers and messages signed with a passkey on that web page
   aivoicebus person passkey list | untrust NAME
+  aivoicebus person passkey enrol-on HOST...   enrol this machine's passkey on other Macs over ssh, from here
   aivoicebus person questions [take [ID]]       the questions kept for that page; take: ask them in the app instead
 
   aivoicebus say --to TARGET "text"             send as yourself: you touch the sensor, readers see [FROM THE PERSON]
