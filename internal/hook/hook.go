@@ -138,6 +138,7 @@ func Run(args []string, stdin io.Reader, out io.Writer) {
 		pending.send(ackBudget)  // after the output: only what was written is acknowledged
 		pending.startAuto()      // after the output: a process of its own, never waited for
 		refreshNodes()           // after the output: a session start never waits on it
+		watchNodes()             // likewise: now and then, a look at which nodes still answer
 		startSSHKeyPublication() // publishes a public key without delaying the session
 		ensureWatcher()          // when messages are shown to working sessions (deliver.go)
 	case <-time.After(deadline):
@@ -174,6 +175,7 @@ type ackSet struct {
 	me   string
 	jobs []ackJob
 	told []msg.Message // what waits for the person and the output named (see person.go)
+	down []string      // silent nodes the output told the person about (see nodewatch.go)
 	met  []wants.Met   // messages whose done-when came true here: settled after the output (see wants.go)
 	auto bool          // start the automatic update (see release.go), after the output
 	// escalate holds the tasks shown as offered to this session that nobody took in msg.EscalateAfter:
@@ -213,6 +215,7 @@ func (a *ackSet) send(budget time.Duration) {
 		a.remember()
 	}
 	noteTold(a.me, a.told) // only now that the output naming them was handed over
+	toldNodes(a.down)
 	notifyNew(a.told)      // and to the person, who may be in no session at all (notify.go)
 	settled := make(chan struct{})
 	a.c.Timeout = budget
@@ -328,6 +331,10 @@ func run(args []string, stdin io.Reader, out io.Writer, timeout time.Duration, n
 		fmt.Fprintln(out, notice)
 	}
 	acks := &ackSet{c: c, me: me, auto: auto, met: metNow}
+	if line, down := nodeNotice(c.URLs, clock(), quietNow()); line != "" {
+		fmt.Fprintln(out, line)
+		acks.down = down
+	}
 	// What waits for the person on this machine: one line, every session start, since nothing else
 	// tells them (see person.go). It keeps clear of the deadline, which would cost all the output.
 	ps := personWaiting(c, me, min(personPeekBudget, timeout-time.Since(start)-personPeekHeadroom), quietNow(), nil)

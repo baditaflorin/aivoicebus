@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"slices"
@@ -32,6 +34,13 @@ func leaseCmd(args []string, s Streams) error {
 	switch asked { // what agents try first
 	case "ls", "status", "show":
 		args = append([]string{"list"}, args[1:]...)
+	case "acquire", "lock":
+		args = append([]string{"take"}, args[1:]...)
+	case "unlock", "free":
+		args = append([]string{"release"}, args[1:]...)
+	}
+	if !slices.Contains(completionSubs["lease"], args[0]) {
+		return unknownLeaseSub(asked)
 	}
 	c, err := client.FromEnv()
 	if err != nil && args[0] != "run" { // run says what it does about no node (refuse, or --override-hold)
@@ -94,21 +103,26 @@ func leaseCmd(args []string, s Streams) error {
 		ttl := fs.String("ttl", "30m", "how long the lease lasts (take it again to extend it)")
 		note := fs.String("note", "", "what you are doing, for the others")
 		settle := fs.Duration("settle", time.Second, "how long to wait for a lease taken elsewhere at the same moment")
-		if err := parseFlags(fs, args[1:], s); err != nil {
+		words, err := parseAnywhere(fs, forAsTTL(args[1:], s), s)
+		if err != nil {
 			return err
 		}
-		if fs.NArg() < 1 || !msg.ValidLeaseKey(fs.Arg(0)) {
+		if len(words) < 1 || !msg.ValidLeaseKey(words[0]) {
 			return outbox.Usagef("lease take KEY: one key of 1 to 120 letters, digits and . _ : / @ + -")
 		}
-		key := fs.Arg(0)
+		key := words[0]
 		if err := refuseOwnerKey(key); err != nil {
 			return err
 		}
-		if err := parseFlags(fs, fs.Args()[1:], s); err != nil { // flags may follow the key too
-			return err
+		ttlSaid := false
+		fs.Visit(func(f *flag.Flag) { ttlSaid = ttlSaid || f.Name == "ttl" })
+		if len(words) == 2 && !ttlSaid && isSpan(words[1]) { // `take KEY 2h`: a time can only be the ttl
+			*ttl, words = words[1], words[:1]
+			fmt.Fprintf(s.Err, "[aivoicebus] read %s as --ttl %s\n", *ttl, *ttl)
 		}
-		if fs.NArg() != 0 {
-			return outbox.Usagef("lease take KEY [--ttl 30m] [--note TEXT]: one key, and the note in --note")
+		if len(words) != 1 {
+			return outbox.Usagef("lease take takes one key, and got %q after %s: a note goes in --note (`aivoicebus lease take %s --note \"...\"`), a time in --ttl, and each further key in a take of its own",
+				view.OneLine(strings.Join(words[1:], " "), 60), key, key)
 		}
 		st, err := lookAtKey(c, me, key, claimAgree)
 		if err != nil {
@@ -142,46 +156,30 @@ func leaseCmd(args []string, s Streams) error {
 	case "run":
 		return leaseRun(c, err, me, args[1:], s)
 	case "release":
-		if len(args) != 2 || !msg.ValidLeaseKey(args[1]) {
+		fs := newFlagSet("lease release")
+		keys, err := parseAnywhere(fs, args[1:], s)
+		if err != nil {
+			return err
+		}
+		if len(keys) == 0 {
 			return usage
 		}
-		if err := refuseOwnerKey(args[1]); err != nil {
-			return err
-		}
-		live, err := c.Leases()
-		if err != nil {
-			return err
-		}
-		n, err := releaseLeases(c, live, me, args[1])
-		if err != nil {
-			return err
-		}
-		myleases.Forget(me, args[1])
-		line, left := msg.Line(live, args[1]), false
-		if n == 0 { // a place in the line is given up the same way
-			for _, p := range line {
-				if p.By != me {
-					continue
-				}
-				for _, id := range p.Tickets {
-					if err := c.Release(id, me); err != nil {
-						return err
-					}
-				}
-				left = true
+		for _, key := range keys { // all of them are looked at before any is released
+			if !msg.ValidLeaseKey(key) {
+				return usage
 			}
-			if !left {
-				return outbox.NotFoundf("this session holds no lease on %s: `aivoicebus lease list` shows who holds what", args[1])
+			if err := refuseOwnerKey(key); err != nil {
+				return err
 			}
-			fmt.Fprintf(s.Out, "gave up the place in line for %s\n", args[1])
-			return nil
 		}
-		next := ""
-		if len(line) > 0 {
-			next = fmt.Sprintf("; next in line, and told by the line itself: %s", view.Name(line[0].By, msg.MaxIdentity))
+		var failed []error
+		for _, key := range keys {
+			failed = append(failed, leaseRelease(c, me, key, s))
 		}
-		fmt.Fprintf(s.Out, "released %s%s\n", args[1], next)
-		return nil
+		if len(keys) == 1 {
+			return failed[0]
+		}
+		return errors.Join(failed...)
 	}
 	return usage
 }
@@ -193,7 +191,7 @@ func leaseHelp(w io.Writer) {
 	fmt.Fprint(w, `lease: hold a name (a file, a branch, a deploy) so two agents do not work on it at once.
 
   lease take KEY [--ttl 30m] [--note TEXT]     hold it; refused, with who holds it, when someone else does
-  lease release KEY                            done with it
+  lease release KEY...                         done with it
   lease list [GLOB...]                         who holds what (also: ls; status KEY or show KEY says "KEY is free")
   lease wait KEY [--for 4h]                    get in line and return once it is yours (run it in the background)
   lease run KEY [--wait] -- CMD [ARGS...]      run CMD under the lease and free it after (exit 7: held by another)
@@ -202,6 +200,93 @@ A lease taken with take or wait is extended by itself while your session stays a
 its ttl and never when somebody waits for it; you are told when one ends. KEY: e.g. repo/branch,
 deploy:prod. More: aivoicebus usage lease
 `)
+}
+
+// leaseRelease gives up this session's lease on key, or its place in the line for it.
+func leaseRelease(c *client.Client, me, key string, s Streams) error {
+	live, err := c.Leases()
+	if err != nil {
+		return err
+	}
+	n, err := releaseLeases(c, live, me, key)
+	if err != nil {
+		return err
+	}
+	myleases.Forget(me, key)
+	line, left := msg.Line(live, key), false
+	if n == 0 { // a place in the line is given up the same way
+		for _, p := range line {
+			if p.By != me {
+				continue
+			}
+			for _, id := range p.Tickets {
+				if err := c.Release(id, me); err != nil {
+					return err
+				}
+			}
+			left = true
+		}
+		if !left {
+			return outbox.NotFoundf("this session holds no lease on %s: `aivoicebus lease list` shows who holds what", key)
+		}
+		fmt.Fprintf(s.Out, "gave up the place in line for %s\n", key)
+		return nil
+	}
+	next := ""
+	if len(line) > 0 {
+		next = fmt.Sprintf("; next in line, and told by the line itself: %s", view.Name(line[0].By, msg.MaxIdentity))
+	}
+	fmt.Fprintf(s.Out, "released %s%s\n", key, next)
+	return nil
+}
+
+// unknownLeaseSub teaches what was meant by a word that is no lease subcommand: the nearest one, or,
+// when it looks like a key, the two things that are done with one.
+func unknownLeaseSub(word string) error {
+	if got := closest(strings.ToLower(word), completionSubs["lease"]); len(got) > 0 && !strings.ContainsAny(word, ":/") {
+		return outbox.Usagef("lease has no %q: did you mean `aivoicebus lease %s`? (`aivoicebus lease -h` lists what there is)", view.OneLine(word, 60), strings.Join(got, "` or `aivoicebus lease "))
+	}
+	if !strings.HasPrefix(word, "-") && msg.ValidLeaseKey(word) {
+		return outbox.Usagef("lease needs what to do before the key: `aivoicebus lease take %s` holds it, `aivoicebus lease list %s` says who has it (`aivoicebus lease -h` lists the rest)", word, word)
+	}
+	return outbox.Usagef("lease has no %q: take, release, list, wait or run (`aivoicebus lease -h`)", view.OneLine(word, 60))
+}
+
+// parseAnywhere parses fs's flags wherever they stand among the words, and returns the other words.
+func parseAnywhere(fs *flag.FlagSet, args []string, s Streams) (words []string, err error) {
+	for {
+		if err := parseFlags(fs, args, s); err != nil {
+			return nil, err
+		}
+		if fs.NArg() == 0 {
+			return words, nil
+		}
+		words = append(words, fs.Arg(0))
+		args = fs.Args()[1:]
+	}
+}
+
+// forAsTTL reads --for as --ttl for `lease take`: take waits for nothing, so the time can only be how
+// long to hold. (`lease wait` has both, and each means its own.)
+func forAsTTL(args []string, s Streams) []string {
+	out := slices.Clone(args)
+	for i, a := range out {
+		name, value, joined := strings.Cut(a, "=")
+		if name != "--for" && name != "-for" {
+			continue
+		}
+		out[i] = "--ttl"
+		if joined {
+			out[i] += "=" + value
+		}
+		fmt.Fprintln(s.Err, "[aivoicebus] lease take: read --for as --ttl (how long you hold it)")
+	}
+	return out
+}
+
+func isSpan(s string) bool {
+	_, err := msg.ParseTTL(s)
+	return err == nil
 }
 
 // refuseOwnerKey keeps owner records out of the lease commands: they are written and removed by `owner`,

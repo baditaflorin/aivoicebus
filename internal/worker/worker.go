@@ -54,6 +54,9 @@ type Worker struct {
 	// Sandbox runs each command without access to this user's secrets (SecretPaths), when the
 	// system has a way to (Sandboxed).
 	Sandbox bool
+	// ReadOnly, when set, is read-only mode (readonly.go): the empty directory an agent's run starts
+	// in, with ReadOnlyEnv of Env. Named commands are the owner's own and run as ever.
+	ReadOnly string
 	// Budget is how many tokens (in and out, as the agents report them) the worker's runs may use
 	// in any 24 hours: over it, it takes no task until older runs fall out of the window. 0 is none.
 	Budget int
@@ -342,7 +345,11 @@ func (w *Worker) handle(ctx context.Context, m msg.Message, entry string, base E
 		limits.Dir = wt.dir
 	}
 	w.say("task %s from %s (allowed by %q): running %s", m.ID, who, entry, QuoteCommand(w.Argv))
-	env := append(withoutIdentity(w.Env), "AIVOICEBUS_TASK_ID="+m.ID, "AIVOICEBUS_TASK_FROM="+m.From, "AIVOICEBUS_TASK_THREAD="+m.Thread,
+	agentEnv := w.Env
+	if w.ReadOnly != "" {
+		agentEnv, limits.Dir = ReadOnlyEnv(w.Env), w.ReadOnly
+	}
+	env := append(withoutIdentity(agentEnv), "AIVOICEBUS_TASK_ID="+m.ID, "AIVOICEBUS_TASK_FROM="+m.From, "AIVOICEBUS_TASK_THREAD="+m.Thread,
 		"AIVOICEBUS_TASK_DEPTH="+strconv.Itoa(m.Depth+1), // what the run sends is a task deeper
 		"AIVOICEBUS_OFF=1") // no session hooks in the run: the agent gets the task, not this machine's inbox (found live: it read and answered old peer messages)
 	if w.Format != FormatText {

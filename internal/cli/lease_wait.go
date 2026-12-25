@@ -242,6 +242,9 @@ func leaseWait(c *client.Client, me string, args []string, s Streams) error {
 	if err := parseFlags(fs, fs.Args()[1:], s); err != nil { // flags may follow the key too
 		return err
 	}
+	if fs.NArg() == 1 && isSpan(fs.Arg(0)) {
+		return outbox.Usagef("lease wait %s %s: say which it is, --for %s (how long to wait at most) or --ttl %s (how long you hold it once it is yours)", key, fs.Arg(0), fs.Arg(0), fs.Arg(0))
+	}
 	if fs.NArg() != 0 {
 		return outbox.Usagef("lease wait KEY [--for 4h] [--ttl 30m] [--note TEXT]: one key, and the note in --note")
 	}

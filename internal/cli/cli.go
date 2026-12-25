@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"bytes"
 	"errors"
 	"flag"
 	"fmt"
@@ -159,10 +160,13 @@ func Run(args []string, s Streams) int {
 	if agentReader(args[0]) {
 		view.Screen = screenForAgent // peer text an agent reads passes msg.HoldReason
 	}
+	if args[0] == "--version" || args[0] == "-version" { // what every program answers to
+		args = append([]string{"version"}, args[1:]...)
+	}
 	cmd, ok := commands[args[0]]
 	if !ok {
 		config.NoteFriction(identity.Me(), "cli:unknown", "unknown-command", "") // not the word tried: it could be anything
-		fmt.Fprintln(s.Err, "error:", fmt.Errorf("unknown command %q: `aivoicebus help` lists the commands", args[0]))
+		fmt.Fprintln(s.Err, "error:", view.Sanitise(unknownCommand(args[0]).Error()))
 		return 1
 	}
 	s = withColour(args[0], colour, s)
@@ -266,20 +270,28 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 func parseFlags(fs *flag.FlagSet, args []string, s Streams) error {
 	// Under --json a flag error is the JSON error object Run prints, not the flag package's text.
 	asJSON := wantsJSON(args) && !slices.ContainsFunc(args, func(a string) bool { return a == "-h" || a == "-help" || a == "--help" })
-	fs.SetOutput(s.Err)
-	if asJSON {
-		fs.SetOutput(io.Discard)
-	}
-	switch err := fs.Parse(args); {
+	var printed bytes.Buffer // the flag package's words, held until it is known which to show
+	fs.SetOutput(&printed)
+	err := fs.Parse(args)
+	switch {
 	case err == nil:
 		return nil
 	case errors.Is(err, flag.ErrHelp):
+		_, _ = s.Err.Write(printed.Bytes())
 		return exitError{0}
+	}
+	hint := flagHint(fs, err)
+	switch {
+	case asJSON && hint != "":
+		return outbox.Usagef("%v. %s", err, hint)
 	case asJSON:
 		return outbox.Usagef("%v", err)
+	case hint != "": // in place of the whole flag list: an agent reads the first lines
+		fmt.Fprintf(s.Err, "%s\n%s\n", view.Sanitise(err.Error()), view.Sanitise(hint))
 	default:
-		return exitError{2}
+		_, _ = s.Err.Write(printed.Bytes())
 	}
+	return exitError{2}
 }
 
 // wantsHelp reports whether args ask for help (-h, -help, --help) as their first word, for the
