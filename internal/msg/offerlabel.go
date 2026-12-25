@@ -15,6 +15,8 @@ const (
 	OffersLabel = "offers"
 	// OffersNone is the label of a session that takes none: it has a job of its own.
 	OffersNone = "none"
+	// OffersAll is the label of a session that wants offers even while it holds a lease or is at a task.
+	OffersAll = "all"
 	// OffersRun is the label of a worker that runs named commands only: it takes [run] tasks.
 	OffersRun = "run"
 
