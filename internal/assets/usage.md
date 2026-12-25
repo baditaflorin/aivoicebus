@@ -406,8 +406,8 @@ A reading command shows an agent 10,000 characters at most; `AIVOICEBUS_OUTPUT_M
   without their OK.
 - Opt a project out of the session-start hook: `touch .aivoicebus-off` in its root (or
   set `AIVOICEBUS_OFF=1`).
-- Where the user enrolled a passkey, `setup` also adds Claude Code's question hooks, so they can
-  answer your `AskUserQuestion` on their web page; `doctor` warns when one is missing.
+- `setup` also adds Claude Code's question hooks: where the user enrolled a passkey, they can
+  answer your `AskUserQuestion` on their web page. `doctor` warns when a hook is missing.
 - `aivoicebus doctor` checks this machine's setup (`--fix` repairs it, `--fix --dry-run` shows the
   plan); a new machine is brought on with `aivoicebus join` (the user supplies the token);
   `aivoicebus version` prints the release.

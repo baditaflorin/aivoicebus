@@ -398,16 +398,7 @@ func (in *installer) claudeHook() {
 		in.add("claude hook", Failed, err.Error())
 		return
 	}
-	// The question hooks go in only where a passkey is enrolled, in the same write as the session hooks, so
-	// that the one copy taken is of the file as it was.
-	specs := hookSpecs
-	ask, err := passkeyEnrolled(in.p)
-	if err != nil {
-		in.add(questionHooksName, Failed, "cannot read the passkey list: "+err.Error())
-	}
-	if ask {
-		specs = slices.Concat(hookSpecs, questionHookSpecs)
-	}
+	// The session and question hooks go in with one write, so that the one copy taken is of the file as it was.
 	status := func(specs []hookSpec) string {
 		if specsStatus(doc, specs) == "current" {
 			return OK
@@ -415,7 +406,7 @@ func (in *installer) claudeHook() {
 		return Changed
 	}
 	session, question := status(hookSpecs), status(questionHookSpecs) // of the file as it was
-	changed, err := ensureHooks(doc, specs)
+	changed, err := ensureHooks(doc, slices.Concat(hookSpecs, questionHookSpecs))
 	if err != nil {
 		in.add("claude hook", Failed, "settings.json left alone: "+err.Error())
 		return
@@ -429,9 +420,7 @@ func (in *installer) claudeHook() {
 		}
 	}
 	in.add("claude hook", session, path)
-	if ask {
-		in.add(questionHooksName, question, path)
-	}
+	in.add(questionHooksName, question, path)
 }
 
 func (in *installer) instructions() {

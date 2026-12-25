@@ -100,9 +100,7 @@ func Doctor(o DoctorOptions) []Check {
 			add("claude hook", LevelFail, "the hooks are "+st+"; `aivoicebus doctor --fix` installs the current ones")
 		}
 	}
-	if c, ok := questionHookCheck(p, doc); ok {
-		cs = append(cs, c)
-	}
+	cs = append(cs, questionHookCheck(doc))
 
 	// Codex runs its hooks only once a person trusted them, and says nothing while it does not.
 	if c, ok := codexTrustCheck(o.Home); ok {

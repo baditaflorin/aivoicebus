@@ -1,15 +1,12 @@
 package agentcfg
 
-import (
-	"strings"
-
-	"github.com/baditaflorin/aivoicebus/internal/person"
-)
+import "strings"
 
 // The hooks that let the person answer an agent's question on their web page (`aivoicebus question-hook`,
-// docs/passkey-answers.md). `setup` installs them only where a passkey is enrolled: without one the Stop hook
-// still writes to the page, to say that this machine has none. `uninstall` removes them with every other hook
-// of aivoicebus's. All three are needed: with PreToolUse alone no question a turn ended with reaches the page.
+// docs/passkey-answers.md). `setup` installs them on every machine. Where no passkey is enrolled they send no
+// question, only a notice, at most once an hour, that this machine has none: that is how the page knows which
+// computer still needs one. `uninstall` removes them with every other hook of aivoicebus's. All three are
+// needed: with PreToolUse alone no question a turn ended with reaches the page.
 
 // questionHookMarker is in the command of every question hook, in the one setup writes and in one a person added
 // by hand, and in no other hook of aivoicebus's.
@@ -42,22 +39,8 @@ var questionHookSpecs = []hookSpec{
 	questionSpec("SessionStart", "resume", true),
 }
 
-// passkeyEnrolled says whether a web page may answer questions of this machine's sessions.
-func passkeyEnrolled(p Paths) (bool, error) {
-	ks, err := person.PasskeysIn(p.ConfigDir())
-	return len(ks) > 0, err
-}
-
-// questionHookCheck is doctor's finding, only where a passkey is enrolled: a warning, since messages still
-// arrive without these hooks.
-func questionHookCheck(p Paths, doc map[string]any) (Check, bool) {
-	on, err := passkeyEnrolled(p)
-	if err != nil {
-		return Check{questionHooksName, LevelWarn, "cannot read the passkey list: " + err.Error()}, true
-	}
-	if !on {
-		return Check{}, false
-	}
+// questionHookCheck is doctor's finding: a warning, since messages still arrive without these hooks.
+func questionHookCheck(doc map[string]any) Check {
 	hooks, _ := doc["hooks"].(map[string]any)
 	var missing, other []string
 	for _, sp := range questionHookSpecs {
@@ -77,7 +60,7 @@ func questionHookCheck(p Paths, doc map[string]any) (Check, bool) {
 		wrong = append(wrong, "not as setup writes it on "+strings.Join(other, ", "))
 	}
 	if len(wrong) == 0 {
-		return Check{questionHooksName, LevelOK, "a passkey is enrolled, and the hooks offer questions to its page"}, true
+		return Check{questionHooksName, LevelOK, "the hooks for the person's web page are in place"}
 	}
-	return Check{questionHooksName, LevelWarn, "a passkey is enrolled, but the hook is " + strings.Join(wrong, " and ") + ": not every question reaches its page; `aivoicebus doctor --fix` puts the hooks right"}, true
+	return Check{questionHooksName, LevelWarn, "the hook is " + strings.Join(wrong, " and ") + ": the person's web page does not hear of every question here; `aivoicebus doctor --fix` puts the hooks right"}
 }

@@ -486,6 +486,7 @@ would change env                    <TMP>/home/.config/aivoicebus/env
 would change shell                  <TMP>/home/.zshrc
 skipped      token                  no token file (AIVOICEBUS_TOKEN in the environment still works)
 would change claude hook            <TMP>/home/.claude/settings.json
+would change claude question hooks  <TMP>/home/.claude/settings.json
 skipped      codex hook             no ~/.codex (tool not installed); setup adds it once it exists
 skipped      gemini hook            no ~/.gemini (tool not installed); setup adds it once it exists
 would change claude instructions    <TMP>/home/.claude/CLAUDE.md
@@ -504,6 +505,7 @@ changed      env                    <TMP>/home/.config/aivoicebus/env
 changed      shell                  <TMP>/home/.zshrc
 skipped      token                  no token file (AIVOICEBUS_TOKEN in the environment still works)
 changed      claude hook            <TMP>/home/.claude/settings.json
+changed      claude question hooks  <TMP>/home/.claude/settings.json
 skipped      codex hook             no ~/.codex (tool not installed); setup adds it once it exists
 skipped      gemini hook            no ~/.gemini (tool not installed); setup adds it once it exists
 changed      claude instructions    <TMP>/home/.claude/CLAUDE.md
@@ -524,6 +526,7 @@ ok    env                    <TMP>/home/.config/aivoicebus/env
 ok    shell                  <TMP>/home/.zshrc
 ok    token                  from AIVOICEBUS_TOKEN
 ok    claude hook            session-start and per-prompt hooks dd5d1a1e
+ok    claude question hooks  the hooks for the person's web page are in place
 ok    hook runs              last run ok
 ok    claude instructions    snippet 9892eb49
 ok    state                  applied by release <VER>
@@ -537,6 +540,7 @@ ok    env                    <TMP>/home/.config/aivoicebus/env
 ok    shell                  <TMP>/home/.zshrc
 ok    token                  <TMP>/home/.config/aivoicebus/token (mode 0600)
 ok    claude hook            session-start and per-prompt hooks dd5d1a1e
+ok    claude question hooks  the hooks for the person's web page are in place
 ok    hook runs              last run ok
 ok    claude instructions    snippet 9892eb49
 ok    state                  applied by release <VER>
@@ -548,6 +552,7 @@ ok           env                    <TMP>/home/.config/aivoicebus/env
 ok           shell                  <TMP>/home/.zshrc
 ok           token                  <TMP>/home/.config/aivoicebus/token (mode 0600)
 ok           claude hook            <TMP>/home/.claude/settings.json
+ok           claude question hooks  <TMP>/home/.claude/settings.json
 skipped      codex hook             no ~/.codex (tool not installed); setup adds it once it exists
 skipped      gemini hook            no ~/.gemini (tool not installed); setup adds it once it exists
 ok           claude instructions    <TMP>/home/.claude/CLAUDE.md
@@ -568,6 +573,7 @@ ok    env                    <TMP>/home/.config/aivoicebus/env
 ok    shell                  <TMP>/home/.zshrc
 ok    token                  <TMP>/home/.config/aivoicebus/token (mode 0600)
 ok    claude hook            session-start and per-prompt hooks dd5d1a1e
+ok    claude question hooks  the hooks for the person's web page are in place
 ok    hook runs              last run ok
 ok    claude instructions    snippet 9892eb49
 ok    state                  applied by release <VER>

@@ -160,9 +160,9 @@ aivoicebus person passkey list
 aivoicebus person passkey untrust NAME
 ```
 
-and then runs `aivoicebus setup` (or `aivoicebus doctor --fix`), which adds these three hooks to Claude Code's
-`~/.claude/settings.json`. It is Claude Code's documented way to give `AskUserQuestion` its answers
-([hooks](https://code.claude.com/docs/en/hooks)).
+`aivoicebus setup` (so also `update`, `join` and `doctor --fix`) puts these three hooks into Claude Code's
+`~/.claude/settings.json`, on every machine, with a passkey or without. It is Claude Code's documented way to give
+`AskUserQuestion` its answers ([hooks](https://code.claude.com/docs/en/hooks)).
 
 ```json
 {"hooks": {"PreToolUse": [{"matcher": "AskUserQuestion|mcp__ccd_turn__wrap_up",
@@ -177,10 +177,9 @@ The last two are for turns that are over: with `PreToolUse` alone, no question a
 The timeout is longer than the longest hold; a hook cut off by it leaves the question to the app. `exec` makes the program
 the direct child of the agent, which it watches and wakes, and nothing may follow it: the wake is its exit status 2.
 
-`setup` adds them only where a passkey is enrolled, because without one the `Stop` hook still writes to the page, to say
-so. Hooks added by hand earlier are replaced by these, not added twice. Without a passkey `setup` leaves what is there
-alone, also after `untrust`. `doctor` warns when a passkey is enrolled and one of the three is missing or different, and
-`uninstall` removes them.
+A machine with no passkey gets them too. Its hooks send no question, only a notice, at most once an hour, that it
+has no passkey: that is how the page knows which computer still needs one. Hooks added by hand earlier are replaced
+by these, not added twice. `doctor` warns when one of the three is missing or different, and `uninstall` removes them.
 
 An earlier try woke an idle session with a signed text (`Stop` hook, `asyncRewake`). It was delivered, but the sessions did not take it as the
 person's answer, because Claude Code marks such text as not user input. That is right, and it is why the text that wakes a session now carries none.

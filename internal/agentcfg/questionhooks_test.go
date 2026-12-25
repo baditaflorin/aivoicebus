@@ -9,8 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/baditaflorin/aivoicebus/internal/person/persontest"
 )
 
 const questionCommand = `[ -x "$HOME/.local/bin/aivoicebus" ] || exit 0; exec "$HOME/.local/bin/aivoicebus" question-hook --tool claude`
@@ -22,13 +20,6 @@ const byHand = `{"hooks": {"PreToolUse": [{"matcher": "AskUserQuestion|mcp__ccd_
   "hooks": [{"type": "command", "command": "aivoicebus question-hook --tool claude", "timeout": 30000, "asyncRewake": true}]}],
  "SessionStart": [{"matcher": "resume",
   "hooks": [{"type": "command", "command": "aivoicebus question-hook --tool claude", "timeout": 30000, "asyncRewake": true}]}]}}`
-
-// enrol gives the home a passkey, as `person passkey trust` leaves it.
-func enrol(t *testing.T, home string) {
-	t.Helper()
-	t.Setenv("HOME", home)
-	persontest.New(t).EnrolPasskey(t, "phone")
-}
 
 // questionEntries is every question hook of an event, as its matcher and its fields.
 func questionEntries(doc map[string]any, event string) []map[string]any {
@@ -67,28 +58,10 @@ func wantQuestionHooks(t *testing.T, path string) {
 	}
 }
 
-func TestSetupAddsNoQuestionHookWithoutAPasskey(t *testing.T) {
-	home, path := claudeHome(t, personsSettings)
-	t.Setenv("HOME", home)
-	steps, err := Setup(Options{Home: home, URL: testURL})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := statusOf(steps, "claude question hooks"); got != "<absent>" {
-		t.Errorf("step %q", got)
-	}
-	if strings.Contains(read(t, path), "question-hook") {
-		t.Errorf("a question hook without a passkey: %s", read(t, path))
-	}
-	if got := levelOf(Doctor(DoctorOptions{Home: home}), "claude question hooks"); got != "<absent>" {
-		t.Errorf("doctor: %q", got)
-	}
-}
-
-func TestSetupAddsTheQuestionHooksWhereAPasskeyIsEnrolled(t *testing.T) {
+// No passkey is enrolled in any of these homes: the hooks go in on every machine.
+func TestSetupAddsTheQuestionHooks(t *testing.T) {
 	home, path := claudeHome(t, personsSettings)
 	before := jsonOf(t, path)
-	enrol(t, home)
 	if got := levelOf(Doctor(DoctorOptions{Home: home}), "claude question hooks"); got != LevelWarn {
 		t.Errorf("doctor before setup: %q", got)
 	}
@@ -108,7 +81,7 @@ func TestSetupAddsTheQuestionHooksWhereAPasskeyIsEnrolled(t *testing.T) {
 	}
 	wantQuestionHooks(t, path)
 	doc := jsonOf(t, path)
-	if c := commandsOf(doc, "SessionStart"); len(c) != 2 || !strings.Contains(c[0], "hook --tool claude || true") {
+	if c := commandsOf(doc, "SessionStart"); len(c) != 2 || !slices.Contains(c, HookCommand) {
 		t.Errorf("the session hook stays beside ours: %q", c)
 	}
 	if c := commandsOf(doc, "Stop"); len(c) != 2 || !strings.Contains(c[0], "fleet_guard") {
@@ -120,44 +93,30 @@ func TestSetupAddsTheQuestionHooksWhereAPasskeyIsEnrolled(t *testing.T) {
 	if got := levelOf(Doctor(DoctorOptions{Home: home}), "claude question hooks"); got != LevelOK {
 		t.Errorf("doctor after setup: %q", got)
 	}
-	// again: nothing to do
+	wantSettled(t, home, path)
+}
+
+// wantSettled: a second setup finds nothing to do. The session hook and the question hook share SessionStart,
+// and setup once took the second for an old form of the first.
+func wantSettled(t *testing.T, home, path string) {
+	t.Helper()
 	was := read(t, path)
-	steps, err = Setup(Options{Home: home, URL: testURL})
+	steps, err := Setup(Options{Home: home, URL: testURL})
 	if err != nil || statusOf(steps, "claude question hooks") != OK || statusOf(steps, "claude hook") != OK || read(t, path) != was {
 		t.Errorf("not idempotent: %v %v", steps, err)
+	}
+	if got := levelOf(Doctor(DoctorOptions{Home: home}), "claude hook"); got != LevelOK {
+		t.Errorf("doctor on the session hooks: %q", got)
 	}
 }
 
 func TestQuestionHooksAddedByHandAreNotDuplicated(t *testing.T) {
 	home, path := claudeHome(t, byHand)
-	enrol(t, home)
 	if _, err := Setup(Options{Home: home, URL: testURL}); err != nil {
 		t.Fatal(err)
 	}
 	wantQuestionHooks(t, path)
-}
-
-// The session hook and the question hook share SessionStart: setup once took the second for an old form of the
-// first and removed it.
-func TestSetupKeepsAHandAddedQuestionHookWithoutAPasskey(t *testing.T) {
-	home, path := claudeHome(t, byHand)
-	t.Setenv("HOME", home)
-	before := jsonOf(t, path)
-	if _, err := Setup(Options{Home: home, URL: testURL}); err != nil {
-		t.Fatal(err)
-	}
-	doc := jsonOf(t, path)
-	for _, event := range []string{"PreToolUse", "Stop", "SessionStart"} {
-		if got, want := questionEntries(doc, event), questionEntries(before, event); !reflect.DeepEqual(got, want) {
-			t.Errorf("%s: %v, want it as it was: %v", event, got, want)
-		}
-	}
-	if c := commandsOf(doc, "SessionStart"); !slices.Contains(c, HookCommand) {
-		t.Errorf("the session hook is added beside it: %q", c)
-	}
-	if got := levelOf(Doctor(DoctorOptions{Home: home}), "claude hook"); got != LevelOK {
-		t.Errorf("doctor: the session hooks are current: %q", got)
-	}
+	wantSettled(t, home, path)
 }
 
 // The state of a Mac that had only the first hook, and one under a matcher that never fires.
@@ -165,7 +124,6 @@ func TestDoctorNamesTheQuestionHookThatIsMissing(t *testing.T) {
 	home, path := claudeHome(t, `{"hooks": {
   "PreToolUse": [{"matcher": "AskUserQuestion|mcp__ccd_turn__wrap_up", "hooks": [{"type": "command", "command": "[ -x \"$HOME/.local/bin/aivoicebus\" ] || exit 0; exec \"$HOME/.local/bin/aivoicebus\" question-hook --tool claude", "timeout": 30000}]}],
   "SessionStart": [{"matcher": "startup", "hooks": [{"type": "command", "command": "[ -x \"$HOME/.local/bin/aivoicebus\" ] || exit 0; exec \"$HOME/.local/bin/aivoicebus\" question-hook --tool claude", "timeout": 30000, "asyncRewake": true}]}]}}`)
-	enrol(t, home)
 	var found string
 	for _, c := range Doctor(DoctorOptions{Home: home}) {
 		if c.Name == "claude question hooks" {
@@ -186,7 +144,6 @@ func TestUninstallRemovesTheQuestionHooks(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			home, path := claudeHome(t, settings)
 			if name == "added by setup" {
-				enrol(t, home)
 				if _, err := Setup(Options{Home: home, URL: testURL}); err != nil {
 					t.Fatal(err)
 				}
