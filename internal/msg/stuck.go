@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
-	"time"
 )
 
 // stuck: an agent says it is blocked instead of going silent. The thread's other side gets it as
@@ -19,11 +18,6 @@ const (
 	NeedPerson = "person"
 	NeedPeer   = "peer"
 )
-
-// StuckSenderQuiet is how long the session that raised a stuck notice may not be heard from (no read, send
-// or wait) before the person's copy is no longer handed out: nobody is there to take the help. Long, because a
-// stuck session often waits, idle, for exactly that person; the notice is back if it is heard from again.
-const StuckSenderQuiet = 24 * time.Hour
 
 // StuckSummaryRunes is the most of a stuck reason a phone notification carries.
 const StuckSummaryRunes = 80

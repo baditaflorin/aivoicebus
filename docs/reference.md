@@ -1158,12 +1158,11 @@ The person's copy goes away by itself, so finished work leaves no notice behind:
 
 - the agent that sent it answers (`reply --kind answer`) or ends (`reply --end`) the thread it was stuck in (`--re`);
 - what it was stuck on (`--re`) is done or withdrawn after it said so: a task that was ended (by anyone who may
-  close it), given a final state, taken back or settled by the person, or a message that was retracted;
-- the agent is no longer there: the node has not heard from it (no read, send or wait) for 24 hours. The notice is
-  back if it is heard from again. There is no signal that a session ended, so this is judged from silence.
+  close it), given a final state, taken back or settled by the person, or a message that was retracted.
 
-Progress, a plain reply, another `stuck`, a withdrawn answer and someone else's answer do not clear it; a notice sent
-without `--re` names no thread and goes only with its agent; nothing that must be answered ever goes this way. The nodes
+Silence does not clear it: an agent that waits for the person says nothing, and the bus has no signal that a session
+ended. Nor do progress, a plain reply, another `stuck`, a withdrawn answer or someone else's answer; a notice sent
+without `--re` names no thread and stays; nothing that must be answered ever goes this way. The nodes
 judge it when mail is read and write nothing, `--all` and `thread ID` still show it, and a node of an older release goes
 on delivering it.
 
@@ -1899,7 +1898,7 @@ aivoicebus needs (air) 3 wait for the person: 1 approval, 1 question, 1 task; th
 An item leaves the list when it is **settled the way the existing commands settle it**, never by a rule of its own: the person
 answered it (`answer`, which acks it), approved or denied it (`approve` and `deny` ack the request for the person too, from 0.19.0:
 before, the request stayed listed by `answer`, `status` and the hooks until something else acked it), claimed it, settled it with
-`done`, its sender withdrew it (`retract`), a stuck agent answered or ended the thread it was stuck in, its task was done or it was not heard from for 24 hours, a task nobody took was taken, done or withdrawn, it passed its lifetime, a fleet-update task
+`done`, its sender withdrew it (`retract`), a stuck agent answered or ended the thread it was stuck in, its task was done or withdrawn, a task nobody took was taken, done or withdrawn, it passed its lifetime, a fleet-update task
 is for a release this machine already runs, its `--done-when` is met here, or a later message replaced it. The list is what a node
 hands the person when asked without making them a session (`inbox?peek=1`, never an acknowledgement, so looking changes nothing and
 the person never shows on the roster): the nodes apply their own settled rules, `needs` adds none. A message read by an agent on this

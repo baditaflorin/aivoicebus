@@ -48,20 +48,14 @@ func TestAnEndThatAnswersAnotherTaskOfTheThreadLeavesTheNotice(t *testing.T) {
 	}
 }
 
-func TestAStuckNoticeGoesWithAnAgentNotHeardFromAndComesBack(t *testing.T) {
+// An agent that waits for its person is silent by nature: silence says nothing about whether the person
+// still has something to do.
+func TestSilenceDoesNotClearAStuckNoticeThatWaitsForThePerson(t *testing.T) {
 	b := newStuckBoard(t)
-	bare := b.send(msg.Message{From: stuckAgent, To: stuckPerson, Body: msg.StuckPrefix + "the build host is down"})
-	b.now = b.now.Add(msg.StuckSenderQuiet - time.Minute)
+	bare := b.send(msg.Message{From: stuckAgent, To: stuckPerson, Body: msg.StuckPrefix + "waiting for a yes on the deploy"})
+	b.now = b.now.Add(72 * time.Hour)
 	if !b.waits(bare.ID) || !b.waits(b.notice.ID) {
-		t.Fatal("an agent that waits for its person is quiet for a while: the notice stays")
-	}
-	b.now = b.now.Add(2 * time.Minute)
-	if b.waits(bare.ID) || b.waits(b.notice.ID) {
-		t.Error("nobody has heard from the agent for a day: nobody is there to help")
-	}
-	b.s.Inbox(stuckAgent, false) // it reads again
-	if !b.waits(bare.ID) {
-		t.Error("the agent is back and nothing says it moved on")
+		t.Error("nothing was done, answered or withdrawn: the person must still see it")
 	}
 }
 

@@ -3,22 +3,18 @@ package store
 import "github.com/baditaflorin/aivoicebus/internal/msg"
 
 // A stuck notice tells a machine's person that an agent is blocked. It is old news once that agent answers
-// or ends the conversation it said it was blocked in, once what it was blocked on is done or withdrawn, or
-// once the agent is no longer there; nobody else would clear it but the person (`done`) or its lifetime.
+// or ends the conversation it said it was blocked in, or once what it was blocked on is done or withdrawn;
+// nobody else would clear it but the person (`done`) or its lifetime. Silence clears nothing: an agent that
+// waits for its person is silent by nature.
 // Like a question somebody answered, this is judged when mail is read, so it does not matter in which order
 // replication brings the messages, and nothing is written.
 
 // movedOnLocked reports whether m is such a stuck notice to a person. Progress and another stuck do not say
 // the agent moved on, a withdrawn answer says nothing, and what must be answered (msg.Settleable) never goes
-// this way. A notice that names no conversation (stuck without --re) goes only with its agent.
+// this way. A notice that names no conversation (stuck without --re) is not cleared here.
 func (s *Store) movedOnLocked(m msg.Message) bool {
 	if !msg.IsHuman(m.To) || !msg.Settleable(m) || !msg.IsStuck(m.Body) {
 		return false
-	}
-	now := s.now().UTC()
-	// An agent not known at all is shown: only one that was heard from and then went quiet is gone.
-	if e, known := s.entryLocked(m.From, now); known && !e.Listening && now.Sub(e.Seen) >= msg.StuckSenderQuiet {
-		return true
 	}
 	id, thread, ok := msg.StuckOn(m.Body)
 	if !ok {

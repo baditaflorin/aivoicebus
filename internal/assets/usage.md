@@ -209,7 +209,7 @@ A reading command shows an agent 10,000 characters at most; `AIVOICEBUS_OUTPUT_M
 ("already done or not needed") settles a message for every session on the machine; never run it yourself.
 - The `[stuck]` notice the person got goes away once you `reply --re <id> --kind answer` or `--end` in the thread
   you were stuck on (`stuck --re <id>`): do that when you finish. Progress, a plain reply and another `stuck` leave it.
-  It also goes when that task is done or withdrawn, or you are silent for 24h.
+  It also goes when that task is done or withdrawn; your silence does not clear it.
 - A handshake both sides see: `aivoicebus state <id>` shows a conversation's state (offered ->
   taken -> ready -> doing -> done, or stuck, declined); the one who took it moves it with `aivoicebus
   state <id> ready "note"`, and a move the rules refuse sends nothing and says why. Wait for one with
