@@ -216,7 +216,7 @@ func (a *ackSet) send(budget time.Duration) {
 	}
 	noteTold(a.me, a.told) // only now that the output naming them was handed over
 	toldNodes(a.down)
-	notifyNew(a.told)      // and to the person, who may be in no session at all (notify.go)
+	notifyNew(a.told) // and to the person, who may be in no session at all (notify.go)
 	settled := make(chan struct{})
 	a.c.Timeout = budget
 	go func() { defer close(settled); a.settleMet() }()
