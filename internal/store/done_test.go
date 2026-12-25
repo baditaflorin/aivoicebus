@@ -53,7 +53,7 @@ func TestAnEndThatAnswersAnotherTaskOfTheThreadLeavesTheNotice(t *testing.T) {
 func TestSilenceDoesNotClearAStuckNoticeThatWaitsForThePerson(t *testing.T) {
 	b := newStuckBoard(t)
 	bare := b.send(msg.Message{From: stuckAgent, To: stuckPerson, Body: msg.StuckPrefix + "waiting for a yes on the deploy"})
-	b.now = b.now.Add(72 * time.Hour)
+	b.now = b.now.Add(48 * time.Hour) // past any silence rule, short of the 3 days a message to a person lives
 	if !b.waits(bare.ID) || !b.waits(b.notice.ID) {
 		t.Error("nothing was done, answered or withdrawn: the person must still see it")
 	}
