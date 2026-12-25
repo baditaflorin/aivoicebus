@@ -57,7 +57,7 @@ func whichPasskeys(name string, s Streams) ([]person.Passkey, error) {
 	case err != nil:
 		return nil, err
 	case len(ks) == 0:
-		return nil, errors.New("no passkey is enrolled on this machine yet: enrol it here first, with the command the Hub page shows under \"Add a computer\"")
+		return nil, errors.New("no passkey is enrolled on this machine yet: enrol it here first, with `aivoicebus person passkey trust` as the Hub page shows it under \"Add a computer\"")
 	}
 	if name != "" {
 		for _, k := range ks {
