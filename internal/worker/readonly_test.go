@@ -35,7 +35,7 @@ func TestReadOnlyEnvDropsKeys(t *testing.T) {
 func TestCheckReadDir(t *testing.T) {
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
-	for _, d := range []string{"code/app", ".ssh/sub", ".config/aivoicebus"} {
+	for _, d := range []string{"code/app", ".ssh/sub", ".config/aivoicebus", ".codex"} {
 		if err := os.MkdirAll(filepath.Join(home, d), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -61,6 +61,7 @@ func TestCheckReadDir(t *testing.T) {
 		"a folder holding secrets": filepath.Join(home, ".config"),
 		"a link to secrets":        link,
 		"a file":                   file,
+		"an agent's own folder":    filepath.Join(home, ".codex"),
 		"nothing":                  filepath.Join(home, "nothing"),
 	} {
 		if got, err := CheckReadDir(dir, home); err == nil {

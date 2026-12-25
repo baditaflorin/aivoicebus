@@ -1258,7 +1258,10 @@ whether that commit is pushed (a receiver cannot see what is not); the uncommitt
 agent this session is working on that (a file, a branch, `deploy:prod`, any name) until then;
 another session's `lease take` of the same key is refused with who holds it and why, and the
 session-start radar lists leases held by others (those whose key names this repository first).
-`lease list` shows them all, `lease release KEY...` ends one or several, taking it again extends it. A lease is a
+`lease list` shows them all, `lease release KEY...` ends one or several, taking it again extends it.
+The obvious other ways to say it work too (`acquire` and `lock` take, `unlock` and `free` release, `take KEY 2h`
+and `take KEY --for 2h` mean `--ttl 2h`); any other wrong word or flag is answered with the closest right one,
+as for every command. A lease is a
 message of `--kind lease` addressed to its own holder, so it reaches no inbox. It is advisory: it tells,
 it does not stop anyone. Nodes of 0.6.0 or later (feature `leases`) hold them.
 

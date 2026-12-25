@@ -22,7 +22,7 @@ import (
 // `lease run KEY -- CMD`. A lease tells the other agents this session is working on something (a file, a branch, a deploy)
 // until a time.
 func leaseCmd(args []string, s Streams) error {
-	usage := outbox.Usagef("usage: lease take KEY [--ttl 30m] [--note TEXT]   |   lease wait KEY [--for 4h] [--ttl 30m] [--note TEXT]   |   lease release KEY   |   lease list [--json] [GLOB...]   |   lease run KEY [--wait] [--ttl 30m] [--note TEXT] [--override-hold WHY] -- CMD [ARGS...]   (KEY: e.g. hub:server.go, repo/branch, deploy:prod; GLOB: * any run, ? one character, e.g. 'load:prod/*')")
+	usage := outbox.Usagef("usage: lease take KEY [--ttl 30m] [--note TEXT]   |   lease wait KEY [--for 4h] [--ttl 30m] [--note TEXT]   |   lease release KEY...   |   lease list [--json] [GLOB...]   |   lease run KEY [--wait] [--ttl 30m] [--note TEXT] [--override-hold WHY] -- CMD [ARGS...]   (KEY: e.g. hub:server.go, repo/branch, deploy:prod; GLOB: * any run, ? one character, e.g. 'load:prod/*')")
 	if len(args) == 0 {
 		return usage
 	}

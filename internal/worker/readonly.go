@@ -64,7 +64,11 @@ func CheckReadDir(dir, home string) (string, error) {
 	if within(realPath(home), real) {
 		return "", fmt.Errorf("--read-dir %s holds your whole home directory: name the project folders it should answer from", dir)
 	}
-	for _, s := range SecretPaths(home) {
+	private := SecretPaths(home)
+	for _, d := range []string{".claude", ".codex", ".gemini", ".grok"} { // the agents' own sign-ins and transcripts
+		private = append(private, filepath.Join(home, d))
+	}
+	for _, s := range private {
 		if s = realPath(s); within(s, real) || within(real, s) {
 			return "", fmt.Errorf("--read-dir %s holds, or lies in, a place where secrets live (%s): name a narrower folder", dir, s)
 		}
