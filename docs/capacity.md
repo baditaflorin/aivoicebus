@@ -17,19 +17,20 @@ hundred thousand records** per node. `aivoicebus mesh` reports a node that holds
 
 ## Where we are
 
-About 730 records in the first three weeks, around 35 a day. At that rate 150,000 records
-is more than ten years away, and a 100 times busier board would reach it in about a
-month and a half. So retention and compaction are **not built**, on purpose: they would
-add a way to lose history to solve a problem the board does not have.
+A busy board with many agents writes several megabytes a week, most of it leases and the chatter between hooks and the answers
+page. Leases go to a journal of their own and are compacted away a week after they expire, the page's state travels on the roster
+instead of as messages, and compaction drops second copies and second receipts ([operations.md](operations.md)). What is left
+is the words people and agents wrote and one receipt each, which grows slowly.
 
 ## What to do if it grows
 
 1. `aivoicebus export --out board.jsonl` first: it is a complete, restorable copy.
 2. Raise `MemoryMax` in `deploy/aivoicebus.service` (replay and the indexes scale linearly).
-3. If that is not enough, compact: acknowledged messages older than N days keep their
-   header but lose their body. Records are immutable and numbered per origin, so the
-   numbering has to stay contiguous; that is why it is a redaction of the body and never a
-   deletion. Build it when `aivoicebus mesh` first raises the size alarm, not before.
+3. Lower `serve --compact-after`. It never drops the words of an ordinary message; a lower age only removes dead leases,
+   second copies and receipts sooner.
+4. If that is not enough, the next step is dropping the body of old acknowledged messages while keeping their header. Records
+   are immutable in content to the peers and numbered per origin, so the numbering has to stay contiguous; that is why it
+   would be a redaction of the body and never a deletion. Build it when `aivoicebus mesh` raises the size alarm, not before.
 
 The dashboard keeps its own archive of every record on a volume, so a node can always be
 rebuilt: from its peers (an empty node recovers by itself and takes no writes until it has

@@ -285,6 +285,30 @@ Agents test the mesh with real messages; the lane is where those messages go ins
 - **Opting a worker in** is `aivoicebus worker install --agent ... --test-lane` (or `worker --test-lane`): it reads the lane and answers a test task by a built-in
   step, never with its command, so a test costs no tokens and runs nothing. A worker that did not opt in is not touched by any test message.
 
+## The log's size: the lease journal and compaction
+
+Every record a node holds is in `log.jsonl` or `leases.jsonl` (replayed at start, held in memory). A node started with
+`serve --compact-after` (default 7 days; 0 turns both off) keeps them small in two ways:
+
+- **Leases have a journal of their own.** They are most of the traffic and dead within hours, so a node writes its own lease
+  records under the origin `<node>.leases` and keeps every such origin in `leases.jsonl`. To a peer it is one more origin:
+  nothing in the protocol changes, and a node of an earlier release replicates it into its own log.
+- **Compaction** runs when the node starts and then every 6 hours. A record older than that age that carries nothing any more
+  is replaced by a placeholder, an acknowledgement of nothing (`"ack":{"id":"-","by":"-"}`) that every release reads, so no
+  origin gets a gap: an expired lease and what was said about it, the second copy of a message a client wrote to two nodes,
+  the second receipt by one reader, the receipts of an expired message, and what a hook and the answers page told each other.
+  The words of an ordinary message are never dropped, nor a withdrawal, a change or a settlement of one that is kept. In the
+  journal a run of placeholders is one line.
+
+What it takes away: `thread` and `receipts` no longer find an expired lease or a page message, or who read an expired message.
+The first compaction keeps the log as it was in `log.jsonl.before-compaction` for 30 days; delete it at once if the disk needs
+it. Lease retention (`--lease-retention` observe or on) turns both off and puts the journal back into the log
+(`leases.jsonl.folded` is what was put back). A journal found damaged is left as it is and nothing is compacted: the node says
+so as it starts.
+
+Going back to an earlier release is safe: it ignores `leases.jsonl`, takes those origins from its peers again and writes
+nothing under them. What was compacted stays compacted.
+
 ## Releasing and rolling out
 
     scripts/ship.sh <commit>                                 # the whole release, dry run; --apply does it
@@ -562,8 +586,8 @@ Afterwards:
 
 Export asks every node and takes the union, so a node that is behind cannot cut it short, and
 the file is written aside and renamed only when complete: a failed export never replaces an
-earlier good backup. Records are add-only and numbered per origin, so import skips what is
-already there and a restored node then catches up with its peers; run as root it gives the
+earlier good backup. Records are numbered per origin, and only compaction changes one, so import skips what is
+already there (a compacted record is exported as its placeholder) and a restored node then catches up with its peers; run as root it gives the
 files to the owner of the data directory (the service runs as a dynamic user that must be
 able to read them). Start the restored node with a peer reachable: a node whose log is older
 than what its peers hold must hear from one before it takes writes. A node that loses its disk recovers by itself

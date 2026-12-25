@@ -24,7 +24,7 @@ func matchOwner(dir string) {
 	if !ok {
 		return
 	}
-	for _, name := range []string{"log.jsonl", "log.jsonl.torn", "presence.json"} {
+	for _, name := range []string{"log.jsonl", "log.jsonl.torn", "log.jsonl.before-compaction", "leases.jsonl", "leases.jsonl.torn", "presence.json"} {
 		_ = os.Chown(filepath.Join(dir, name), int(st.Uid), int(st.Gid))
 	}
 }

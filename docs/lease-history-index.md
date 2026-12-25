@@ -31,6 +31,9 @@ view. Exact message lookup, threads, receipt/retraction state, raw replication
 and exports retain the full historical data regardless of age. An ordinary
 message from the same identity also preserves its ordinary presence semantics.
 
+Retention observe or on turns [compaction](operations.md#the-logs-size-the-lease-journal-and-compaction) and the lease
+journal off, and puts an existing journal back into `log.jsonl` before indexing it.
+
 ## Integrity and resource behavior
 
 `log.jsonl` remains authoritative. The private derived `lease-history.db` is

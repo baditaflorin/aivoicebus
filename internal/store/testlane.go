@@ -39,6 +39,9 @@ func (s *Store) hiddenTestLocked(m msg.Message, lane bool, labels msg.Labels) bo
 // bodies are gone from disk too. It does nothing when there is nothing to do, and at most once a
 // minute (and the rewrite once in five) when there is.
 func (s *Store) sweepLocked(now time.Time) {
+	if s.compactAge > 0 && s.history == nil && now.Sub(s.lastCompact) >= compactEvery {
+		s.compactLocked(now)
+	}
 	if len(s.tests) == 0 && len(s.purgedRefs) == 0 {
 		return
 	}

@@ -112,7 +112,7 @@ const (
 	Waking = "waking" // the session was woken and is to ask its question again
 )
 
-const wireStart = "[person answer v1 "
+const wireStart = msg.PageWirePrefix
 
 // Wire is v as a message body.
 func Wire(kind string, v any) (string, error) {

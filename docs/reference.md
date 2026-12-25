@@ -3283,7 +3283,8 @@ no election, and losing nodes only delays delivery.
   where a client falls back to probing). `aivoicebus mesh` and `doctor` show them.
 - `/v1/unsigned?days=N` (1 to 30, default 7; feature `unsigned-report`) counts, per sender, the
   messages a node holds from the last N days that carry no signature or one that does not verify:
-  what `serve --require-signed` refuses. A node keeps every message it took in (an expired one too),
+  what `serve --require-signed` refuses. A node keeps every ordinary message it took in (an expired one too;
+  [compaction](operations.md#the-logs-size-the-lease-journal-and-compaction) drops dead leases and page messages after a week),
   so each answers for the mesh's traffic, and the answer survives a restart. `aivoicebus mesh
   --signed-check [--days 7] [--json]` asks every node and says READY (exit 0) only when none holds
   such a message and every node answered; otherwise NOT READY (exit 1), naming each sender, how many,

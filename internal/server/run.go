@@ -34,6 +34,7 @@ type Options struct {
 	ReleaseDir      string                      // serve this release directory at /v1/release/ (optional)
 	RequireSigned   bool                        // refuse messages without a valid signature
 	LeaseRetention  store.LeaseRetentionOptions // off unless explicitly configured
+	CompactAfter    time.Duration               // store.WithCompaction; 0 compacts nothing
 	Out             io.Writer                   // progress lines; nil discards them
 }
 
@@ -57,7 +58,7 @@ func Run(o Options) (runErr error) {
 	if observer != "" && tokens.Has(observer) {
 		return errors.New("the observer token must differ from every token of the token file: make a new one with `deploy/install.sh --gen-observer-token` (from the root of an aivoicebus checkout), then try again")
 	}
-	st, err := store.Open(o.DataDir, o.Node, store.WithLog(out), store.WithLeaseRetention(o.LeaseRetention))
+	st, err := store.Open(o.DataDir, o.Node, store.WithLog(out), store.WithLeaseRetention(o.LeaseRetention), store.WithCompaction(o.CompactAfter))
 	if err != nil {
 		return err
 	}
