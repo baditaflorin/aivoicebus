@@ -66,7 +66,7 @@ cd "$T" # a non-git directory: the labels in the transcript must not depend on w
 norm() {
   sed -E -e "s#$BIN#<BIN>#g" -e "s#$T#<TMP>#g" -e 's/127\.0\.0\.1:[0-9]+/127.0.0.1:<PORT>/g' \
     -e 's/[0-9a-f]{10}/<ID>/g' \
-    -e 's/^<ID>  ([^ ]+)  (now|[0-9]+[mhd] ago)  -> /<ID>  \1  <AGE>  -> /' \
+    -e 's/^(- )?<ID>  ([^ ]+)  (now|[0-9]+[mhd] ago)  -> /\1<ID>  \2  <AGE>  -> /' \
     -e 's/[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}/<TIME>/g' \
     -e 's/ at [0-9]{2}:[0-9]{2} UTC/ at <TIME> UTC/g' \
     -e 's/(^|[^0-9:<])[0-9]{2}:[0-9]{2}(:[0-9]{2})?([^0-9]|$)/\1<TIME>\3/g' \
@@ -129,6 +129,7 @@ as other/agent
 step send --to imac "to the whole host"
 as imac/claude
 step inbox
+step news --repo
 step ack "$ID"
 step who | sed -E 's/ +/ /g'
 

@@ -71,6 +71,27 @@ aivoicebus person untrust NAME              # a lost or replaced Mac
 Compare the fingerprint on both screens, and carry the key by hand: a key that came over the bus proves nothing. A
 machine with no Touch ID (a Mac mini, a server) can read marks once it has enrolled the keys, but cannot sign.
 
+## Standing rules
+
+A rule shown to every new session is a permanent way into its context, so only the fingerprint mark makes one:
+
+```sh
+aivoicebus say --rule restarts --to all --ttl 14d "long jobs must be safe to restart"
+aivoicebus say --rule waiver --to @repo=NAME --ttl 3d "merge without the slow check"
+aivoicebus say --rule waiver --to @repo=NAME --off          # end it
+```
+
+The signed text opens with `[standing-rule NAME until TIME]`, so the Mac's dialog says that a rule is being signed,
+and the name, the end (at most 30 days) and the scope (the message's target) are under the signature. A newer rule of
+the same name and scope replaces an older one. A session start, after a compaction too, names up to four rules that
+apply (`news` and `news --repo` list more), once a machine has enrolled the key: a machine that has not shows none. The
+same words without a valid fingerprint mark (a peer's, or signed by a passkey on the web page, whose dialog does not
+show the text) are an ordinary message and replace nothing. Nodes of this release or later hand a rule to a session
+that has already read it.
+
+One limit: like any message, a rule can be withdrawn (`retract`) by a session on the Mac that sent it. That can take
+a rule away, never add or change one.
+
 ## What it does not do
 
 - It does not protect a machine on which someone already runs code as you from enrolling their own key on that machine

@@ -8,6 +8,7 @@ import (
 	"io"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/baditaflorin/aivoicebus/internal/client"
 	"github.com/baditaflorin/aivoicebus/internal/config"
@@ -328,6 +329,37 @@ func personTest(args []string, s Streams) error {
 	return nil
 }
 
+// ruleText is the longest a standing rule may be: every new session reads it.
+const ruleText = 500
+
+// ruleBody checks what say --rule was given and returns the signed text of the rule (msg.RuleBody);
+// an --off without --ttl lives as long as any rule it can be ending (msg.MaxTTL).
+func ruleBody(name, text string, to, ttl *string, off, other bool) (string, error) {
+	scope := strings.ToLower(strings.TrimSpace(*to))
+	switch {
+	case !msg.ValidWantKey(name):
+		return "", outbox.Usagef("--rule NAME is letters, digits and . _ : @ - only, at most 64 characters")
+	case !msg.RuleScope(scope):
+		return "", outbox.Usagef("a standing rule goes to --to all or --to @repo=NAME, the sessions it applies to")
+	case other:
+		return "", outbox.Usagef("--rule does not combine with --re, --thread, --kind, --prio or --private: run it again without them")
+	case off:
+		if *ttl == "" {
+			*ttl = "30d"
+		}
+		return msg.RuleBody(name, text, time.Time{}, true), nil
+	case strings.TrimSpace(text) == "":
+		return "", outbox.Usagef(`say --rule NAME --to all --ttl 14d "the rule"`)
+	case utf8.RuneCountInString(text) > ruleText:
+		return "", outbox.Usagef("a standing rule is read by every new session: at most %d characters", ruleText)
+	}
+	d, err := msg.ParseTTL(*ttl)
+	if err != nil {
+		return "", outbox.Usagef("a standing rule ends: give --ttl (e.g. 14d, at most 30d): %v", err)
+	}
+	return msg.RuleBody(name, text, time.Now().Add(d), false), nil
+}
+
 // sayCmd is `aivoicebus say`: a message from the person, with their fingerprint's mark on it.
 func sayCmd(args []string, s Streams) error {
 	fs := newFlagSet("say")
@@ -341,6 +373,8 @@ func sayCmd(args []string, s Streams) error {
 	force := fs.Bool("force", false, "send despite the guardrails")
 	private := fs.Bool("private", false, "seal the text to the recipient machine's key (one machine or session)")
 	dry := fs.Bool("dry-run", false, "check the message and say who it would reach, without asking for your finger or sending")
+	rule := fs.String("rule", "", "make it a standing rule of this name, shown to every new session it applies to: with --to all or --to @repo=NAME and --ttl (at most 30d); the same name and --to replaces it")
+	off := fs.Bool("off", false, "with --rule: end that rule")
 	if err := parseFlags(fs, args, s); err != nil {
 		return err
 	}
@@ -349,9 +383,17 @@ func sayCmd(args []string, s Streams) error {
 		return err
 	}
 	body := strings.Join(words, " ")
-	if body == "" || body == "-" {
+	if body == "-" || body == "" && !*off {
 		b, _ := io.ReadAll(s.In)
 		body = strings.TrimSpace(string(b))
+	}
+	switch {
+	case *off && *rule == "":
+		return outbox.Usagef("--off goes with --rule NAME")
+	case *rule != "":
+		if body, err = ruleBody(*rule, body, to, ttl, *off, *private || *re != "" || *thread != "" || *kind != "" || *prio != ""); err != nil {
+			return err
+		}
 	}
 	var (
 		sg   person.Signer
@@ -370,8 +412,9 @@ func sayCmd(args []string, s Streams) error {
 	if err := ownerTarget(c, to, kind, &body, *prio, false, s); err != nil {
 		return err
 	}
+	// A rule is for sessions that do not exist yet, so the checks for a target nobody reads are not for it.
 	plan, err := outbox.Prepare(c, outbox.Request{To: *to, Body: body, Re: *re, Thread: *thread, Prio: *prio, TTL: *ttl, Kind: *kind,
-		Queue: *queue, Force: *force, Authored: true, ReadWithin: outbox.ReadWithin}, s.Err)
+		Queue: *queue || *rule != "", Force: *force, Authored: *rule == "", ReadWithin: outbox.ReadWithin}, s.Err)
 	if err != nil {
 		return err
 	}

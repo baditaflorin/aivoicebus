@@ -310,6 +310,9 @@ func run(args []string, stdin io.Reader, out io.Writer, timeout time.Duration, n
 	inboxStart := time.Now()
 	var inboxErr error
 	var inboxTook time.Duration
+	// The person's standing rules and what was left in this repository speak after the radar (memory.go).
+	mem, ruled := startMemory(me, labels, timeout), []msg.Message(nil)
+	defer func() { mem.print(out, me, labels, ruled, timeout, inboxErr != nil, inboxTook) }()
 	defer func() { rad.print(out, me, labels, timeout, inboxErr != nil, inboxTook) }()
 	note.ask(c)
 	ms, err := c.Inbox(me, false)
@@ -328,6 +331,10 @@ func run(args []string, stdin io.Reader, out io.Writer, timeout time.Duration, n
 		fmt.Fprintln(out, notice)
 	}
 	acks := &ackSet{c: c, me: me, auto: auto, met: metNow}
+	ms, ruled = splitRules(ms) // told as rules (memory.go), not as mail
+	for _, m := range ruled {
+		acks.add(m.ID, msg.ViaHook, min(utf8.RuneCountInString(m.Body), ruleRunes))
+	}
 	// What waits for the person on this machine: one line, every session start, since nothing else
 	// tells them (see person.go). It keeps clear of the deadline, which would cost all the output.
 	ps := personWaiting(c, me, min(personPeekBudget, timeout-time.Since(start)-personPeekHeadroom), quietNow(), nil)

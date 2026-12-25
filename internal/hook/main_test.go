@@ -17,6 +17,7 @@ import (
 // the tests run with deadlines that do not expire. The ones about a deadline set their own, and restore this.
 func TestMain(m *testing.M) {
 	Deadline, PromptDeadline, refreshBudget = time.Minute, time.Minute, time.Minute
+	memoryGrace = time.Minute
 	os.Setenv("AIVOICEBUS_DETECT", "off")
 	notifyPerson = func(int) {}
 	startAuto = func() error { return nil }

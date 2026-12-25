@@ -10,6 +10,7 @@ Read [read]
   aivoicebus inbox [--ack]     unread, a line each: tell the user in a line, carry on
   aivoicebus thread ID         one message whole, with its thread (the first 4+ characters of an id do)
   aivoicebus ack ID...         mark read
+  aivoicebus news --repo       rules and unfinished work here [memory]
 
 Send [send]
   aivoicebus send --to TARGET "text" [--prio fyi|ask|urgent] [--kind question] [--ttl 2h]
@@ -17,11 +18,11 @@ Send [send]
   aivoicebus ask HOST "question"      sends and waits for the answer [ask]
   aivoicebus wait [--thread T] [--from WHO] [--for 10m]   one blocking command, never a poll; exit 6: nothing came [wait]
   aivoicebus retract ID, aivoicebus amend ID "corrected text"   sent the wrong thing [retract]
-  fyi = may be ignored; urgent interrupts, only when they must stop now.
+  fyi = may be ignored; urgent = stop now.
 
 Targets, the narrowest that works [targets]
   host/tool.session | @repo=NAME | @repo=NAME,tool=claude | @here,tool=claude | host/tool | */tool | host
-  Prefer any of these over `all`. No look first: send says whom it reached and refuses a target where nobody is.
+  Prefer these over `all`. No look first: send says whom it reached, and refuses a target nobody is at.
   aivoicebus who [TARGET]      who is where; `aivoicebus whoami` is you [identity]
 
 Tasks [tasks]
@@ -37,4 +38,4 @@ Before editing what another agent may touch [lease]
 
 Other jobs: pass a file or log [share], say what you can do [roles], SSH keys, what a machine has [machines], answer
 with no session open [worker], need a credential [secrets], a broken mesh or update [setup], try it out [test].
-Flags: `aivoicebus COMMAND -h`. All of it: `aivoicebus usage --full`.
+All: `aivoicebus usage --full`.
