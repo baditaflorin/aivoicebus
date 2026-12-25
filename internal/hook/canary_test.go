@@ -92,7 +92,9 @@ func TestTheCanaryReportSaysWhatTheNumbersAllow(t *testing.T) {
 		{change(func(r *Canary) { r.Now.P50 = 2.1 }), "missed"},
 		{change(func(r *Canary) { r.Decisions, r.Now = 1, Delays{N: 1, P50: 9} }), "wait; 1"}, // one message says nothing
 		{change(func(r *Canary) { r.ClosestMin = 9 }), "missed"},
-		{change(func(r *Canary) { r.Setting = "on 25" }), "raise --share"},
+		{change(func(r *Canary) { r.Setting = "on 25" }), "wait; 0 shown"}, // just switched on: shadow's decisions do not count
+		{change(func(r *Canary) { r.Setting, r.Followed = "on 25", 9 }), "wait; 9 shown"},
+		{change(func(r *Canary) { r.Setting, r.Followed = "on 25", 10 }), "raise --share"},
 		{change(func(r *Canary) { r.Setting, r.Followed, r.Strayed = "on 25", 20, 3 }), "missed"},
 		{change(func(r *Canary) { r.Setting = "off" }), "deliver shadow"},
 	} {

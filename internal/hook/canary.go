@@ -25,6 +25,7 @@ const (
 	strayWindow  = 10 // tool calls looked at after a delivery
 	minDecisions = 30 // decisions shadow needs before anything is shown
 	minDelays    = 10 // urgent messages and answers it takes to judge their median by
+	minFollowed  = 10 // deliveries it takes to say whether they led agents off
 )
 
 // Delays sums up how late the messages of one moment were.
@@ -327,12 +328,14 @@ func (r Canary) next() string {
 	switch mode, _, _ := strings.Cut(r.Setting, " "); {
 	case mode == config.DeliverOff:
 		return "next: `aivoicebus deliver shadow` starts it"
-	case r.slow() || late || r.ClosestMin > 0 && r.ClosestMin < interruptEvery.Minutes() || r.Followed >= strayWindow && 100*r.Strayed > targetStray*r.Followed:
+	case r.slow() || late || r.ClosestMin > 0 && r.ClosestMin < interruptEvery.Minutes() || r.Followed >= minFollowed && 100*r.Strayed > targetStray*r.Followed:
 		return "next: a target is missed; `aivoicebus deliver off` turns it off"
 	case r.Decisions < minDecisions:
 		return fmt.Sprintf("next: wait; %d decisions of the %d the step needs", r.Decisions, minDecisions)
 	case mode == config.DeliverShadow:
 		return "next: shadow passes; `aivoicebus deliver on --share 25` shows them in one session of four"
+	case r.Followed < minFollowed: // what shadow decided before does not say what agents do with a message they see
+		return fmt.Sprintf("next: wait; %d shown messages with enough work after them of the %d it takes to say whether they lead agents off", r.Followed, minFollowed)
 	}
 	return "next: this step passes; raise --share"
 }
