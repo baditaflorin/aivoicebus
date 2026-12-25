@@ -69,7 +69,10 @@ var agentCaller = identity.AgentCaller
 
 // personPasskey is `aivoicebus person passkey ...`: the passkeys whose answers this machine believes.
 func personPasskey(args []string, s Streams) error {
-	const usage = "usage: person passkey trust NAME PUBLIC-KEY PAGE | person passkey list | person passkey untrust NAME"
+	const usage = "usage: person passkey trust NAME PUBLIC-KEY PAGE | person passkey list | person passkey untrust NAME | person passkey enrol-on HOST..."
+	if len(args) > 0 && args[0] == "enrol-on" {
+		return personEnrolOn(args[1:], s)
+	}
 	if len(args) == 1 && args[0] == "list" {
 		ks, err := person.Passkeys()
 		if err != nil {
