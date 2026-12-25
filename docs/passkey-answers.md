@@ -45,8 +45,8 @@ ordinary answer to its question, so this is not enforced by the signature. Two t
   `internal/person/kept.go`, English and Romanian), and refuses an answer from the page that does. It matches words: a question that hides
   what it is about ("Shall I go on?") gets through, and a harmless one is sometimes kept in the app. A few words of design and engineering
   that hold one of those stems ("drop-down", "payload", "bundle budget") are taken out first; keep that list short, since each one
-  widens what the page may decide. Letting such a question be answered away from its machine, with a touch of its own, is proposed and
-  not built: [passkey-destructive-answers.md](passkey-destructive-answers.md).
+  widens what the page may decide. A destructive one can be answered away from its machine with a touch of its own, once you turn that
+  on there: [passkey-destructive-answers.md](passkey-destructive-answers.md).
 - With every answer the agent is told that it came from the page and does not authorise any of these. An agent can ignore that.
 
 The agent's own permission prompts are untouched: no answer from here approves one.

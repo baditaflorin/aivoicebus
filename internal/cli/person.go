@@ -30,6 +30,13 @@ const personUsage = `usage:
   aivoicebus person passkey list | untrust NAME
   aivoicebus person questions [take [ID]]       the questions kept for that page; take: ask them in the app instead
 
+  Destructive questions (delete, spend, release, publish), answered away from the computer that asks. Off until you
+  turn it on, on that computer:
+  aivoicebus person passkey allow-destructive NAME     a touch per answer on the web page (its dialog shows no words)
+  aivoicebus person allow-destructive NAME [--host H]  or with another Mac's fingerprint key (its dialog shows them)
+  aivoicebus person [passkey] disallow-destructive NAME
+  aivoicebus person answer [ID]                 on that other Mac: read the waiting ones and sign one with your finger
+
   aivoicebus say --to TARGET "text"             send as yourself: you touch the sensor, readers see [FROM THE PERSON]
 
 A message from you is otherwise a message from one of the sessions on your Mac, and any of them (an agent
@@ -65,8 +72,17 @@ func personCmd(args []string, s Streams) error {
 		return personPasskey(args[1:], s)
 	case "questions":
 		return personQuestions(args[1:], s)
+	case "answer":
+		return personAnswer(args[1:], s)
+	case "allow-destructive":
+		return personAllowKey(args[1:], s)
+	case "disallow-destructive":
+		if len(args) != 2 {
+			return outbox.Usagef("usage: person disallow-destructive NAME")
+		}
+		return disallowDestroyer(person.TouchKey, args[1], s)
 	}
-	return outbox.Usagef("unknown person command %q (init, show, list, trust, untrust, test, passkey or questions): `aivoicebus person -h` lists them", args[0])
+	return outbox.Usagef("unknown person command %q (init, show, list, trust, untrust, test, passkey, questions, answer, allow-destructive or disallow-destructive): `aivoicebus person -h` lists them", args[0])
 }
 
 func defaultPersonName() string {

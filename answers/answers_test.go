@@ -325,3 +325,29 @@ func TestTheRelaySaysWhichTextsAPageMayNotDecide(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 }
+
+func TestADestructiveQuestionTakesOnlyATouchedAnswer(t *testing.T) {
+	l := newLab(t)
+	b := l.key.SignInFor(t, 20*time.Minute, nil)
+	l.do(t, "POST", "/signin", b.SignIn)
+	asked := func(id string, by ...string) person.Question {
+		q := person.Question{ID: id, Machine: "air", Session: "s-" + id, Asked: `[{"question":"Delete it?"}]`, At: time.Now(), Touch: "delete", By: by}
+		body, err := person.Wire(person.WireAsk, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		l.r.take(msg.Message{From: "air/question." + id, Body: body}, time.Now())
+		return q
+	}
+	q := asked("t1", person.TouchPasskey)
+	if p, code := l.do(t, "POST", "/answer", b.Answer(t, q, nil, "Yes")); code != http.StatusConflict || !strings.Contains(p.Error, "touch of its own") {
+		t.Fatal(code, p.Error)
+	}
+	if p, code := l.do(t, "POST", "/touched", l.key.Touch(t, q, nil, nil, "Yes")); code != http.StatusOK || len(p.Questions) != 1 || p.Questions[0].State != Sent {
+		t.Fatal(code, p.Error)
+	}
+	laptopOnly := asked("t2", person.TouchKey)
+	if p, code := l.do(t, "POST", "/touched", l.key.Touch(t, laptopOnly, nil, nil, "Yes")); code != http.StatusConflict {
+		t.Fatal(code, p.Error)
+	}
+}
