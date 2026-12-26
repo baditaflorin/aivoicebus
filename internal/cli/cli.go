@@ -129,6 +129,7 @@ func init() {
 		"proposal":      proposalCmd,
 		"share":         shareCmd,
 		"after":         afterCmd,
+		"desired":       desiredCmd,
 	}
 }
 
@@ -248,7 +249,7 @@ func screenForAgent(m msg.Message) string {
 }
 
 // agentReads are the commands whose output an agent reads into its context.
-var agentReads = map[string]bool{"inbox": true, "news": true, "wait": true, "thread": true, "queue": true, "status": true, "needs": true, "ping": true, "who": true, "usage": true, "ask": true, "share": true, "retro": true}
+var agentReads = map[string]bool{"inbox": true, "news": true, "wait": true, "thread": true, "queue": true, "status": true, "needs": true, "ping": true, "who": true, "usage": true, "ask": true, "share": true, "retro": true, "desired": true}
 
 type countingWriter struct {
 	w io.Writer

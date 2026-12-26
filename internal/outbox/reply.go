@@ -30,7 +30,7 @@ func pickReply(ms []msg.Message, now time.Time) (msg.Message, error) {
 	var cands []idCand
 	var only msg.Message
 	for _, m := range ms {
-		if m.Retracted != nil || msg.IsSystemSender(m.From) || m.Expired(now) {
+		if _, record := msg.DesiredOf(m); record || m.Retracted != nil || msg.IsSystemSender(m.From) || m.Expired(now) {
 			continue
 		}
 		cands = append(cands, idCand{id: m.ID, from: m.From})

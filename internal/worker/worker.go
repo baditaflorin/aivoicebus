@@ -219,7 +219,11 @@ func (w *Worker) Pass(ctx context.Context) (int, error) {
 		w.overNote = false
 	}
 	var queue []msg.Message
-	for _, m := range ms {
+	closer := w.C
+	if w.DryRun {
+		closer = nil
+	}
+	for _, m := range tasks.Open(closer, w.Me, ms) { // one already done here is closed, not run
 		if m.Kind == msg.KindTask && m.Retracted == nil {
 			queue = append(queue, m)
 		}

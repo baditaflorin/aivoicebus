@@ -478,4 +478,21 @@ step hook --tool claude
 step claim "$OT" --settle 0s
 as imac/claude.of
 stepo status "$OT"
+echo "# a task for an install carries its own check: a machine that has it closes it, shown to no session; one list of what machines should have is compared by each, one line, nothing installed"
+as imac/claude.of
+out=$("$BIN" task des --install aivoicebus 0.1.0 2>&1); echo "\$ aivoicebus task des --install aivoicebus 0.1.0"; echo "$out" | norm
+DT=$(echo "$out" | awk '$1=="sent"{print $2}')
+step task des "upgrade gh to 2.50.0" --dry-run
+step desired set aivoicebus 999.0.0 --why "the next one"
+step desired set hook:claude-question
+step desired set 'file:~/no such'
+as des/claude.d1
+step queue
+step hook --tool claude
+as des/claude.d2
+step hook --tool claude # the same day: what is missing was said
+step inbox
+step desired
+as imac/claude.of
+step thread "$DT"
 kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true; PID="" # the node is stopped before the EXIT trap removes its data: one still flushing on SIGTERM made that rm fail ("Directory not empty") and the script exit 1

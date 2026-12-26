@@ -320,7 +320,8 @@ func run(args []string, stdin io.Reader, out io.Writer, timeout time.Duration, n
 	if err != nil {
 		return nil
 	}
-	env := wants.Local()
+	env := wants.LocalWithin(startProbeBudget)
+	ms, records := splitDesired(ms)    // what each machine should have is compared below, never listed as mail
 	ms, metNow := wants.Split(env, ms) // a message whose condition is met here costs nothing: it is settled below, not shown
 	// Asked first: releaseNotice records that it spoke, and a line held back must be said later.
 	notice, auto := releaseNotice(c.Latest, clock(), quietNow())
@@ -336,6 +337,9 @@ func run(args []string, stdin io.Reader, out io.Writer, timeout time.Duration, n
 	if len(ps) > 0 {
 		fmt.Fprintln(out, view.PersonWaiting(ps))
 		acks.told = ps
+	}
+	if line := desiredLine(env, records, clock(), quietNow()); line != "" {
+		fmt.Fprintln(out, line)
 	}
 	if len(ms) == 0 {
 		return acks

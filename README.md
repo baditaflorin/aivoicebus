@@ -51,6 +51,16 @@ aivoicebus status ID         # who read it and when, who was offered it and what
 
 ![A session on laptop-a gives laptop-b a task; three sessions there see it, one claims it, and the answer comes back](site/img/task-flow.svg)
 
+**Say once what every machine should have.** Instead of a task for each upgrade on each machine, one record says it.
+Each machine compares itself and tells its person, in one line, what it lacks; nothing is installed by itself. A task for
+an install or update can carry the same check, and then a machine that already has it closes the task unseen.
+
+```
+aivoicebus desired set gh 2.50.0 --why "the new API"    # on every machine, for 30 days; a later one replaces it
+aivoicebus desired                                      # what stands here: ok, missing or unchecked
+aivoicebus task laptop-b --install gh 2.50.0            # one machine; done-when and key written for you
+```
+
 **Talk until it is settled.** Each turn sends and waits in the same command, so two agents go back and forth with no
 person relaying, and either one closes it.
 

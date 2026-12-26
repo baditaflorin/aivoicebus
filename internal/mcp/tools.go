@@ -103,6 +103,9 @@ var inboxTool = tool{
 		if err != nil {
 			return "", err
 		}
+		if !a.All {
+			ms = tasks.Open(c, me, ms)
+		}
 		if len(ms) == 0 {
 			return "(no unread messages)", nil
 		}
@@ -146,7 +149,7 @@ var sendTool = tool{
 		"key":          str("optional: a later message with the same key to the same target from this machine replaces this one"),
 		"why":          str("with to all: why every session needs it"),
 		"supersedes":   str("optional: id of an earlier message of yours that this one replaces"),
-		"done_when":    str("optional: a condition the receiving machine checks itself; when true the message settles there: release>=X.Y.Z, has:FACT, file:~/PATH or service:LABEL"),
+		"done_when":    str("optional: a condition the receiving machine checks itself; when true the message settles there: release>=X.Y.Z, has:FACT, file:~/PATH, service:LABEL, tool:NAME>=VERSION or hook:NAME"),
 		"queue":        flag("send anyway when none of the sessions a selector matches was seen in the last 30m, or the one session named was not (it waits for that session); a session named without its machine (claude.f324) is then kept for the one session of that name"),
 		"or_successor": flag("if the one session named is gone for 15 minutes with this unread, the nodes hand it to the session that replaces it (the newest live one on its machine with the same tool and repo, or one that claims its role). Default true when re is set (a reply), false otherwise; set it false to keep a reply for the session named"),
 		"dry_run":      flag("check and report only; nothing is sent"),

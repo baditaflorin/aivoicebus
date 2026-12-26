@@ -1,7 +1,8 @@
 // Package wants decides, on the machine that reads a message and with no network and no model,
 // whether the condition its sender gave has come true (msg.Wants): then the message is settled and
 // costs its readers nothing. The conditions are a fixed list (msg.ParseCond); each reads only local
-// state, never a file's contents, and nothing from a message is ever run or put in a command line.
+// state, and nothing from a message is ever run or put in a command line: a tool: condition names a tool
+// on this machine's own list (tools.go).
 package wants
 
 import (
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/baditaflorin/aivoicebus/internal/agentcfg"
 	"github.com/baditaflorin/aivoicebus/internal/identity"
 	"github.com/baditaflorin/aivoicebus/internal/msg"
 	"github.com/baditaflorin/aivoicebus/internal/release"
@@ -29,12 +31,20 @@ type Env struct {
 	Home    string                  // the home directory; "" meets no file condition
 	Exists  func(path string) bool  // whether a path exists (never opened, never read)
 	Loaded  func(label string) bool // whether a launchd or systemd unit is loaded
+	Tool    func(name string) Tool  // a tool's version, if this machine lets it be asked (tools.go)
+	Hook    func(name string) bool  // whether an aivoicebus hook is configured (msg.HookNames)
 }
 
 // Local is this machine's environment, worked out when used.
-func Local() Env {
+func Local() Env { return LocalWithin(ProbeBudget) }
+
+// LocalWithin is Local with at most budget spent running tools, for a hook with a deadline.
+func LocalWithin(budget time.Duration) Env {
 	home, _ := os.UserHomeDir()
+	p := &prober{home: home, dir: toolDir(), left: budget}
 	return Env{
+		Tool:    p.tool,
+		Hook:    func(name string) bool { return agentcfg.HookInstalled(home, name) },
 		Release: version.Release,
 		Facts: func() msg.Facts {
 			if identity.FactsOff() {
@@ -70,6 +80,15 @@ func (e Env) Met(c msg.Cond) bool {
 		return ok && e.Exists != nil && e.Exists(p)
 	case msg.CondService:
 		return e.Loaded != nil && e.Loaded(c.Arg)
+	case msg.CondTool:
+		if e.Tool == nil {
+			return false
+		}
+		name, want := c.ToolArg()
+		t := e.Tool(name)
+		return t.Listed && atLeast(t.Version, want)
+	case msg.CondHook:
+		return e.Hook != nil && e.Hook(c.Arg)
 	}
 	return false
 }

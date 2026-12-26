@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/baditaflorin/aivoicebus/internal/msg"
+	"github.com/baditaflorin/aivoicebus/internal/tasks"
 	"github.com/baditaflorin/aivoicebus/internal/version"
 )
 
@@ -48,7 +49,7 @@ func TestAMetDoneWhenShowsNothingToANewSessionAndIsSettledOnce(t *testing.T) {
 	}
 	var told int
 	for _, x := range s.Thread(m.ID) {
-		if x.Kind == msg.KindProgress && x.To == "deploy/claude.s1" && x.Body == msg.DoneMetTag {
+		if x.Kind == msg.KindProgress && x.To == "deploy/claude.s1" && x.Body == msg.DoneMetTag+" already done there" {
 			told++
 		}
 	}
@@ -86,7 +87,7 @@ func TestAMetDoneWhenOnAnOldNodeIsHiddenButNotWritten(t *testing.T) {
 
 func TestNodeSettles(t *testing.T) {
 	for v, want := range map[string]bool{"dev": true, "0.15.0": true, "0.15.1": true, "1.0.0": true, "0.14.0": false, "0.13.1": false, "": false, "junk": false} {
-		if nodeSettles(v) != want {
+		if tasks.NodeSettles(v) != want {
 			t.Errorf("%q: %v", v, !want)
 		}
 	}

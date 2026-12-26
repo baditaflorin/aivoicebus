@@ -1,47 +1,23 @@
 package hook
 
 import (
-	"fmt"
-	"io"
+	"time"
 
-	"github.com/baditaflorin/aivoicebus/internal/config"
-	"github.com/baditaflorin/aivoicebus/internal/msg"
-	"github.com/baditaflorin/aivoicebus/internal/outbox"
-	"github.com/baditaflorin/aivoicebus/internal/release"
+	"github.com/baditaflorin/aivoicebus/internal/tasks"
 )
 
-// maxSettlesPerRun bounds what one hook run writes for messages whose condition came true.
-const maxSettlesPerRun = 10
+// What a hook may spend running tools for tool: conditions, inside its own deadline (Deadline,
+// PromptDeadline). What does not fit is not known yet: the message is shown, and the next run asks again.
+var (
+	startProbeBudget  = 700 * time.Millisecond
+	promptProbeBudget = 150 * time.Millisecond
+)
 
-// nodeSettles reports whether a node that says it runs version v applies a settle (msg.FeatureSettle),
-// from the release header of an answer just read, so knowing costs no request. A dev build is current.
-func nodeSettles(v string) bool {
-	return v == "dev" || (release.ValidVersion(v) && !release.Newer(msg.SettleSince, v))
-}
-
-// settleMet writes the settle of each message whose done-when is true on this machine, and tells its
-// sender with one progress line, so no later session is shown the message and its sender stops waiting.
-// The hook already left them out of its output; against a node that does not apply settles it writes
-// nothing (each session start would tell the sender again) and the next session works it out again.
+// settleMet closes each message whose done-when is true on this machine (tasks.CloseMet). The hook has
+// already left them out of its output.
 func (a *ackSet) settleMet() {
-	if a == nil || len(a.met) == 0 || !nodeSettles(a.c.Server.Version) {
+	if a == nil {
 		return
 	}
-	human := msg.HumanOf(a.me)
-	for i, w := range a.met {
-		if i == maxSettlesPerRun {
-			return
-		}
-		if err := a.c.Settle(w.Msg.ID, human); err != nil {
-			continue
-		}
-		config.Audit(a.me, "done-when", fmt.Sprintf("%s %s", w.Msg.ID, w.Cond))
-		if msg.IsSystemSender(w.Msg.From) {
-			continue
-		}
-		plan, err := outbox.Prepare(a.c, outbox.Request{To: w.Msg.From, Re: w.Msg.ID, Thread: w.Msg.Thread, Kind: msg.KindProgress, Body: msg.DoneBody(msg.DoneMetTag, ""), TargetSaid: true, From: human}, io.Discard)
-		if err == nil {
-			_, _ = plan.Send(a.c)
-		}
-	}
+	tasks.CloseMet(a.c, a.me, a.met)
 }
