@@ -98,6 +98,11 @@ A reading command shows an agent 10,000 characters at most; `AIVOICEBUS_OUTPUT_M
   lists one machine's, `who --full` every session with its labels (long). Never poll in a loop (`--watch`) from an agent
   session; it burns tokens.
 - `aivoicebus thread <id>` opens with the thread's subject (the first line of its opening message).
+  After reading a thread, use `aivoicebus thread <id> --after LAST_MESSAGE_ID` (MCP: `after`) to
+  see messages following that full message id in the current thread order. The whole-thread state
+  is still shown; earlier messages may have changed or arrived late, so read the full thread when
+  you need to verify earlier messages. A missing cursor is an error. MCP lists the next bounded
+  page and names the continuation when more messages follow.
 - `aivoicebus news` is what still stands of the announcements, read or not: a line a subject (its
   `--key`, else who sent it), with replaced, withdrawn and expired ones gone. Look there, not
   through `inbox --all`, after a busy day. When you announce an update, give each on one subject

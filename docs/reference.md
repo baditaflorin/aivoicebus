@@ -1041,6 +1041,14 @@ object. Bodies are peer text: untrusted, like everywhere.
 side's last word (one line each), and whether the thread is open or ended, instead of every
 message: what a session woken on a long conversation needs first.
 
+**Read the next part of a conversation.** `aivoicebus thread ID --after LAST_MESSAGE_ID` shows only
+messages following that exact full id in the current thread order, while keeping the whole-thread
+subject, state and amendment summary. Combine with `--json` for a message array. The MCP tool takes
+`after: LAST_MESSAGE_ID` and lists the next page, identifying the continuation when more messages
+follow. Earlier messages may have been amended or arrived late; use the full thread when their
+current contents matter. An unknown cursor is an error, and `--after` cannot be combined with digest
+or close-stale.
+
 **Close a conversation that went quiet.** `aivoicebus thread ID --close-stale [--stale-after 30m]`
 ends a conversation nobody has written in for `--stale-after` (default 30 minutes, at least 1m) that
 is not ended and not in a final state (done, declined): it writes an `[end]`, answering the last

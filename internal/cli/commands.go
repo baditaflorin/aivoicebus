@@ -745,6 +745,7 @@ func thread(args []string, s Streams) error {
 	fs := newFlagSet("thread")
 	asJSON := fs.Bool("json", false, "print the messages as a JSON array")
 	digest := fs.Bool("digest", false, "the thread in a few lines: who took part, the task's state, each side's last word, open or ended")
+	after := fs.String("after", "", "only messages following this full message id in the current thread order (earlier messages may have changed)")
 	stale := fs.Bool("close-stale", false, "end a conversation nobody has written in for --stale-after, with a summary (only its sender or the user; never done on its own)")
 	staleAfter := fs.Duration("stale-after", 30*time.Minute, "with --close-stale: how long without a message makes a conversation stale")
 	test := fs.Bool("test", false, "read the test lane too (needs AIVOICEBUS_TEST=1): a thread of test messages is shown by no other read")
@@ -759,10 +760,13 @@ func thread(args []string, s Streams) error {
 		rest = append([]string{rest[0]}, takeJSON(fs.Args(), asJSON)...)
 	}
 	if len(rest) != 1 {
-		return outbox.Usagef("usage: thread <id> [--json | --digest | --close-stale [--stale-after 30m]]")
+		return outbox.Usagef("usage: thread <id> [--after MESSAGE_ID] [--json | --digest | --close-stale [--stale-after 30m]]")
 	}
-	if *stale && (*asJSON || *digest) {
-		return outbox.Usagef("--close-stale writes an [end]; it does not combine with --json or --digest: run it again with one of them")
+	if *stale && (*asJSON || *digest || *after != "") {
+		return outbox.Usagef("--close-stale writes an [end]; it does not combine with --json, --digest or --after: run it again with one of them")
+	}
+	if *digest && *after != "" {
+		return outbox.Usagef("--digest summarises the whole thread; use --after on its own or with --json")
 	}
 	if *staleAfter < time.Minute {
 		return outbox.Usagef("--stale-after is at least 1m: run it again with a longer span")
@@ -792,6 +796,17 @@ func thread(args []string, s Streams) error {
 	}
 	if *stale {
 		return closeStale(c, ms, *staleAfter, s)
+	}
+	if *after != "" {
+		shown, err := outbox.ThreadAfter(ms, *after)
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			return writeMessages(s.Out, shown, false)
+		}
+		view.ThreadAfter(s.Out, ms, shown, strings.ToLower(strings.TrimSpace(*after)), 0)
+		return nil
 	}
 	if *asJSON {
 		return writeMessages(s.Out, ms, false)
