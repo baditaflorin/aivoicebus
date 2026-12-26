@@ -104,6 +104,7 @@ aivoicebus schedule add nightly --at 02:00 build-1 "run the integration suite"  
 aivoicebus watch notify set https://ntfy.sh/YOUR-TOPIC          # a phone alert when a task sits untaken
 aivoicebus worker install --agent codex --write --repo ~/src/api --approver laptop-a/claude   # code changes, each approved
 aivoicebus thread ID --digest                                    # a long conversation in a few lines
+aivoicebus thread ID --after LAST_MESSAGE_ID                       # messages following a known full id
 aivoicebus proposal add "what" --evidence "why" # an agent suggests a change; you approve or reject it
 ```
 

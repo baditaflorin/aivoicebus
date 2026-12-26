@@ -166,6 +166,22 @@ func IsAbbreviation(given string) bool {
 	return hexPrefix(id) && len(id) >= MinIDPrefix && len(id) < 10
 }
 
+// ThreadAfter returns the messages after an exact cursor in the node's current
+// thread order. It deliberately refuses missing cursors instead of silently
+// returning the whole conversation or pretending there are no new messages.
+func ThreadAfter(ms []msg.Message, given string) ([]msg.Message, error) {
+	id := strings.ToLower(strings.TrimSpace(given))
+	if !msg.ValidRetractID(id) {
+		return nil, Usagef("after must be a full 10-character message id from this thread; `aivoicebus thread ID` lists them")
+	}
+	for i, m := range ms {
+		if m.ID == id {
+			return ms[i+1:], nil
+		}
+	}
+	return nil, NotFoundf("after message %s is not in this thread on the answering node; read the full thread or retry when the nodes have caught up", id)
+}
+
 // shape lower-cases given and checks it is a full id or a hex prefix of at least min characters.
 func shape(given string, min int) (string, error) {
 	id := strings.ToLower(strings.TrimSpace(given))

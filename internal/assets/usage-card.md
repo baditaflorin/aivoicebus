@@ -8,7 +8,7 @@
 
 Read [read]
   aivoicebus inbox [--ack]     unread, a line each: tell the user in a line, carry on
-  aivoicebus thread ID         one message whole, with its thread (the first 4+ characters of an id do)
+  aivoicebus thread ID         full thread (4+ prefix); --after LAST_ID shows the next part
   aivoicebus ack ID...         mark read
 
 Send [send]
