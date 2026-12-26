@@ -121,21 +121,32 @@ func TestHookConditionReadsTheToolsOwnFile(t *testing.T) {
 		t.Fatal("nothing is installed")
 	}
 	p := agentcfg.Paths{Home: home}
-	write := func(event, command string) {
+	write := func(command string, events ...string) {
 		t.Helper()
 		if err := os.MkdirAll(filepath.Dir(p.Settings()), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		doc := `{"hooks":{"` + event + `":[{"hooks":[{"type":"command","command":"` + strings.ReplaceAll(command, `"`, `\"`) + `"}]}]}}`
-		if err := os.WriteFile(p.Settings(), []byte(doc), 0o600); err != nil {
+		entry := `[{"hooks":[{"type":"command","command":"` + strings.ReplaceAll(command, `"`, `\"`) + `"}]}]`
+		doc := make([]string, len(events))
+		for i, e := range events {
+			doc[i] = `"` + e + `":` + entry
+		}
+		if err := os.WriteFile(p.Settings(), []byte(`{"hooks":{`+strings.Join(doc, ",")+`}}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	write("SessionStart", agentcfg.HookCommand)
+	write(agentcfg.HookCommand, "SessionStart")
 	if !met(t, "hook:claude") || met(t, "hook:codex") || met(t, "hook:claude-question") {
 		t.Error("the session-start hook of Claude Code, and no other")
 	}
-	write("PreToolUse", "aivoicebus question-hook --tool claude")
+	question := "aivoicebus question-hook --tool claude"
+	for _, partial := range [][]string{{"PreToolUse"}, {"PreToolUse", "Stop"}, {"Stop", "SessionStart"}} {
+		write(question, partial...)
+		if met(t, "hook:claude-question") {
+			t.Errorf("the question hook is three entries, not %v", partial)
+		}
+	}
+	write(question, "PreToolUse", "Stop", "SessionStart")
 	if !met(t, "hook:claude-question") || met(t, "hook:claude") {
 		t.Error("the question hook")
 	}

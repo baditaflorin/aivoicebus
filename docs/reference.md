@@ -1977,7 +1977,7 @@ message locally and writes nothing. `--done-when` does not combine with `--priva
 | condition | true when |
 |---|---|
 | `tool:NAME>=VERSION` | the tool `NAME` says that version or later (a pre-release of `VERSION` is before it). `aivoicebus` is this program's release and `fleet-guard` its `~/.fleet-guard/VERSION`; the others are run |
-| `hook:NAME` | that aivoicebus hook is configured: `claude`, `codex`, `gemini` (the session-start hook) or `claude-question` (the question hook). Present, of any release; whether Codex trusts it is not checked |
+| `hook:NAME` | that aivoicebus hook is configured: `claude`, `codex`, `gemini` (the session-start hook) or `claude-question` (the question hook: all three of its entries, [passkey answers](passkey-answers.md)). Present, of any release; whether Codex trusts it is not checked |
 
 A condition is data from a peer, so what may be run is decided on the reading machine. A `tool:` condition runs only a
 name built into the program (`claude`, `codex`, `docker`, `fleet-ctx`, `gemini`, `gh`, `git`, `go`, `jq`, `node`,
