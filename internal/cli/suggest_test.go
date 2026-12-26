@@ -128,3 +128,18 @@ func TestEditDistance(t *testing.T) {
 		}
 	}
 }
+
+// A candidate one edit past what a word of its length may be off by is no suggestion: a made-up flag
+// gets the list of flags, not whichever real one happens to be next nearest.
+func TestClosestStopsAtTheEditsAllowed(t *testing.T) {
+	for _, tc := range []struct{ word, candidate string }{{"bogus", "about"}, {"lst", "leaf"}} {
+		if got := closest(tc.word, []string{tc.candidate}); len(got) != 0 {
+			t.Errorf("closest(%q, %q) = %v, want none", tc.word, tc.candidate, got)
+		}
+	}
+	for _, tc := range []struct{ word, candidate string }{{"abuot", "about"}, {"lst", "list"}, {"abxxt", "about"}} {
+		if got := closest(tc.word, []string{tc.candidate}); len(got) != 1 {
+			t.Errorf("closest(%q, %q) = %v, want it", tc.word, tc.candidate, got)
+		}
+	}
+}

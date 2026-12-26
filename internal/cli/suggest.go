@@ -51,7 +51,7 @@ func closest(word string, candidates []string) []string {
 		if min(len(word), len(c)) >= 3 && (strings.HasPrefix(word, c) || strings.HasPrefix(c, word)) {
 			d = min(d, allowed)
 		}
-		if d >= len(c) || d > best { // every letter different is no likeness
+		if d >= len(c) || d > allowed || d > best { // every letter different is no likeness
 			continue
 		}
 		if d < best {
