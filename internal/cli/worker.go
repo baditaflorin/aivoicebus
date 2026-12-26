@@ -79,6 +79,9 @@ func workerCmd(args []string, s Streams) error {
 	watch := fs.Duration("watch", 0, "also alert (see `aivoicebus watch`) when a task this machine sent waits untaken this long, e.g. 15m, or was taken and then silent for 10m")
 	runCmds := fs.Bool("run", false, "also take [run] tasks (`aivoicebus run MACHINE -- NAME ARGS`): the named commands in ~/.config/aivoicebus/run.d/NAME.json, run without a model and without a shell; alone (no --exec, no --agent) the worker takes nothing else")
 	testLane := fs.Bool("test-lane", false, "opt in to the test lane (what AIVOICEBUS_TEST=1 does): the worker also reads test messages, and answers a test task by a built-in step (calc, echo, sleep, status, write) instead of running its command, so nothing is run and no tokens are spent; `aivoicebus selftest --worker HOST` checks it from another machine")
+	readOnly := fs.Bool("read-only", false, readOnlyUsage)
+	var readDirs dirList
+	fs.Var(&readDirs, "read-dir", readDirUsage)
 	if err := parseFlags(fs, args, s); err != nil {
 		return err
 	}
@@ -115,12 +118,31 @@ func workerCmd(args []string, s Streams) error {
 			a, note, format = slices.Clone(wp.Argv), wp.Note, wp.Format
 		}
 		argv = a
-		fmt.Fprintf(s.Err, "preset %s: %s (%s)\n", *agent, worker.QuoteCommand(argv), note)
+		if !*readOnly { // read-only mode has a command of its own, said below
+			fmt.Fprintf(s.Err, "preset %s: %s (%s)\n", *agent, worker.QuoteCommand(argv), note)
+		}
 	} else if *execT != "" || (!*dry && !*runCmds) {
 		var err error
 		if argv, err = worker.SplitCommand(*execT); err != nil {
 			return outbox.Usagef("%v", err)
 		}
+	}
+	roDirs, err := readOnlyMode("worker", *readOnly, readDirs, *agent, *execT, *write, *allowUnsigned, *sandbox)
+	if err != nil {
+		return err
+	}
+	if roDirs != nil {
+		argv = worker.ReadOnlyArgv(roDirs)
+		if !*dry {
+			path, err := exec.LookPath(argv[0])
+			if err != nil {
+				return fmt.Errorf("%s is not on PATH: ask the user to install it", argv[0])
+			}
+			if err := readOnlyAgent(path); err != nil {
+				return err
+			}
+		}
+		fmt.Fprintf(s.Err, "[aivoicebus] read-only: the run can read %s, and nothing else; it cannot write or run commands.\n", strings.Join(roDirs, ", "))
 	}
 	if *timeout < time.Second || *maxOut < 1 || *maxOut > msg.MaxBody-1024 || *every < time.Second {
 		return outbox.Usagef("--timeout and --every are at least 1s, and --max-output is 1 to %d bytes", msg.MaxBody-1024)
@@ -167,6 +189,14 @@ func workerCmd(args []string, s Streams) error {
 		C: c, Me: identity.Me(), Allow: allow, Argv: argv, Env: env,
 		Limits: worker.Limits{Timeout: *timeout, MaxOutput: *maxOut},
 		MaxAge: *maxAge, Settle: *settle, DryRun: *dry, Out: s.Out, AllowUnsigned: *allowUnsigned,
+	}
+	if roDirs != nil {
+		empty, err := os.MkdirTemp("", "aivoicebus-readonly-*") // a working directory with nothing in it to read
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(empty)
+		w.ReadOnly = empty
 	}
 	w.Budget = *budget
 	w.Run = runSet

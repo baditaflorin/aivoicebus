@@ -12,8 +12,9 @@ import (
 // The run's sandbox. An agent's own sandbox limits what it writes, not what it reads: Codex in its
 // read-only sandbox listed ~/.ssh when asked (found live). A run that a peer's task can talk into
 // anything must not read this user's secrets, so the worker runs it inside a profile of its own
-// that denies the places secrets live: on macOS with sandbox-exec (it nests with Codex's own), on
-// Linux with bubblewrap when installed. Network, the agent's own config (~/.codex, ~/.claude) and
+// that denies the places secrets live: on macOS with sandbox-exec, on Linux with bubblewrap when
+// installed. macOS refuses a sandbox inside a sandbox, so an agent that sandboxes each command of its
+// own may fail to run them in this one. Network, the agent's own config (~/.codex, ~/.claude) and
 // the rest of the disk stay as they were.
 
 // configDir is aivoicebus's own directory under home. All of it is denied, not a list of the files

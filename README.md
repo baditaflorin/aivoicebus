@@ -86,6 +86,7 @@ file or `/dev/null` for stdin; interactive terminal input is refused before taki
 ```
 aivoicebus worker allow add laptop-a                 # whose tasks this machine answers on its own
 aivoicebus worker install --agent codex              # a service: answers tasks with no session open
+aivoicebus worker install --agent claude --read-only --read-dir ~/src/api   # or: it can only read there
 ```
 
 The worker takes a task within a second of it arriving and answers it with a read-only agent; it keeps running

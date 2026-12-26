@@ -517,7 +517,7 @@ func waitCmd(args []string, s Streams) error {
 	f := tasks.Filter{Thread: *thread, From: *from, Only: *only, Person: personNews(me, &tell)}
 	ms, err := waitFor(c, me, f, *d, *every)
 	if errors.Is(err, tasks.ErrTimeout) {
-		fmt.Fprintf(s.Err, "nothing arrived in %s\n", d.String())
+		fmt.Fprintf(s.Err, "nothing arrived in %s%s\n", d.String(), afterSilence(*thread, *from))
 		return exitError{exitTimeout}
 	}
 	if err != nil {
@@ -528,6 +528,17 @@ func waitCmd(args []string, s Streams) error {
 		showArrived(c, me, ms, !*noAck, s)
 	}
 	return nil
+}
+
+// afterSilence is what to do after a wait that got nothing: waiting again blind is what costs.
+func afterSilence(thread, from string) string {
+	switch {
+	case from != "":
+		return ": `aivoicebus ping " + view.OneLine(from, msg.MaxIdentity) + "` says whether anyone is there; wait longer with --for 30m (in the background)"
+	case thread != "":
+		return ": `aivoicebus thread " + view.OneLine(thread, msg.MaxRef) + "` shows what was said so far; wait longer with --for 30m (in the background)"
+	}
+	return ": a quiet mesh is no error; to keep standing by, run it again, or give it longer with --for (in the background)"
 }
 
 // personNews is a wait's tasks.Filter.Person for session me: a message meant for the person is
