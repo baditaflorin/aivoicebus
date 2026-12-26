@@ -1,6 +1,7 @@
 package outbox
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/baditaflorin/aivoicebus/internal/msg"
@@ -10,20 +11,27 @@ const InboxHistoryPageSize = 20
 
 // InboxHistoryCursor validates a full message id, never a peer-controlled prefix.
 func InboxHistoryCursor(given string) (string, error) {
-	id := strings.ToLower(strings.TrimSpace(given))
-	if !msg.ValidRetractID(id) {
+	id := strings.TrimSpace(given)
+	if !msg.ValidID(id) {
 		return "", Usagef("after must be a full 10-character message id from this inbox history; use `aivoicebus inbox --all --limit 20` to find it")
 	}
 	return id, nil
 }
 
-// InboxHistoryPage selects a read-only window in the answering node's current
-// historical inbox order. It retains tombstones, amendments and read messages;
-// an absent cursor is an error, never a silent restart or an inferred position.
+// InboxHistoryPage selects a read-only window ordered by exact full id. Nodes
+// can receive the same history in different arrival orders and stamp a retried
+// message with different times. Id order gives replicas with the same visible
+// ids the same pages. A missing cursor is never inferred.
 func InboxHistoryPage(ms []msg.Message, after string, limit int) (shown []msg.Message, remaining int, err error) {
 	if limit <= 0 {
 		return nil, 0, Usagef("history page limit must be positive; use `--limit N`")
 	}
+	// Keep the caller's unpaged arrival order intact.
+	history := slices.Clone(ms)
+	slices.SortFunc(history, func(a, b msg.Message) int {
+		return strings.Compare(a.ID, b.ID)
+	})
+	ms = history
 	if after != "" {
 		id, err := InboxHistoryCursor(after)
 		if err != nil {
@@ -44,8 +52,20 @@ func InboxHistoryPage(ms []msg.Message, after string, limit int) (shown []msg.Me
 		ms = ms[index+1:]
 	}
 	n := min(len(ms), limit)
-	if n < len(ms) && !msg.ValidRetractID(ms[n-1].ID) {
-		return nil, 0, Usagef("history page ends without a valid full cursor on the answering node; read the full inbox history or try again with another `--limit`")
+	if n < len(ms) {
+		cursor := ms[n-1].ID
+		if !msg.ValidID(cursor) {
+			return nil, 0, Usagef("history page ends without a valid full cursor on the answering node; read the full inbox history or try again with another `--limit`")
+		}
+		matches := 0
+		for _, m := range history {
+			if m.ID == cursor {
+				matches++
+			}
+		}
+		if matches != 1 {
+			return nil, 0, Usagef("history page ends at an ambiguous cursor on the answering node; read the full inbox history or try again with another `--limit`")
+		}
 	}
 	return ms[:n], len(ms) - n, nil
 }

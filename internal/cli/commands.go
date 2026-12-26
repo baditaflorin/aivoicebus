@@ -662,7 +662,7 @@ func inbox(args []string, s Streams) error {
 	asJSON := fs.Bool("json", false, "print the messages as a JSON array (with --watch: one compact array per poll that has any)")
 	test := fs.Bool("test", false, "also read the test lane (needs AIVOICEBUS_TEST=1): the test messages sent to this session, which no other read shows")
 	limit := fs.Int("limit", 0, "read-only history page size with --all (positive; all messages when omitted, or 20 with --after)")
-	after := fs.String("after", "", "read history after this full message id in the current inbox order (requires --all)")
+	after := fs.String("after", "", "read history after this exact full message id in id order (requires --all)")
 	if err := parseFlags(fs, args, s); err != nil {
 		return err
 	}

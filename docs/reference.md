@@ -680,9 +680,11 @@ For a long inbox history, use `inbox --all --limit 20`. The continuation names t
 read-only and do not combine with `--ack` or `--watch`. JSON remains an array of the shown messages, with
 the continuation and its warning on stderr. In MCP, `all: true` shows the first page of up to 20, and `after: ID`
 with `all: true, ack: false` shows the next page. Acknowledging a historical message never removes it from
-`all`, so the continuation cursor is needed. A cursor must be an exact full id in the answering node's current
-inbox order; a missing or ambiguous cursor is an error. Earlier messages may have changed or arrived late.
-Read history again from the first page when you need to verify them.
+`all`, so the continuation cursor is needed. Read-only history pages use ascending full message id order (case-sensitive, independent of chronology).
+Replicas holding the same visible ids produce the same order even if arrival order or node-stamped times differ.
+A cursor must be an exact full id in the answering node's history; a missing or ambiguous cursor is an error. Earlier messages
+may have changed or arrived late. Read history again from the first page when you need to verify them. The
+unpaged CLI and acknowledging MCP reads keep their existing arrival order.
 
 `aivoicebus reply "text"` is `send --re` for the one unread message that could be answered. A
 newest-wins guess would let anyone who can write to a session pick whom it answers, so with two or
