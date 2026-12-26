@@ -661,8 +661,39 @@ func inbox(args []string, s Streams) error {
 	watch := fs.Duration("watch", 0, "poll interval (e.g. 20s); 0 = once")
 	asJSON := fs.Bool("json", false, "print the messages as a JSON array (with --watch: one compact array per poll that has any)")
 	test := fs.Bool("test", false, "also read the test lane (needs AIVOICEBUS_TEST=1): the test messages sent to this session, which no other read shows")
+	limit := fs.Int("limit", 0, "read-only history page size with --all (positive; all messages when omitted, or 20 with --after)")
+	after := fs.String("after", "", "read history after this full message id in the current inbox order (requires --all)")
 	if err := parseFlags(fs, args, s); err != nil {
 		return err
+	}
+	limitSet, afterSet := false, false
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "limit":
+			limitSet = true
+		case "after":
+			afterSet = true
+		}
+	})
+	page := limitSet || afterSet
+	pageLimit, cursor := *limit, ""
+	if page {
+		if !*all || *ack || *watch != 0 {
+			return outbox.Usagef("history pagination needs --all without --ack or --watch; acknowledge individual message ids separately")
+		}
+		if limitSet && pageLimit <= 0 {
+			return outbox.Usagef("history page limit must be positive; use --limit N")
+		}
+		if !limitSet {
+			pageLimit = outbox.InboxHistoryPageSize
+		}
+		if afterSet {
+			var err error
+			cursor, err = outbox.InboxHistoryCursor(*after)
+			if err != nil {
+				return err
+			}
+		}
 	}
 	c, err := client.FromEnv()
 	if err != nil {
@@ -679,6 +710,13 @@ func inbox(args []string, s Streams) error {
 		ms, err := c.Inbox(me, *all)
 		if err != nil {
 			return err
+		}
+		remaining := 0
+		if page {
+			ms, remaining, err = outbox.InboxHistoryPage(ms, cursor, pageLimit)
+			if err != nil {
+				return err
+			}
 		}
 		if *asJSON && (len(ms) > 0 || *watch == 0) {
 			if err := writeMessages(s.Out, ms, *watch > 0); err != nil {
@@ -705,7 +743,30 @@ func inbox(args []string, s Streams) error {
 		}
 		if *watch == 0 {
 			if len(ms) == 0 && !*asJSON {
-				fmt.Fprintln(s.Out, view.StyleOf(s.Out).Dim("(no unread messages)"))
+				empty := "(no unread messages)"
+				if page {
+					empty = "(no messages in this inbox history)"
+					if afterSet {
+						empty = "(no messages after this id)"
+					}
+				}
+				fmt.Fprintln(s.Out, view.StyleOf(s.Out).Dim(empty))
+			}
+			if page {
+				w, flags := s.Out, ""
+				if *asJSON {
+					w, flags = s.Err, " --json"
+				}
+				if *full {
+					flags += " --full"
+				}
+				if *test {
+					flags += " --test"
+				}
+				if remaining > 0 {
+					fmt.Fprintf(w, "[+%d more; continue with aivoicebus inbox --all --limit %d --after %s%s]\n", remaining, pageLimit, ms[len(ms)-1].ID, flags)
+				}
+				fmt.Fprintln(w, view.InboxHistoryPageNote)
 			}
 			return nil
 		}

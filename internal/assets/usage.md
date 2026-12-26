@@ -97,6 +97,8 @@ A reading command shows an agent 10,000 characters at most; `AIVOICEBUS_OUTPUT_M
   the sessions to write to (seen in the last 24h; `--within 3d` widens, `--all` is everyone); `who @machine=NAME`
   lists one machine's, `who --full` every session with its labels (long). Never poll in a loop (`--watch`) from an agent
   session; it burns tokens.
+- History pages: `inbox --all --limit 20`, then `--after ID` (MCP `all:true,after:ID`); read-only.
+  Earlier messages may have changed.
 - `aivoicebus thread <id>` opens with the thread's subject (the first line of its opening message).
   After reading a thread, use `aivoicebus thread <id> --after LAST_MESSAGE_ID` (MCP: `after`) to
   see messages following that full message id in the current thread order. The whole-thread state
