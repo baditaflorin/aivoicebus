@@ -37,4 +37,9 @@ func TestThreadAfterPaginatesWithoutSkipping(t *testing.T) {
 	if text, bad := s.call("aivoicebus_thread", map[string]any{"id": "0000000000", "after": root.ID}); !bad || !strings.Contains(text, "no thread") {
 		t.Fatalf("unknown thread with cursor: %v %q", bad, text)
 	}
+	for _, value := range []any{"", " ", nil} {
+		if text, bad := s.call("aivoicebus_thread", map[string]any{"id": root.ID, "after": value}); !bad || !strings.Contains(text, "after needs a full message id") {
+			t.Fatalf("invalid cursor: %v %q", bad, text)
+		}
+	}
 }

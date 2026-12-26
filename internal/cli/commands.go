@@ -762,6 +762,15 @@ func thread(args []string, s Streams) error {
 	if len(rest) != 1 {
 		return outbox.Usagef("usage: thread <id> [--after MESSAGE_ID] [--json | --digest | --close-stale [--stale-after 30m]]")
 	}
+	afterSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "after" {
+			afterSet = true
+		}
+	})
+	if afterSet && strings.TrimSpace(*after) == "" {
+		return outbox.Usagef("--after needs a full message id; omit the flag to read the whole thread")
+	}
 	if *stale && (*asJSON || *digest || *after != "") {
 		return outbox.Usagef("--close-stale writes an [end]; it does not combine with --json, --digest or --after: run it again with one of them")
 	}

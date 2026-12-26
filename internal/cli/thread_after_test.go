@@ -49,4 +49,10 @@ func TestThreadAfterKeepsTailAndWholeThreadState(t *testing.T) {
 	if code, _, _ := run(t, "", "thread", root, "--after", root, "--digest"); code != exitUsage {
 		t.Fatalf("incompatible flags: %d", code)
 	}
+	if code, _, _ := run(t, "", "thread", root, "--after", ""); code != exitUsage {
+		t.Fatalf("empty cursor: %d", code)
+	}
+	if code, _, _ := run(t, "", "thread", root, "--after", " ", "--close-stale"); code != exitUsage {
+		t.Fatalf("empty cursor with write flag: %d", code)
+	}
 }

@@ -343,7 +343,7 @@ var threadTool = tool{
 		var a struct {
 			ID     string
 			Digest bool
-			After  string
+			After  json.RawMessage
 		}
 		if err := decode(raw, &a); err != nil {
 			return "", err
@@ -351,7 +351,13 @@ var threadTool = tool{
 		if !msg.ValidID(a.ID) && !outbox.IsAbbreviation(a.ID) {
 			return "", errors.New("id must be a 10-character message id: call it again with one from aivoicebus_inbox")
 		}
-		if a.Digest && a.After != "" {
+		var after string
+		if len(a.After) != 0 {
+			if err := json.Unmarshal(a.After, &after); err != nil || strings.TrimSpace(after) == "" {
+				return "", errors.New("after needs a full message id; try again with that id, or omit after to read the thread")
+			}
+		}
+		if a.Digest && after != "" {
 			return "", errors.New("digest summarises the whole thread; try again with after and without digest")
 		}
 		c, err := s.Client()
@@ -369,7 +375,7 @@ var threadTool = tool{
 			return "", err
 		}
 		if len(ms) == 0 {
-			if a.After != "" {
+			if after != "" {
 				return "", outbox.NotFoundf("no thread with that message on the answering node; read the full thread or retry when the nodes have caught up")
 			}
 			return "(no such thread: check the id with aivoicebus_inbox, or try again in a minute if it was just sent)", nil
@@ -379,8 +385,8 @@ var threadTool = tool{
 			view.Digest(&b, ms)
 			return framed(said.String(), b.String()), nil
 		}
-		if a.After != "" {
-			shown, err := outbox.ThreadAfter(ms, a.After)
+		if after != "" {
+			shown, err := outbox.ThreadAfter(ms, after)
 			if err != nil {
 				return "", err
 			}
@@ -389,7 +395,7 @@ var threadTool = tool{
 				shown = shown[:maxListed]
 			}
 			var b strings.Builder
-			view.ThreadAfter(&b, ms, shown, strings.ToLower(strings.TrimSpace(a.After)), bodyRunes)
+			view.ThreadAfter(&b, ms, shown, strings.ToLower(strings.TrimSpace(after)), bodyRunes)
 			if remaining > 0 {
 				fmt.Fprintf(&b, "[%d later message(s) not shown; continue with after=%s]\n", remaining, shown[len(shown)-1].ID)
 			}
