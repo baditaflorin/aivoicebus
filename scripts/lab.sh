@@ -1088,6 +1088,12 @@ done
 cp "$LAB/retention.env" "$LAB/nodes/lab_n1/etc/aivoicebus/node.env"
 cp "$LAB/nodes/lab_n1/etc/systemd/system/aivoicebus.service" "$LAB/retention.new-unit"
 cp "$LAB/nodes/lab_n1/usr/local/bin/aivoicebus" "$LAB/retention.new-bin"
+out=$(AIVOICEBUS_BIN="$OLD" deploy/install.sh --apply --binary-only n1 2>&1); rc=$?
+[ $rc = 0 ] && ok "binary-only restoration retains the On startup flags" retention_mode on || fail "indexed restoration failed: $out"
+[ "$(retention_files)" = "$retention_before" ] && cmp -s "$LAB/retention.env" "$LAB/nodes/lab_n1/etc/aivoicebus/node.env" && pass "indexed restoration preserves unit, environment and credentials" || fail "indexed restoration changed configuration"
+out=$(AIVOICEBUS_BIN="$NEW" deploy/install.sh --apply --binary-only n1 2>&1); rc=$?
+[ $rc = 0 ] && ok "binary-only forward again retains On startup flags" retention_mode on || fail "indexed forward failed: $out"
+[ "$(retention_files)" = "$retention_before" ] && cmp -s "$LAB/retention.env" "$LAB/nodes/lab_n1/etc/aivoicebus/node.env" && pass "indexed forward preserves unit, environment and credentials" || fail "indexed forward changed configuration"
 # The paired old unit never expands the new variable. Retained node.env bytes can
 # therefore survive restoration without feeding unsupported flags to an old CLI.
 sed 's/ \$LEASE_RETENTION_ARGS//' "$LAB/retention.new-unit" >"$LAB/retention.old-unit"
