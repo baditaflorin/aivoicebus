@@ -201,8 +201,8 @@ func soundHooksAdvice(s Streams) {
 	min, every := st.Turn()
 	fmt.Fprintln(s.Out, "\nThe agent now taps `approval` when it waits for you (a permission, a choice) and `done` when a turn that lasted "+turnWords(min, every)+" ends.")
 	fmt.Fprintln(s.Out, "Change the time with `aivoicebus sound hooks after 2m` (or `every`); remove the hooks with `aivoicebus sound hooks uninstall`.")
-	if !sound.Enabled() {
-		fmt.Fprintln(s.Out, "!! sounds are off, so the hooks do nothing yet: `aivoicebus sound on`")
+	if !sound.Active() {
+		fmt.Fprintln(s.Out, "!! sounds are off, so the hooks do nothing yet: `aivoicebus sound on` (the keyboard light is off too: `aivoicebus light on`)")
 	}
 }
 
@@ -278,9 +278,10 @@ func soundHooksStatus(rest []string, asJSON bool, s Streams) error {
 		return writeJSON(s.Out, struct {
 			Tools     []agentcfg.SoundHookState `json:"tools"`
 			Sounds    bool                      `json:"sounds"`
+			Light     bool                      `json:"light"`      // the keyboard light is on: the hooks flash it as well
 			TurnSecs  int                       `json:"turn_secs"`  // the end of a turn taps when it lasted this long
 			EveryTurn bool                      `json:"every_turn"` // ... or whatever its length
-		}{states, sound.Enabled(), int(min / time.Second), every})
+		}{states, sound.Enabled(), sound.LightEnabled(), int(min / time.Second), every})
 	}
 	for _, h := range states {
 		switch h.State {
@@ -299,8 +300,8 @@ func soundHooksStatus(rest []string, asJSON bool, s Streams) error {
 	}
 	fmt.Fprintln(s.Out, "grok    no hook for these moments, so none")
 	fmt.Fprintln(s.Out, soundTurnLine(st))
-	if !sound.Enabled() {
-		fmt.Fprintln(s.Out, "!! sounds are off, so the hooks do nothing: `aivoicebus sound on`")
+	if !sound.Active() {
+		fmt.Fprintln(s.Out, "!! sounds are off, so the hooks do nothing: `aivoicebus sound on` (the keyboard light is off too: `aivoicebus light on`)")
 	}
 	return nil
 }

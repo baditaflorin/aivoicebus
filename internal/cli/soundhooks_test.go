@@ -248,3 +248,29 @@ func TestTapIsInTheHelp(t *testing.T) {
 		t.Fatalf("completion offers its flags: %d %q", code, out)
 	}
 }
+
+// The hooks reach the keyboard light as they reach the trackpad, so a Mac with only the light on has nothing to be
+// warned about: `sound hooks` says "do nothing" only when no output is on.
+func TestSoundHooksStatusWarnsOnlyWhenNoOutputIsOn(t *testing.T) {
+	soundHome(t)
+	t.Setenv("AIVOICEBUS_SOUND", "0")
+	t.Setenv("AIVOICEBUS_LIGHT", "0")
+	if code, out, _ := run(t, "", "sound", "hooks"); code != 0 || !strings.Contains(out, "!! sounds are off, so the hooks do nothing") || !strings.Contains(out, "aivoicebus light on") {
+		t.Fatalf("nothing on: %d %q", code, out)
+	}
+	t.Setenv("AIVOICEBUS_LIGHT", "1")
+	if code, out, _ := run(t, "", "sound", "hooks"); code != 0 || strings.Contains(out, "!!") {
+		t.Fatalf("the light alone is an output: %d %q", code, out)
+	}
+	code, out, _ := run(t, "", "sound", "hooks", "status", "--json")
+	var st struct {
+		Sounds bool `json:"sounds"`
+		Light  bool `json:"light"`
+	}
+	if err := json.Unmarshal([]byte(out), &st); err != nil || code != 0 || st.Sounds || !st.Light {
+		t.Fatalf("the JSON says which output is on: %d %q %v", code, out, err)
+	}
+	if code, out, e := run(t, "", "tap", "--verbose", "done"); code != 0 || e != "" || !strings.Contains(out, "no tap: ") || !strings.Contains(out, "keyboard light has no pattern for done") {
+		t.Fatalf("with the light on the reason is the light's, not a flat 'everything is off': %d %q %q", code, out, e)
+	}
+}
