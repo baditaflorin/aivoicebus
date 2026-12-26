@@ -1,0 +1,78 @@
+package person
+
+import (
+	"regexp"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+// notFromAPage finds what an answer from a web page must never authorise: deletions, spending, what cannot be undone,
+// wider access. Merges, deploys and loads of data may be approved from the page. It matches words, so it is a net and not a proof: it errs towards asking in the app, and an agent
+// that words such a question otherwise gets past it.
+var notFromAPage = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:` + strings.Join([]string{
+	`delet`, `remov`, `eras`, `wip(?:e|ing)`, `destroy`, `drop`, `purg`, `truncat`, `overwrit`, `discard`, `prun`, `uninstall`, `rm[^\p{L}]`, `force`, `hard reset`, `reset --hard`,
+	`pay`, `paid`, `buy`, `purchas`, `spend`, `cost`, `pric`, `invoice`, `billing`, `subscri`, `money`, `refund`, `budget`,
+	`irrevers`, `permanent`, `cannot be undone`, `can't be undone`, `publish`, `release`,
+	`access`, `permission`, `grant`, `authori[sz]`, `privileg`, `sudo`, `admin`, `credential`, `password`, `passkey`, `secret`, `token`, `firewall`, `make public`, `expos`, `disabl`, `bypass`,
+	`șterg`, `şterg`, `sterg`, `elimin`, `plăt`, `plat[ae]`, `cumpăr`, `cumpar`, `cheltui`, `ireversibil`, `acces`, `permisiun`, `parol`,
+}, "|") + `)|[$€£]\s?\d|\d\s?[$€£]`)
+
+var (
+	aboutProduction = regexp.MustCompile(`(?i)(?:^|[^\p{L}])production`)
+	mergeOrDeploy   = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:merg(?:e|ing)|deploy)`)
+	loadsData       = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:load(?:s|ed|ing)?|import(?:s|ed|ing|ă|a|ăm|am|ați|ul|ului|are|area)?|[îi]nc[ăa]rc\p{L}*)(?:$|[^\p{L}])`)
+	replacesData    = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:replac|instead of|[îi]nlocui|suprascri)`)
+	// loadOnServers is the other load: how busy a server is, and what is named after it.
+	loadOnServers = regexp.MustCompile(`(?i)load[\s-]*(?:balanc|test|averag|shed|limit|spike|on[^\p{L}]|is[^\p{L}])\p{L}*|(?:production|server|database|cpu|system|memory|disk|high|heavy|peak)\s+load(?:$|[^\p{L}])`)
+)
+
+// harmless are words of design and engineering that hold one of those stems and decide nothing. They are taken out
+// before the text is judged, so keep them narrow: "accessible" stays kept (a bucket can be publicly accessible), so do
+// "drop in" and "drop zone" written apart, and a configuration "drop-in" (it can change who may log in).
+var harmless = regexp.MustCompile(`(?i)(^|[^\p{L}])(?:` + strings.Join([]string{
+	`payloads?`, `dropdowns?`, `drop-(?:down|off|shadow)s?`, `drop-in[\s-]replacements?`, `drag[\s-]and[\s-]drop`,
+	`accessibility`, `accesibilit[aă]\p{L}*`, `secretar\p{L}*`, `tokeni[sz]\p{L}*`, `(?:design|colou?r|spacing|typography)[\s-]tokens?`,
+	`(?:bundle|size|word|error|performance|web-vitals|latency)[\s-]budgets?(?:-baseline)?`,
+	`administrative[\s-](?:units?|divisions?|regions?|areas?|boundar(?:y|ies)|levels?)`,
+}, "|") + `)($|[^\p{L}\p{N}_-])`)
+
+// KeptBy is the word that keeps text, one question with its choices, from being decided by an answer from a page, "" when
+// the page may decide it. Production alone is such a thing; merging, deploying or loading data to production is not,
+// unless the load replaces what is there.
+func KeptBy(text string) string {
+	text = harmless.ReplaceAllString(text, "${1} ${2}")
+	if w := wordAt(notFromAPage, text); w != "" {
+		return w
+	}
+	load := loadsData.MatchString(loadOnServers.ReplaceAllString(text, " "))
+	if load {
+		return wordAt(replacesData, text)
+	}
+	if mergeOrDeploy.MatchString(text) {
+		return ""
+	}
+	return wordAt(aboutProduction, text)
+}
+
+// wordAt is the whole word at re's first match in text: the lists hold stems, and a person reads words.
+func wordAt(re *regexp.Regexp, text string) string {
+	at := re.FindStringIndex(text)
+	if at == nil {
+		return ""
+	}
+	start, end := at[0], at[1]
+	if r, n := utf8.DecodeRuneInString(text[start:]); !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '$' && r != '€' && r != '£' {
+		start += n // the character the pattern wants before a word
+	}
+	for end < len(text) {
+		r, n := utf8.DecodeRuneInString(text[end:])
+		if !unicode.IsLetter(r) {
+			break
+		}
+		end += n
+	}
+	return strings.ToLower(strings.TrimRightFunc(text[start:end], func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '$' && r != '€' && r != '£'
+	}))
+}

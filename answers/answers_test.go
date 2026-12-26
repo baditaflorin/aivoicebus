@@ -62,6 +62,7 @@ func (l *lab) start(t *testing.T) {
 
 type page struct {
 	Questions []Item `json:"questions"`
+	AppOnly   []Item `json:"app_only"`
 	Ended     []Item `json:"ended"`
 	Until     int64  `json:"held_until"`
 	Error     string `json:"error"`
@@ -277,5 +278,50 @@ func TestWhatTheRelayRefuses(t *testing.T) {
 		if len(ps) != 1 || ps[0].kind != person.WireRelease || len(l.r.s.Items) != 0 {
 			t.Errorf("%s: %+v", from, ps)
 		}
+	}
+}
+
+func TestAQuestionKeptInItsAppIsShownAndTakesNoAnswer(t *testing.T) {
+	l := newLab(t)
+	b := l.key.SignInFor(t, 20*time.Minute, nil)
+	asked := func(id, word string) msg.Message {
+		body, err := person.Wire(person.WireAsk, person.Question{ID: id, Machine: "air", Session: "s-1", Asked: `[{"question":"Delete it?"}]`, At: time.Now(), AppOnly: word})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return msg.Message{From: "air/question." + id, Body: body}
+	}
+	if ps := l.r.take(asked("a1", "delete"), time.Now()); len(ps) != 0 || len(l.r.s.Items) != 0 {
+		t.Fatal("with no hold it is neither kept nor answered:", ps)
+	}
+	l.do(t, "POST", "/signin", b.SignIn)
+	l.r.mu.Lock()
+	l.r.s.Strangers["air"] = stranger{At: time.Now()}
+	l.r.mu.Unlock()
+	if ps := l.r.take(asked("a1", "delete"), time.Now()); len(ps) != 0 {
+		t.Fatal("no hook waits for a reply:", ps)
+	}
+	if len(l.r.s.Strangers) != 1 {
+		t.Fatal("the notice says nothing about the passkey: the machine still does not know it")
+	}
+	p, _ := l.do(t, "GET", "/", nil)
+	if len(p.Questions) != 0 || len(p.AppOnly) != 1 || p.AppOnly[0].AppOnly != "delete" || p.AppOnly[0].Machine != "air" {
+		t.Fatalf("%+v", p)
+	}
+	if p, code := l.do(t, "POST", "/answer", b.Answer(t, p.AppOnly[0].Question, nil, "Yes")); code != http.StatusConflict || !strings.Contains(p.Error, "only be answered on air") {
+		t.Fatal(code, p.Error)
+	}
+	l.r.take(asked("a2", ""), time.Now()) // the session went on to another question
+	if p, _ = l.do(t, "GET", "/", nil); len(p.AppOnly) != 0 || len(p.Questions) != 1 {
+		t.Fatalf("%+v", p)
+	}
+}
+
+func TestTheRelaySaysWhichTextsAPageMayNotDecide(t *testing.T) {
+	l := newLab(t)
+	w := httptest.NewRecorder()
+	l.h.ServeHTTP(w, httptest.NewRequest("POST", "/check", strings.NewReader(`{"texts":["Cards or list?","Delete it?"]}`)))
+	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"kept":["","delete"]}` {
+		t.Fatal(w.Code, w.Body.String())
 	}
 }

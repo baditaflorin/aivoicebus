@@ -74,6 +74,10 @@ type Question struct {
 	Title   string    `json:"title,omitempty"`
 	Asked   string    `json:"asked"` // []Ask as JSON: the page signs this very text
 	At      time.Time `json:"at"`
+	// AppOnly is the word that keeps the question in its agent's app (KeptBy). Such a question is only shown on the page,
+	// so that the person knows where it waits: nothing listens for an answer. A relay that does not know the field
+	// refuses the whole message, so an older one never offers it as answerable.
+	AppOnly string `json:"app_only,omitempty"`
 }
 
 // Held asks the page whether it keeps questions; ID names the question the hook waits with, "" when it only wants to know.

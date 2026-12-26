@@ -266,7 +266,9 @@ func (r *Relay) letGo() []parcel {
 	for _, it := range r.s.Items {
 		if it.Done.IsZero() && it.State != Sent && !it.Idle {
 			it.State, it.Done = person.Closed, time.Now()
-			out = append(out, parcel{it.From, person.WireRelease, struct{}{}})
+			if it.AppOnly == "" {
+				out = append(out, parcel{it.From, person.WireRelease, struct{}{}})
+			}
 		}
 	}
 	return out
@@ -330,7 +332,7 @@ func (r *Relay) take(m msg.Message, now time.Time) []parcel {
 	defer r.save()
 	host := msg.HostOf(m.From)
 	switch person.WireKind(m.Body) {
-	case person.WireAsk, person.WireHeld:
+	case person.WireHeld:
 		delete(r.s.Strangers, host) // it says so again if it still does not know the passkey
 	}
 	switch person.WireKind(m.Body) {
@@ -351,7 +353,15 @@ func (r *Relay) take(m msg.Message, now time.Time) []parcel {
 			now.Sub(q.At) > time.Minute { // stale
 			return []parcel{{m.From, person.WireRelease, struct{}{}}} // never nothing: a hook that has the sign-in waits without a reply
 		}
+		r.movedOn(q.Machine, q.Session, q.ID)
 		ps := r.held(m.From, now)
+		if q.AppOnly != "" { // shown, never answered: no hook waits, so nothing is replied. It did not check the passkey either
+			if ps[0].kind == person.WireSignIn && r.s.Items[q.ID] == nil && r.count(false) < maxItems {
+				r.s.Items[q.ID] = &Item{Question: q, State: Waiting, From: m.From}
+			}
+			return nil
+		}
+		delete(r.s.Strangers, host) // it says so again if it still does not know the passkey
 		if ps[0].kind != person.WireSignIn {
 			return ps
 		}
@@ -373,6 +383,7 @@ func (r *Relay) take(m msg.Message, now time.Time) []parcel {
 			now.Sub(e.At) > person.HoldTTL {
 			return nil
 		}
+		r.movedOn(e.Machine, e.Session, e.ID)
 		switch it := r.s.Items[e.ID]; {
 		case it == nil && r.count(true) < maxIdle:
 			r.s.Items[e.ID] = &Item{Question: e.Question, State: Waiting, From: m.From, Idle: true, Asleep: e.Asleep}
@@ -433,6 +444,16 @@ func (r *Relay) take(m msg.Message, now time.Time) []parcel {
 	return nil
 }
 
+// movedOn drops what was shown as waiting in session's app once the session brings another question: it went on. The
+// caller holds the lock.
+func (r *Relay) movedOn(machine, session, but string) {
+	for id, it := range r.s.Items {
+		if it.AppOnly != "" && id != but && it.Machine == machine && it.Session == session && session != "" {
+			delete(r.s.Items, id)
+		}
+	}
+}
+
 // count is how many questions are here, of turns that are over or of agents that wait. The caller holds the lock.
 func (r *Relay) count(idle bool) (n int) {
 	for _, it := range r.s.Items {
@@ -454,7 +475,7 @@ func bad(w http.ResponseWriter, code int, why string) {
 	reply(w, code, map[string]string{"error": why})
 }
 
-// Handler serves GET / (the questions; with ?hidden=1 it does not count as the person looking), and POST /signin, /passkey (a public key the browser made), /unhold, /answer and /release. Whoever mounts it lets only
+// Handler serves GET / (the questions; with ?hidden=1 it does not count as the person looking), and POST /signin, /passkey (a public key the browser made), /unhold, /answer, /release and /check (which of some texts a page may not decide, and for which word). Whoever mounts it lets only
 // the person's own web session in, and refuses requests from other sites.
 func (r *Relay) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -509,7 +530,7 @@ func (r *Relay) Handler() http.Handler {
 		var ps []parcel
 		told := map[string]bool{}      // the questions of turns that are over share one inbox a machine
 		for _, it := range r.s.Items { // what waits already now waits for as long as this says
-			if it.Done.IsZero() && !told[it.From] {
+			if it.Done.IsZero() && it.AppOnly == "" && !told[it.From] {
 				told[it.From] = true
 				r.gave[it.From] = s.Nonce
 				ps = append(ps, parcel{it.From, person.WireSignIn, s})
@@ -562,7 +583,7 @@ func (r *Relay) Handler() http.Handler {
 		}
 		it.State, it.Done = person.Closed, time.Now()
 		r.save()
-		if it.Idle {
+		if it.Idle || it.AppOnly != "" {
 			return nil, 0, "" // nobody waits
 		}
 		return []parcel{{it.From, person.WireRelease, struct{}{}}}, 0, ""
@@ -578,9 +599,28 @@ func (r *Relay) Handler() http.Handler {
 		if it == nil || !it.Done.IsZero() || it.State != Waiting && it.State != person.Refused {
 			return nil, http.StatusConflict, "That question no longer waits here."
 		}
+		if it.AppOnly != "" {
+			return nil, http.StatusConflict, "That one can only be answered on " + it.Machine + "."
+		}
 		it.State, it.Why, it.Sent = Sent, "", time.Now()
 		r.save()
 		return []parcel{{it.From, person.WireAnswer, a}}, 0, ""
+	})
+	mux.HandleFunc("POST /check", func(w http.ResponseWriter, q *http.Request) {
+		var b struct {
+			Texts []string `json:"texts"`
+		}
+		d := json.NewDecoder(http.MaxBytesReader(w, q.Body, maxBody))
+		d.DisallowUnknownFields()
+		if d.Decode(&b) != nil || len(b.Texts) > maxItems {
+			bad(w, http.StatusBadRequest, "Send at most 200 texts.")
+			return
+		}
+		kept := make([]string, len(b.Texts))
+		for i, t := range b.Texts {
+			kept[i] = person.KeptBy(t)
+		}
+		reply(w, http.StatusOK, map[string][]string{"kept": kept})
 	})
 	return mux
 }
@@ -603,6 +643,7 @@ func (r *Relay) list(w http.ResponseWriter) {
 	out := struct {
 		Questions []item `json:"questions"`
 		Ended     []item `json:"ended"`      // of turns that are over: nobody waits, an answer wakes the session
+		AppOnly   []item `json:"app_only"`   // waiting in their agent's app: shown with where, never answered here
 		Until     int64  `json:"held_until"` // unix seconds; 0: questions are not kept here
 		Now       int64  `json:"now"`
 		Trouble   string `json:"trouble,omitempty"`
@@ -610,7 +651,7 @@ func (r *Relay) list(w http.ResponseWriter) {
 		Passkeys []string  `json:"passkeys"`          // public keys made for this page
 		Passkey  string    `json:"passkey,omitempty"` // the one of the sign-in that is on, when it is one of them
 		Unknown  []unknown `json:"unknown"`           // machines that take no answers of whoever signed in
-	}{Questions: []item{}, Ended: []item{}, Now: now.UnixMilli(), Trouble: r.trouble, Passkeys: append([]string{}, r.s.Passkeys...), Unknown: []unknown{}}
+	}{Questions: []item{}, Ended: []item{}, AppOnly: []item{}, Now: now.UnixMilli(), Trouble: r.trouble, Passkeys: append([]string{}, r.s.Passkeys...), Unknown: []unknown{}}
 	if r.s.Hold.Hold > now.Unix() {
 		out.Until, out.Passkey = r.s.Hold.Hold, r.s.By
 	}
@@ -622,10 +663,16 @@ func (r *Relay) list(w http.ResponseWriter) {
 		if it.Idle {
 			l = &out.Ended
 		}
+		if it.AppOnly != "" {
+			if !it.Done.IsZero() {
+				continue
+			}
+			l = &out.AppOnly
+		}
 		*l = append(*l, item{it.Question, it.State, it.Why, !it.Done.IsZero(), it.Asleep})
 	}
 	r.mu.Unlock()
-	for _, l := range [][]item{out.Questions, out.Ended} {
+	for _, l := range [][]item{out.Questions, out.Ended, out.AppOnly} {
 		sort.Slice(l, func(i, j int) bool { return l[i].At.Before(l[j].At) || l[i].At.Equal(l[j].At) && l[i].ID < l[j].ID })
 	}
 	reply(w, http.StatusOK, out)
