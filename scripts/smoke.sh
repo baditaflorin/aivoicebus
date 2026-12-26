@@ -111,6 +111,8 @@ step inbox --ack
 step inbox
 step inbox --all
 step inbox --all --full # whole bodies under their headers: what `inbox` printed before the one-line form
+step inbox --all --limit 1 # historical pages are read-only
+step inbox --all --limit 1 --after "$ID"
 step send --to imac/claude --re "$ID" "answer"
 step thread "$ID"
 step thread

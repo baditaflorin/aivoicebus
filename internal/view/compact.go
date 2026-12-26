@@ -16,6 +16,9 @@ import (
 // alone is shown up to DirectWhole: opening it would cost far more than its text.
 const CompactBody = 160
 
+// InboxHistoryPageNote explains why a page cursor cannot establish a snapshot.
+const InboxHistoryPageNote = "[aivoicebus] Inbox history follows the answering node's current order. Earlier messages may have changed or arrived late; read again from the first page when needed."
+
 // compactTargetRunes is the longest target shown on a compact line: a selector is a few terms, and
 // the whole of it is in `thread`.
 const compactTargetRunes = 60
