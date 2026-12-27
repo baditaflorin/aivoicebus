@@ -362,7 +362,9 @@ grep -q . "$HOME/.config/aivoicebus/token.nodes" 2>/dev/null && fail "rotation p
 section "a machine's own token: bound to that machine and revocable alone"
 MT="$HOME/.config/aivoicebus/machine-tokens/lab"
 out=$(deploy/machine-token.sh add lab 2>&1); has "a dry run says what it would do" "dry run only" "$out"; [ ! -e "$MT" ] && pass "and makes nothing" || fail "dry run made a token"
-out=$(deploy/machine-token.sh add lab --apply 2>&1); has "add: the machine gets a token" "lab has its own token" "$out"
+# This is a successful refresh, which can wait for startup's peer/share recovery.
+# Give it the operator's readiness budget; the lab's short default still bounds failure scenarios.
+out=$(env -u AIVOICEBUS_HEALTH_WAIT deploy/machine-token.sh add lab --apply 2>&1); has "add: the machine gets a token" "lab has its own token" "$out"
 [ "$(stat -c %a "$MT")" = 600 ] && pass "its file is mode 600" || fail "machine token mode $(stat -c %a "$MT")"
 lacks "and the token is never printed" "$(cat "$MT")" "$out"
 for i in 1 2 3 4; do [ "$(code "$MT" "$(url $i)/v1/who")" = 200 ] && pass "node $i accepts it" || fail "node $i rejects the machine token"; done
