@@ -54,6 +54,11 @@ func hookCmd(args []string, s Streams) error {
 	return nil
 }
 
+// The reply loop measures local arrival time. Keeping the clock and wait together
+// lets its tests advance both without a wall-clock scheduling assumption.
+var replyWaitNow = time.Now
+var replyWaitFor = waitFor
+
 func send(args []string, s Streams) error { return sendImpl(args, s, false, true) }
 
 // reply is send with --re taken from the last unread message when it is not given.
@@ -433,12 +438,12 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 			}
 		}
 		fmt.Fprintf(s.Err, "waiting up to %s for an answer in thread %s...\n", waitReply.String(), out.Thread)
-		deadline := time.Now().Add(*waitReply)
+		deadline := replyWaitNow().Add(*waitReply)
 		cur := out
 		// Who took the current task, when, and when they last said how it goes (a claim or progress):
 		// the local time it arrived drives the quiet timer, the node's times are what the alert says.
 		var takenAt, lastWordAt, lastHeard time.Time
-		claimBy := time.Now().Add(*claimWithin) // with --fallback: when the current target's turn ends
+		claimBy := replyWaitNow().Add(*claimWithin) // with --fallback: when the current target's turn ends
 		quietSaid := false
 		held := false // ask: the nodes say the one session asked read it, or cannot say: not moved on
 		quiet := time.Duration(0)
@@ -483,16 +488,16 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 			}
 			out = cur
 			takenBy, takenAt, lastWordAt, lastHeard, quietSaid, held = "", time.Time{}, time.Time{}, time.Time{}, false, false
-			claimBy = time.Now().Add(*claimWithin)
+			claimBy = replyWaitNow().Add(*claimWithin)
 			return nil
 		}
 		for {
-			window := time.Until(deadline)
+			window := deadline.Sub(replyWaitNow())
 			switch {
 			case takenBy == "" && !held && (len(fallbacks) > 0 || mv.ask):
-				window = min(window, max(time.Until(claimBy), 0))
+				window = min(window, max(claimBy.Sub(replyWaitNow()), 0))
 			case takenBy != "" && quiet > 0 && !quietSaid:
-				window = min(window, max(time.Until(lastHeard.Add(quiet)), 0))
+				window = min(window, max(lastHeard.Add(quiet).Sub(replyWaitNow()), 0))
 			}
 			if quiet > 0 && !quietSaid {
 				// A claim does not end a wait, so a wait that starts untaken looks again within
@@ -500,12 +505,12 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 				window = min(window, quiet)
 			}
 			progress := claimProgress(s)
-			got, err := waitFor(c, me, tasks.Filter{Thread: cur.Thread, Progress: func(m msg.Message) {
+			got, err := replyWaitFor(c, me, tasks.Filter{Thread: cur.Thread, Progress: func(m msg.Message) {
 				if !msg.SaysNobodyTook(m) { // a decline or a node's "still untaken" takes nothing: the task can still move on
 					if takenBy == "" {
 						takenBy, takenAt = m.From, m.At
 					}
-					lastWordAt, lastHeard = m.At, time.Now()
+					lastWordAt, lastHeard = m.At, replyWaitNow()
 				}
 				progress(m)
 			}}, window, 3*time.Second)
@@ -515,18 +520,18 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 			if !errors.Is(err, tasks.ErrTimeout) {
 				return err
 			}
-			if takenBy != "" && quiet > 0 && !quietSaid && time.Since(lastHeard) >= quiet {
+			if takenBy != "" && quiet > 0 && !quietSaid && replyWaitNow().Sub(lastHeard) >= quiet {
 				quietSaid = true
-				line := tasks.SilentText(tasks.Silent{ID: cur.ID, To: cur.To, By: takenBy, TakenAt: takenAt, LastWord: lastWordAt}, time.Now())
+				line := tasks.SilentText(tasks.Silent{ID: cur.ID, To: cur.To, By: takenBy, TakenAt: takenAt, LastWord: lastWordAt}, replyWaitNow())
 				fmt.Fprintf(s.Err, "[aivoicebus] %s. Ask them: aivoicebus reply --re %s \"...\"\n", strings.TrimPrefix(line, "aivoicebus: "), cur.ID)
-				if len(fallbacks) > 0 && time.Until(deadline) >= time.Second {
+				if len(fallbacks) > 0 && deadline.Sub(replyWaitNow()) >= time.Second {
 					if err := moveOn(fmt.Sprintf("%s took it and then said nothing for %s", view.Name(takenBy, msg.MaxIdentity), quiet.String())); err != nil {
 						return err
 					}
 				}
 				continue
 			}
-			if time.Until(deadline) < time.Second {
+			if deadline.Sub(replyWaitNow()) < time.Second {
 				if mv.ask && takenBy == "" && !held { // nobody took it at all: take it back (exit 3)
 					fallbacks = nil
 					return moveOn(fmt.Sprintf("nobody took it within %s", waitReply.String()))
@@ -535,19 +540,19 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 				if *asJSON {
 					_ = writeJSON(s.Out, result(cur, nil, "timeout"))
 				}
-				if exp, ok := cur.ExpiresAt(); ok && cur.Kind == msg.KindTask && takenBy == "" && time.Now().After(exp) {
+				if exp, ok := cur.ExpiresAt(); ok && cur.Kind == msg.KindTask && takenBy == "" && replyWaitNow().After(exp) {
 					return outbox.Tag("task-expired-waiting", exitError{exitTimeout}) // for `aivoicebus retro`
 				}
 				return exitError{exitTimeout}
 			}
 			// Nobody took it in --claim-within: take it back there and give it to the next target.
 			// (A window can end sooner, to look at the quiet timer: that is not this.)
-			if takenBy == "" && !held && (len(fallbacks) > 0 || mv.ask) && !time.Now().Before(claimBy) {
+			if takenBy == "" && !held && (len(fallbacks) > 0 || mv.ask) && !replyWaitNow().Before(claimBy) {
 				if mv.ask { // a session asked may answer without claiming: once it read it, it has it
 					if by, how, known := tasks.TakenBy(c, cur); !known || by != "" {
 						held = true
 						if by != "" {
-							takenBy, lastHeard = by, time.Now()
+							takenBy, lastHeard = by, replyWaitNow()
 							fmt.Fprintf(s.Err, "[aivoicebus] %s %s; still waiting for the answer...\n", view.Name(by, msg.MaxIdentity), how)
 						}
 						continue
