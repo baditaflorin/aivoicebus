@@ -602,9 +602,22 @@ nodectl 4 start
 eventually "n4 is back under the usual unit" 15 takes "$TOKEN_FILE" 4
 
 section "a canary's earlier restart does not fail a good release"
+prior_release=$(version_of 1)
+[ -n "$prior_release" ] || { fail "the canary has no known release before the induced restart"; exit 1; }
 kill -KILL "$(serve_pid 1)"
 restarted_once() { [ "$(cat "$LAB/nodes/lab_n1/run/nrestarts" 2>/dev/null)" = 1 ]; }
 eventually "the supervisor restarted node 1 once" 10 restarted_once
+# The supervisor increments its restart count before starting the process. The
+# good-release test must start with an authenticated, peer-ready canary again.
+canary_ready_for_rollout() {
+  restarted_once && ( . deploy/ops.sh
+    is_shared_token "$TOKEN_FILE" 127.0.0.11 &&
+      AIVOICEBUS_VERIFY_WAIT=1 verify_node 127.0.0.11 "$TOKEN_FILE" "$prior_release"
+  ) >/dev/null 2>&1
+}
+ready=""
+for _ in $(seq 1 40); do canary_ready_for_rollout && { ready=1; break; }; sleep 1; done
+[ -n "$ready" ] && pass "the restarted canary is on its prior release with peer links and shared auth" || { fail "the restarted canary is not ready for a good rollout"; exit 1; }
 out=$(deploy/rollout.sh "$REL6" --unsigned --apply --soak 3 2>&1); rc=$?
 [ $rc = 0 ] && pass "the rollout succeeds (the baseline is taken after the install)" || { fail "rollout exit $rc"; echo "$out" | tail -15; }
 has "the canary soaked" "canary stable" "$out"
