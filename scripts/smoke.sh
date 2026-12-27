@@ -111,8 +111,14 @@ step inbox --ack
 step inbox
 step inbox --all
 step inbox --all --full # whole bodies under their headers: what `inbox` printed before the one-line form
-step inbox --all --limit 1 # historical pages are read-only
-step inbox --all --limit 1 --after "$ID"
+# The random ids choose the first page: normalize its body and continue using its actual cursor.
+echo '$ aivoicebus inbox --all --limit 1'
+page=$("$BIN" inbox --all --limit 1)
+printf '%s\n' "$page" | norm | sed -E 's/(hello there|from stdin)$/<PAGE_BODY>/'
+echo '[exit 0]'
+PAGE_ID=$(printf '%s\n' "$page" | sed -n 's/.* --after \([0-9a-f]\{10\}\)].*/\1/p')
+[ -n "$PAGE_ID" ]
+step inbox --all --limit 1 --after "$PAGE_ID" | sed -E 's/(hello there|from stdin)$/<PAGE_BODY>/'
 step send --to imac/claude --re "$ID" "answer"
 step thread "$ID"
 step thread

@@ -87,7 +87,7 @@ var inboxTool = tool{
 		"all":   flag("include messages already read or expired"),
 		"ack":   flag("mark the listed messages as read"),
 		"full":  flag("list each message whole (up to 1500 characters) instead of one line each"),
-		"after": str("full message id in the current all-history inbox order; continue after it (requires all: true and ack: false)"),
+		"after": str("exact full message id in id order; continue after it (requires all: true and ack: false)"),
 	}),
 	run: func(s *Server, raw json.RawMessage) (string, error) {
 		var a struct {
@@ -126,7 +126,7 @@ var inboxTool = tool{
 		}
 		shown := ms[:min(len(ms), maxListed)]
 		more := len(ms) - len(shown)
-		if a.All {
+		if a.All && !a.Ack {
 			shown, more, err = outbox.InboxHistoryPage(ms, after, outbox.InboxHistoryPageSize)
 			if err != nil {
 				return "", err
@@ -141,12 +141,14 @@ var inboxTool = tool{
 		}
 		view.OfferLines(&b, shown)
 		if more > 0 {
-			if a.All {
+			if a.All && !a.Ack {
 				full := ""
 				if a.Full {
 					full = ", full=true"
 				}
 				fmt.Fprintf(&b, "[+%d more; continue with after=%s, all=true, ack=false%s]\n", more, shown[len(shown)-1].ID, full)
+			} else if a.All {
+				fmt.Fprintf(&b, "[+%d more; for read-only history pages start with all=true, ack=false]\n", more)
 			} else {
 				fmt.Fprintf(&b, "[+%d more; call again after acknowledging these]\n", more)
 			}
@@ -154,7 +156,7 @@ var inboxTool = tool{
 		if after != "" && len(shown) == 0 {
 			fmt.Fprintln(&b, "(no messages after this id)")
 		}
-		if a.All && (after != "" || more > 0) {
+		if a.All && !a.Ack && (after != "" || more > 0) {
 			fmt.Fprintln(&b, view.InboxHistoryPageNote)
 		}
 		if a.Ack {

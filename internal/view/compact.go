@@ -17,7 +17,7 @@ import (
 const CompactBody = 160
 
 // InboxHistoryPageNote explains why a page cursor cannot establish a snapshot.
-const InboxHistoryPageNote = "[aivoicebus] Inbox history follows the answering node's current order. Earlier messages may have changed or arrived late; read again from the first page when needed."
+const InboxHistoryPageNote = "[aivoicebus] Inbox history pages use full message id order, independent of arrival time. The same ids page the same way across nodes. Earlier messages may have changed or arrived late; read again from the first page when needed."
 
 // compactTargetRunes is the longest target shown on a compact line: a selector is a few terms, and
 // the whole of it is in `thread`.
