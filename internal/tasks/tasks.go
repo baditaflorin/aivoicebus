@@ -188,7 +188,7 @@ func ValidOnly(o string) bool {
 
 // Filter says which arriving messages end a wait. With Progress set, a claim (someone took the
 // task) does not end it: it is reported through Progress and marked read, and the wait goes on
-// for the answer itself.
+// for the answer itself. A note that the one machine asked already has it is the answer (finishes).
 //
 // With Person set, a message meant for the person (msg.PersonOnly) never ends the wait as a
 // message: it goes to Person, which says whether it is news to tell the person about (then the
@@ -287,7 +287,7 @@ func Wait(ctx context.Context, c *client.Client, me string, f Filter, d, every t
 				_ = c.AckVia(m.ID, me, msg.ViaCLI, 0) // a task was taken: `status` says so, and nobody is woken for it
 				continue
 			}
-			if (m.Kind == msg.KindClaim || m.Kind == msg.KindProgress) && f.Progress != nil && (f.Stop == nil || !f.Stop(m)) {
+			if (m.Kind == msg.KindClaim || m.Kind == msg.KindProgress) && f.Progress != nil && (f.Stop == nil || !f.Stop(m)) && !finishes(c, m) {
 				f.Progress(m)
 				_ = c.AckVia(m.ID, me, msg.ViaCLI, 0)
 				continue

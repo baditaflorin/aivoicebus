@@ -133,6 +133,7 @@ func taskCmd(args []string, s Streams) error {
 			}
 		}
 		if inst != nil {
+			inst.alone(len(text) > 0, s)
 			text, flags = append([]string{inst.text}, text...), append(flags, inst.flags...)
 		}
 		return fanOut(strings.Split(each, ","), tool, strings.Join(text, " "), waitAll, flags, s)
@@ -151,7 +152,8 @@ func taskCmd(args []string, s Streams) error {
 			last = -1 // the one word was the machine: no text
 		}
 	}
-	if inst != nil { // the text it asks, before whatever the sender added, and its condition
+	if inst != nil { // what it asks, after the sender's own words, and the condition if that is all
+		inst.alone(last >= 0 || withThread != "", s)
 		if last < 0 {
 			rest = append(rest, inst.text)
 			last = len(rest) - 1

@@ -13,10 +13,14 @@ type Want struct {
 	Msg  msg.Message // who set it, when and until when
 	Cond msg.Cond
 	Met  bool
-	// Unchecked: this machine cannot tell (a tool that is not on its list), which is not "missing".
+	// Unchecked: this machine cannot tell, which is not "missing". Why says why not.
 	Unchecked bool
+	Why       string
 	Found     string // the version a tool said, when it is not enough
 }
+
+// notListed is why a tool that nobody listed here is not asked.
+const notListed = "not on this machine's list of tools (~/.config/aivoicebus/tools)"
 
 // Desired compares this machine with the records in ms (what a node still hands a reader here: withdrawn,
 // replaced, expired and settled ones are not in it). Of several about one thing the latest counts, whoever
@@ -42,17 +46,23 @@ func Desired(e Env, ms []msg.Message, now time.Time) []Want {
 	out := make([]Want, 0, len(keys))
 	for _, k := range keys {
 		w := latest[k]
-		if w.Cond.Kind == msg.CondTool {
-			name, _ := w.Cond.ToolArg()
+		if w.Cond.Kind == msg.CondTool { // asked once: a second run could answer otherwise, or run out of time
+			name, want := w.Cond.ToolArg()
 			var t Tool
 			if e.Tool != nil {
 				t = e.Tool(name)
 			}
-			if w.Unchecked = !t.Listed; t.Listed {
-				w.Found = t.Version
+			switch {
+			case !t.Listed:
+				w.Unchecked, w.Why = true, notListed
+			case t.Unchecked != "":
+				w.Unchecked, w.Why = true, t.Unchecked
+			default:
+				w.Found, w.Met = t.Version, atLeast(t.Version, want)
 			}
+		} else {
+			w.Met = e.Met(w.Cond)
 		}
-		w.Met = !w.Unchecked && e.Met(w.Cond)
 		out = append(out, w)
 	}
 	return out

@@ -13,8 +13,10 @@ import (
 
 // `task --install TOOL VERSION` writes the text of an install or update and its done-when together, so a
 // machine that already has it closes the task by itself, and a later one about the same tool replaces it.
+// Only when the install is all the task asks: see alone.
 type install struct {
 	text  string
+	cond  msg.Cond
 	flags []string // --done-when and, when none was given, --key
 }
 
@@ -32,14 +34,26 @@ func newInstall(tool, version string, rest []string, s Streams) (*install, error
 	if err != nil {
 		return nil, outbox.Usagef("%v", err)
 	}
-	in := &install{text: msg.InstallText(tool, version), flags: []string{"--done-when", c.String()}}
+	in := &install{text: msg.InstallText(tool, version), cond: c, flags: []string{"--done-when", c.String()}}
 	if !given("key") {
 		if key := "install:" + strings.ToLower(tool); msg.ValidWantKey(key) {
 			in.flags = append(in.flags, "--key", key)
 		}
 	}
-	noteUnlisted(c, s)
 	return in, nil
+}
+
+// alone settles what goes with the text, given whether the task says anything besides the install. It
+// does not: the done-when and key. It does: neither, since those words are work a version check cannot
+// see. A machine that has the version would close the task with them unread, and a later install's key
+// would replace it.
+func (in *install) alone(others bool, s Streams) {
+	if !others {
+		noteUnlisted(in.cond, s)
+		return
+	}
+	in.flags = nil
+	fmt.Fprintf(s.Err, "  note: your words go with this task, so it has no done-when: a machine that already has it would close the task with them unread. `task MACHINE --install TOOL VERSION` with nothing else closes itself\n")
 }
 
 // noteUnlisted tells the sender of a tool condition that only a machine whose person listed the tool
@@ -64,6 +78,6 @@ func hintInstall(words, rest []string, s Streams) {
 		return
 	}
 	if add := msg.InstallHint(text, wants.AddedTools(config.Dir())); add != "" {
-		fmt.Fprintf(s.Err, "  hint: this reads as an install or update. With %q a machine that already has it closes the task itself, offering it to no session; this one is sent as written\n", add)
+		fmt.Fprintf(s.Err, "  hint: this reads as an install or update. Sent with %q and no other words, a machine that already has it closes the task itself, offering it to no session; this one is sent as written\n", add)
 	}
 }

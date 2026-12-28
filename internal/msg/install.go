@@ -31,12 +31,12 @@ func InstallText(tool, version string) string {
 var (
 	// a package manager's own install command, naming the package
 	installCmdRe = regexp.MustCompile(`(?i)\b(?:brew (?:install|upgrade)|apt(?:-get)? (?:-y )?install(?: -y)?|npm (?:i|install|update) -g|pipx? install(?: -U| --upgrade)?|cargo install|uv tool (?:install|upgrade))\s+([a-z0-9][a-z0-9._+-]{0,39})`)
-	setupCmdRe   = regexp.MustCompile(`(?i)\baivoicebus setup\b`)
 )
 
 // InstallHint is the condition a task that reads as an install or update could carry, as the flags to add,
 // or "". It goes by shape, not by words such as "please update": a tool that can be checked (extra names
-// those this machine added) followed by a version, an install command, or `aivoicebus setup`.
+// those this machine added) followed by a version, or an install command. "Run aivoicebus setup" has
+// none: nothing a condition can see tells a machine that has run it lately from one that has not.
 func InstallHint(text string, extra []string) string {
 	names := append(slices.Collect(maps.Keys(ToolCommands)), ToolAiVoiceBus, ToolFleetGuard)
 	names = append(names, extra...)
@@ -52,9 +52,6 @@ func InstallHint(text string, extra []string) string {
 	}
 	if g := installCmdRe.FindStringSubmatch(text); g != nil {
 		return "--install " + strings.ToLower(strings.TrimRight(g[1], ".")) + " VERSION"
-	}
-	if setupCmdRe.MatchString(text) {
-		return "--done-when hook:claude"
 	}
 	return ""
 }

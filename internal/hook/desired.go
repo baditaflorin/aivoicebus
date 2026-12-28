@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -67,7 +68,7 @@ func desiredLine(env wants.Env, records []msg.Message, now time.Time, quiet bool
 		}
 		names = append(names, view.OneLine(name, desiredNameRunes)) // a service label may be long
 	}
-	if len(names) == 0 || !desiredDue(strings.Join(conds, " "), now) {
+	if len(names) == 0 || !desiredDue(conds, now) {
 		return ""
 	}
 	n := len(names)
@@ -81,8 +82,10 @@ func desiredLine(env wants.Env, records []msg.Message, now time.Time, quiet bool
 	return line + ". Tell the user in one line; install nothing unless they ask. `aivoicebus desired` lists them."
 }
 
-// desiredDue reports whether missing is news here, and notes that it was said.
-func desiredDue(missing string, now time.Time) bool {
+// desiredDue reports whether missing is news here, and notes that it was said. It is none while all of
+// it was said within desiredEvery: a tool that could not be asked this time drops out of the list and
+// comes back, which is no change to tell.
+func desiredDue(missing []string, now time.Time) bool {
 	dir := config.Dir()
 	if dir == "" {
 		return true
@@ -92,10 +95,13 @@ func desiredDue(missing string, now time.Time) bool {
 		Missing string    `json:"missing"`
 		At      time.Time `json:"at"`
 	}
-	if b, err := os.ReadFile(path); err == nil && json.Unmarshal(b, &prev) == nil && prev.Missing == missing && !prev.At.After(now) && now.Sub(prev.At) < desiredEvery {
-		return false
+	if b, err := os.ReadFile(path); err == nil && json.Unmarshal(b, &prev) == nil && !prev.At.After(now) && now.Sub(prev.At) < desiredEvery {
+		said := strings.Fields(prev.Missing)
+		if !slices.ContainsFunc(missing, func(c string) bool { return !slices.Contains(said, c) }) {
+			return false
+		}
 	}
-	prev.Missing, prev.At = missing, now
+	prev.Missing, prev.At = strings.Join(missing, " "), now
 	if b, err := json.Marshal(prev); err == nil && os.MkdirAll(dir, 0o700) == nil {
 		_ = os.WriteFile(path, b, 0o600)
 	}

@@ -220,7 +220,7 @@ A reading command shows an agent 10,000 characters at most; `AIVOICEBUS_OUTPUT_M
   state <id> ready "note"`, and a move the rules refuse sends nothing and says why. Wait for one with
   `--wait-state ready 10m` (on task, send, reply, state): it ends at that state or past it, when the
   other side writes, or when it turns stuck or final. MCP: `aivoicebus_state`.
-- Install or update: `task M --install gh 2.50.0` closes itself where done (`usage machines`).
+- Install or update: `task M --install gh 2.50.0` closes itself where done; with words added, a session takes it.
 
 ## ask: ask, route, hand off, rooms
 

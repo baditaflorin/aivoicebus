@@ -22,9 +22,11 @@ func toolHome(t *testing.T) (home, dir string) {
 	home, dir = t.TempDir(), t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("PATH", dir)
-	old := probeMax
+	old, dirs := probeMax, machineDirs
 	probeMax = time.Minute
-	t.Cleanup(func() { probeMax = old })
+	// the machine of the test: not the build host's own directories
+	machineDirs = func(home string) []string { return []string{filepath.Join(home, ".local", "bin"), dir} }
+	t.Cleanup(func() { probeMax, machineDirs = old, dirs })
 	return home, dir
 }
 

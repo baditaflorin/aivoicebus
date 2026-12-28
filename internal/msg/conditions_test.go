@@ -85,7 +85,7 @@ func TestInstallHint(t *testing.T) {
 		"please get aivoicebus 0.31.0 on there":        "--install aivoicebus 0.31.0",
 		"Go to version 1.25.1":                         "--install go 1.25.1",
 		"brew install jq and tell me":                  "--install jq VERSION",
-		"then run aivoicebus setup":                    "--done-when hook:claude",
+		"then run aivoicebus setup":                    "", // no condition here would ever be false: the hook is there already
 		"mytool 1.2 is out":                            "--install mytool 1.2",
 		"review the diff and run the tests":            "",
 		"the bug appeared in release 1.2.3 of the app": "",
@@ -106,5 +106,34 @@ func TestInstallHint(t *testing.T) {
 		if _, err := InstallCond(bad[0], bad[1]); err == nil {
 			t.Errorf("%q is taken", bad)
 		}
+	}
+}
+
+// A condition met finishes a message sent to one machine, and nothing sent to several.
+func TestHowAMetConditionIsSaid(t *testing.T) {
+	for to, want := range map[string]string{
+		"lap": KindEnd, "lap/codex": KindEnd, "lap/claude.s1": KindEnd, "lap/human": KindEnd,
+		"all": KindProgress, "@repo=x": KindProgress, "*/codex": KindProgress,
+	} {
+		m := Message{To: to, Kind: KindTask}
+		if got := MetKind(m); got != want {
+			t.Errorf("a task to %s: %s", to, got)
+		}
+		m.Kind = ""
+		if got := MetKind(m); got != map[string]string{KindEnd: KindAnswer, KindProgress: KindProgress}[want] {
+			t.Errorf("a message to %s: %s", to, got)
+		}
+	}
+	note := func(kind, body string) Message { return Message{Re: "0123456789", Kind: kind, Body: body} }
+	if !IsMetNote(note(KindProgress, DoneMetTag+" already done there")) || !SaysNobodyTook(note(KindProgress, DoneMetTag)) {
+		t.Error("the note is not seen")
+	}
+	for _, m := range []Message{note(KindProgress, DoneByPersonTag), note(KindProgress, DoneMetTag+"x"), note("", DoneMetTag), {Kind: KindProgress, Body: DoneMetTag}} {
+		if IsMetNote(m) {
+			t.Errorf("%+v is read as a met condition", m)
+		}
+	}
+	if SaysNobodyTook(note(KindEnd, DoneMetTag)) {
+		t.Error("an end finishes the task; it does not say nobody has it")
 	}
 }

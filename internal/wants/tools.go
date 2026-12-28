@@ -3,6 +3,8 @@ package wants
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,9 +22,11 @@ import (
 
 // What a tool: condition runs. The name must be one of msg.ToolCommands or a line of
 // ~/.config/aivoicebus/tools, which only this machine's person writes; the arguments come from that table
-// (--version for an added name), never from a message. The name is looked up on PATH, then in
-// ~/.local/bin, and run in the root directory with no input, so no project's files choose what runs.
-// What cannot be worked out is no: the message is then shown as usual.
+// (--version for an added name), never from a message. The name is looked up in the machine's own
+// directories (machineDirs) and run with those as its PATH, in the root directory with no input, so
+// neither a project's files nor one session's environment choose what runs: the answer settles a
+// message for every session on the machine. What cannot be worked out is no: the message is then shown
+// as usual, and it is not said to be missing either.
 
 const (
 	// ProbeBudget bounds the time one reading of the conditions spends running tools; a hook gives less.
@@ -36,10 +40,24 @@ const (
 var probeMax = time.Second
 
 // Tool is what this machine knows of a tool: whether it may be checked, and the version it said ("" for
-// one that is not installed or did not say).
+// one that is not installed, or when Unchecked says why the version could not be told).
 type Tool struct {
-	Listed  bool
-	Version string
+	Listed    bool
+	Version   string
+	Unchecked string
+}
+
+// machineDirs are where a tool is installed for the machine rather than for one session, in the order
+// they are searched: the person's own command directories, then the package managers' and the system's.
+// A variable so that a test sees only the tools it made.
+var machineDirs = func(home string) []string {
+	var dirs []string
+	if home != "" {
+		for _, d := range []string{".local/bin", "go/bin", ".cargo/bin"} {
+			dirs = append(dirs, filepath.Join(home, filepath.FromSlash(d)))
+		}
+	}
+	return append(dirs, "/opt/homebrew/bin", "/home/linuxbrew/.linuxbrew/bin", "/usr/local/bin", "/usr/local/go/bin", "/snap/bin", "/usr/bin", "/bin")
 }
 
 // AddedTools are the names the person added in ~/.config/aivoicebus/tools, one a line (# starts a
@@ -72,10 +90,16 @@ func (p *prober) tool(name string) Tool {
 	}
 	switch name {
 	case msg.ToolAiVoiceBus:
-		return Tool{true, versionIn(version.Release)}
+		return told(versionIn(version.Release), "this build has no release number")
 	case msg.ToolFleetGuard:
-		b, _ := os.ReadFile(filepath.Join(p.home, ".fleet-guard", "VERSION"))
-		return Tool{true, versionIn(string(b[:min(len(b), 64)]))}
+		if p.home == "" {
+			return Tool{Listed: true, Unchecked: "there is no home directory to look in"}
+		}
+		b, err := os.ReadFile(filepath.Join(p.home, ".fleet-guard", "VERSION"))
+		if errors.Is(err, fs.ErrNotExist) {
+			return Tool{Listed: true}
+		}
+		return told(versionIn(string(b[:min(len(b), 64)])), "its VERSION file says no version")
 	}
 	args, ok := msg.ToolCommands[name]
 	if !ok {
@@ -86,23 +110,31 @@ func (p *prober) tool(name string) Tool {
 	}
 	path := p.find(name)
 	if path == "" {
+		if _, err := exec.LookPath(name); err == nil { // a virtualenv's, a version manager's
+			return Tool{Listed: true, Unchecked: "only this session's PATH has it, no directory of the machine's"}
+		}
 		return Tool{Listed: true}
 	}
-	return Tool{true, p.versionOf(path, args)}
+	v, why := p.versionOf(path, args)
+	return Tool{Listed: true, Version: v, Unchecked: why}
+}
+
+// told is a listed tool that is here and said v, or could not be read for why.
+func told(v, why string) Tool {
+	if v != "" {
+		why = ""
+	}
+	return Tool{Listed: true, Version: v, Unchecked: why}
 }
 
 func (p *prober) find(name string) string {
-	if path, err := exec.LookPath(name); err == nil && filepath.IsAbs(path) {
-		return path
+	for _, dir := range machineDirs(p.home) {
+		path := filepath.Join(dir, name)
+		if fi, err := os.Stat(path); err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0 {
+			return path
+		}
 	}
-	if p.home == "" {
-		return ""
-	}
-	path := filepath.Join(p.home, ".local", "bin", name)
-	if fi, err := os.Stat(path); err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0o111 == 0 {
-		return ""
-	}
-	return path
+	return ""
 }
 
 // cached is one tool's answer, kept while the file it was asked of is the same one.
@@ -145,47 +177,81 @@ func (p *prober) keep(path string, c cached) {
 	}
 }
 
-func (p *prober) versionOf(path string, args []string) string {
+// versionOf is the version the tool at path says, or "" and why it could not be told.
+func (p *prober) versionOf(path string, args []string) (v, why string) {
+	const noVersion = "it said no version"
 	fi, err := os.Stat(path)
 	if err != nil {
-		return ""
+		return "", "its file could not be read"
 	}
 	now := time.Now()
 	if c, ok := p.cache()[path]; ok && c.Mod == fi.ModTime().UnixNano() && c.Size == fi.Size() && !c.At.After(now) && now.Sub(c.At) < versionTTL {
-		return c.Version
+		if c.Version == "" {
+			return "", noVersion
+		}
+		return c.Version, ""
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	limit := min(p.left, probeMax)
 	if limit <= 0 {
-		return ""
+		return "", "there was no time left to ask it"
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.Dir = string(filepath.Separator)
+	// a script's "#!/usr/bin/env node" finds the machine's node too, not the session's
+	cmd.Env = append(os.Environ(), "PATH="+strings.Join(machineDirs(p.home), string(os.PathListSeparator)))
 	cmd.WaitDelay = 100 * time.Millisecond // a child of the tool that holds its output open is not waited for
 	start := time.Now()
 	out, err := cmd.Output()
 	p.left -= time.Since(start)
-	if err != nil {
-		return "" // not kept: a slow or broken run is asked again
+	switch { // not kept: a slow or broken run is asked again
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return "", "it did not answer in time"
+	case err != nil:
+		return "", "it failed when asked for its version"
 	}
-	v := versionIn(string(out))
+	v = versionIn(string(out))
 	p.keep(path, cached{At: now, Mod: fi.ModTime().UnixNano(), Size: fi.Size(), Version: v})
-	return v
+	if v == "" {
+		return "", noVersion
+	}
+	return v, ""
 }
 
 // versionRe finds a version where tools write one ("git version 2.39.3", "go1.25.1", "v20.11.0"), with
-// the mark of a pre-release if it has one.
-var versionRe = regexp.MustCompile(`([0-9]{1,8}(?:\.[0-9]{1,8}){1,3})((?i:-?(?:rc|alpha|beta)[0-9]*|-(?:pre|dev))?)`)
+// whatever is written onto it.
+var versionRe = regexp.MustCompile(`([0-9]{1,8}(?:\.[0-9]{1,8}){1,3})([0-9A-Za-z._~-]*)`)
 
-// versionIn is the first version in the first lines of out, "" for none.
+// buildWords are what packagers and platforms write onto the number of a finished release. Any other
+// word there marks a build that comes before it (rc, beta, a1, nightly, canary, dev, a commit), so one
+// not thought of counts as not yet there: a message wrongly shown is a smaller harm than one wrongly
+// closed.
+var buildWords = []string{"amd", "apple", "arm", "aarch", "alpine", "amzn", "centos", "ce", "darwin", "deb", "debian", "desktop", "dfsg", "ds", "ee", "el", "fc", "final", "ga", "gnu", "homebrew", "linux", "lts", "macos", "mingw", "msvc", "musl", "p", "post", "r", "release", "stable", "u", "ubuntu", "vfs", "win", "windows", "x"}
+
+var suffixWordRe = regexp.MustCompile(`[a-z]+`)
+
+// preRelease reports whether what is written onto a version marks it as coming before that version.
+func preRelease(suffix string) bool {
+	s := strings.ToLower(suffix)
+	if len(s) == 1 && s[0] >= 'a' && s[0] <= 'z' {
+		return false // a lone letter is a fix release: tmux 3.3a, OpenSSL 1.1.1w
+	}
+	return slices.ContainsFunc(suffixWordRe.FindAllString(s, -1), func(w string) bool { return !slices.Contains(buildWords, w) })
+}
+
+// versionIn is the first version in the first lines of out, "" for none. What is written onto it is
+// kept only when it marks a pre-release.
 func versionIn(out string) string {
 	lines := strings.SplitN(out, "\n", 6)
 	for _, line := range lines[:min(len(lines), 5)] {
 		if g := versionRe.FindStringSubmatch(line); g != nil {
-			return g[1] + strings.ToLower(g[2])
+			if !preRelease(g[2]) {
+				return g[1]
+			}
+			return g[1] + strings.ToLower(strings.TrimRight(g[2], "._-~"))
 		}
 	}
 	return ""
@@ -210,7 +276,7 @@ func atLeast(have, want string) bool {
 			return a > b
 		}
 	}
-	return num[2] == ""
+	return !preRelease(num[2])
 }
 
 // toolDir is where the list and the cache are kept.

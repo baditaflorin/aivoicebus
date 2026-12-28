@@ -24,6 +24,7 @@ type desiredItem struct {
 	Condition string     `json:"condition"`
 	Status    string     `json:"status"` // ok, missing or unchecked
 	Found     string     `json:"found,omitempty"`
+	Reason    string     `json:"reason,omitempty"` // why it is unchecked
 	SetBy     string     `json:"set_by"`
 	At        time.Time  `json:"at"`
 	Expires   *time.Time `json:"expires,omitempty"`
@@ -64,7 +65,7 @@ func desiredCmd(args []string, s Streams) error {
 		case w.Met:
 			it.Status = "ok"
 		case w.Unchecked:
-			it.Status = "unchecked"
+			it.Status, it.Reason = "unchecked", w.Why
 		default:
 			it.Found = w.Found
 		}
@@ -86,7 +87,7 @@ func desiredCmd(args []string, s Streams) error {
 		note := ""
 		switch {
 		case it.Status == "unchecked":
-			note = "not on this machine's list of tools (~/.config/aivoicebus/tools)"
+			note = it.Reason
 		case it.Found != "":
 			note = "has " + it.Found
 		}

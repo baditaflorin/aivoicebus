@@ -65,7 +65,7 @@ func TestAnAlreadyDoneInstallTaskIsClosed(t *testing.T) {
 	waitFor(t, func() bool { return len(s.Settled(m.ID)) == 1 })
 	waitFor(t, func() bool {
 		for _, x := range s.Thread(m.ID) {
-			if x.Kind == msg.KindProgress && strings.HasPrefix(x.Body, msg.DoneMetTag) && strings.Contains(x.Body, "already done") {
+			if x.Kind == msg.KindEnd && strings.HasPrefix(x.Body, msg.DoneMetTag) && strings.Contains(x.Body, "already done") {
 				return true
 			}
 		}

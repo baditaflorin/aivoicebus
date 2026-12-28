@@ -49,7 +49,7 @@ func TestAMetDoneWhenShowsNothingToANewSessionAndIsSettledOnce(t *testing.T) {
 	}
 	var told int
 	for _, x := range s.Thread(m.ID) {
-		if x.Kind == msg.KindProgress && x.To == "deploy/claude.s1" && x.Body == msg.DoneMetTag+" already done there" {
+		if x.Kind == msg.KindAnswer && x.To == "deploy/claude.s1" && x.Body == msg.DoneMetTag+" already done there" {
 			told++
 		}
 	}

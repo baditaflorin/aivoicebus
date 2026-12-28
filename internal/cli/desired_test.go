@@ -49,13 +49,13 @@ func TestTaskInstallWritesTextAndConditionTogether(t *testing.T) {
 		t.Errorf("nothing to say: %q", e)
 	}
 
-	code, out, e = run(t, "", "task", "lap", "the new api needs it", "--install", "gh", "2.60")
+	code, out, e = run(t, "", "task", "lap", "--install", "gh", "2.60")
 	if code != 0 {
 		t.Fatalf("%d %s", code, e)
 	}
 	second, _ := sentID(t, out)
-	if got := sentMsgs(t, second)[0].Body; got != "the new api needs it\nInstall or update gh to 2.60 or newer.\n[done-when: tool:gh>=2.60]\n[key: install:gh]" {
-		t.Errorf("body with words of the sender's: %q", got)
+	if got := sentMsgs(t, second)[0].Body; got != "Install or update gh to 2.60 or newer.\n[done-when: tool:gh>=2.60]\n[key: install:gh]" {
+		t.Errorf("the later one: %q", got)
 	}
 	if got := inboxIDs(t, "lap/claude.new1"); strings.Contains(got, first) || !strings.Contains(got, second) {
 		t.Errorf("the later one replaces the earlier: %q", got)
@@ -158,7 +158,7 @@ func TestAnAlreadyDoneTaskIsInNoQueueOrWait(t *testing.T) {
 	ms := sentMsgs(t, id)
 	var told int
 	for _, m := range ms {
-		if m.Kind == msg.KindProgress && strings.HasPrefix(m.Body, msg.DoneMetTag) {
+		if m.Kind == msg.KindEnd && strings.HasPrefix(m.Body, msg.DoneMetTag) {
 			told++
 		}
 	}

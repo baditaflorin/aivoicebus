@@ -54,16 +54,16 @@ var taskTool = tool{
 	description: "Give a machine a task: every session on it sees it on its next prompt until one claims it (the first claim wins), and only that one keeps it. " +
 		"Target a machine (laptop-b), a tool on it (laptop-b/codex) or a selector (@repo=x). Set wait_seconds to wait for the answer in the same call (a claim is reported as progress). " +
 		"Never put secrets in a task.",
-	schema: obj([]string{"body"}, map[string]any{
+	schema: obj(nil, map[string]any{
 		"to":           str("the machine (host), host/tool, a selector such as @repo=name, or owner:SUBJECT (whoever answers for a VM, service or database: the record's machine and session, or the person there when nobody is live); with needs, where to look (default: everywhere)"),
 		"needs":        str("send it to the one session that has all of these capabilities, comma-separated: repo:owner/name, branch:, tool:, model:, role: or a declared word such as gpu (aivoicebus_who lists them); listening now first, then the most recently seen"),
-		"body":         str("what to do, self-contained: the other agent has none of your context"),
+		"body":         str("what to do, self-contained: the other agent has none of your context. Required, unless install is all there is to do"),
 		"ttl":          str("how long it stays open, such as 2h or 1d (default 3d)"),
 		"confirm_caps": flag("an owner:... target whose record nobody pinned is only previewed until this is true: anyone with the token can write one, so look at who it resolved to first"),
 		"key":          str("optional: a later message with the same key to the same target from this machine replaces this one"),
 		"supersedes":   str("optional: id of an earlier message of yours that this one replaces"),
 		"done_when":    str("optional: a condition the receiving machine checks itself; when true the message settles there: release>=X.Y.Z, has:FACT, file:~/PATH, service:LABEL, tool:NAME>=VERSION or hook:NAME"),
-		"install":      str("for an install or update: \"TOOL VERSION\" (gh 2.50.0); adds that sentence and its done_when, so a machine that has it closes the task itself"),
+		"install":      str("for an install or update: \"TOOL VERSION\" (gh 2.50.0); adds that sentence. With no body it adds its done_when too, so a machine that has it closes the task itself; with a body there is more to do, so no done_when"),
 		"wait_seconds": map[string]any{"type": "integer", "description": fmt.Sprintf("wait this long for the answer (at most %d); 0: return at once", maxWaitSeconds)},
 	}),
 	run: func(s *Server, raw json.RawMessage) (string, error) {
@@ -77,6 +77,10 @@ var taskTool = tool{
 		}
 		if err := decode(raw, &a); err != nil {
 			return "", err
+		}
+		a.Body = strings.TrimSpace(a.Body)
+		if a.Body == "" && a.Install == "" {
+			return "", errors.New("body is what to do: call it again with it (or with install, for an install alone)")
 		}
 		c, err := s.Client()
 		if err != nil {
@@ -92,12 +96,18 @@ var taskTool = tool{
 			case a.DoneWhen != "":
 				return "", errors.New("install writes its own done_when: call it again with one of the two")
 			}
-			a.Body, a.DoneWhen = msg.InstallText(tool, v)+"\n"+a.Body, cond.String()
-			if a.Key == "" && msg.ValidWantKey("install:"+strings.ToLower(tool)) {
-				a.Key = "install:" + strings.ToLower(tool)
+			switch {
+			case a.Body != "": // more to do than a version check can see (install.alone in the CLI)
+				a.Body = msg.InstallText(tool, v) + "\n" + a.Body
+				hint = "\nnote: no done_when, as body asks more than the install: a machine that has the version would close the task with it unread. For a task that closes itself, give install and no body"
+			default:
+				a.Body, a.DoneWhen = msg.InstallText(tool, v), cond.String()
+				if a.Key == "" && msg.ValidWantKey("install:"+strings.ToLower(tool)) {
+					a.Key = "install:" + strings.ToLower(tool)
+				}
 			}
 		} else if add := msg.InstallHint(a.Body, nil); add != "" && a.DoneWhen == "" {
-			hint = "\nhint: this reads as an install or update; with install or done_when a machine that has it closes the task itself"
+			hint = "\nhint: this reads as an install or update; with install and no body, or done_when, a machine that has it closes the task itself"
 		}
 		if r, text, isOwner, err := ownerRoute(c, a.To, tasks.OwnerRouteOpts{}); isOwner {
 			switch {
