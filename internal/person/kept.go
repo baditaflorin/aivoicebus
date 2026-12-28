@@ -31,12 +31,14 @@ var (
 // before the text is judged, so keep them narrow: a word that also names who may do what is taken out only where the
 // words beside it make it design or maps. "accessible" stays kept (a bucket can be publicly accessible), "Accessibility"
 // alone too (it is a system permission), and so are an administrative level, area or unit (a user's rank and reach), "drop
-// in" and "drop zone" written apart, and a configuration "drop-in" (it can change who may log in).
+// in" and "drop zone" written apart, and a configuration "drop-in" (it can change who may log in). Test every entry both
+// ways: the phrase alone passes, and the same words about a secret, money or a rank stay.
 var harmless = regexp.MustCompile(`(?i)(^|[^\p{L}])(?:` + strings.Join([]string{
 	`payloads?`, `dropdowns?`, `drop-(?:down|off|shadow)s?`, `drop-in[\s-]replacements?`, `drag[\s-]and[\s-]drop`,
-	`accessibility[\s-](?:audits?|scores?|checkers?|tests?|testing|lint(?:er|ing)?|tree|labels?|contrast|violations?)`, `secretar\p{L}*`, `tokeni[sz]\p{L}*`, `(?:design|colou?r|spacing|typography)[\s-]tokens?`,
-	`(?:bundle|size|word|error|performance|web-vitals|latency)[\s-]budgets?(?:-baseline)?`,
-	`administrative[\s-](?:divisions?|boundar(?:y|ies))`, `administrative[\s-]level[\s-]\d+`,
+	`accessibility[\s-](?:audits?|scores?|checkers?|tests?|testing|lint(?:er|ing)?|tree|labels?|contrast|violations?)`, `secretar(?:y|ies|ial|iats?|iatul|iatului|a|ul|ului)?`, `tokeni[sz]ers?`, `(?:design|colou?r|spacing|typography)[\s-]tokens?`,
+	`(?:bundle|size|word|error|web-vitals|latency)[\s-]budgets?(?:-baseline)?`,
+	`administrative[\s-](?:divisions?|boundar(?:y|ies))`,
+	`administrative[\s-]level[\s-]\d+[\s-](?:divisions?|boundar(?:y|ies)|units?|regions?|areas?|layers?|polygons?|geometr(?:y|ies)|shapefiles?|geojson)`,
 	`administrative[\s-](?:units?|regions?|areas?|levels?)[\s-](?:layers?|polygons?|geometr(?:y|ies)|shapefiles?|geojson)`,
 	// and of those that keep a key, a root, a hook or a permit from being one that lets somebody in
 	`(?:primary|foreign|sort|cache|partition|composite|unique|index|idempotency|translation|shortcut|arrow|object|column|dictionary)[\s_-]keys?`,
@@ -49,15 +51,22 @@ var harmless = regexp.MustCompile(`(?i)(^|[^\p{L}])(?:` + strings.Join([]string{
 // the page may decide it. What OnlyHere finds is such a thing too. Production alone is such a thing; merging, deploying or loading data to production is not,
 // unless the load replaces what is there.
 func KeptBy(text string) string {
+	asWritten := text
 	text = harmless.ReplaceAllString(text, "${1} ${2}")
 	for _, list := range []*regexp.Regexp{notFromAPage, onlyHere} {
 		if w := wordAt(list, text); w != "" {
 			return w
 		}
 	}
-	load := loadsData.MatchString(loadOnServers.ReplaceAllString(text, " "))
-	if load {
-		return wordAt(replacesData, text)
+	// A load that replaces is looked for in the words as written: what is taken out above, or as the load on a server,
+	// must not hide it ("the load is next, it replaces the rows", "a drop-in replacement").
+	if loadsData.MatchString(asWritten) {
+		if w := wordAt(replacesData, asWritten); w != "" {
+			return w
+		}
+	}
+	if loadsData.MatchString(loadOnServers.ReplaceAllString(text, " ")) {
+		return ""
 	}
 	if mergeOrDeploy.MatchString(text) {
 		return ""
