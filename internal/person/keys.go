@@ -93,10 +93,22 @@ func mustRaw(b64 string) []byte {
 	return raw
 }
 
-// Untrust removes the key called name (or with that id) and reports whether there was one.
+// Untrust removes the key called name (or with that id) and reports whether there was one. What it was allowed to
+// approve goes with it, first: enrolled again, it is allowed nothing.
 func Untrust(name string) (bool, error) {
+	ks, err := Trusted()
+	if err != nil {
+		return false, err
+	}
+	for _, k := range append(ks, Key{Name: name}) {
+		if k.Name == name || k.ID == name {
+			if _, err := DisallowDestroyer(TouchKey, k.Name); err != nil {
+				return false, err
+			}
+		}
+	}
 	found := false
-	err := config.UpdateSmall(trustFile, func(old string) (string, error) {
+	err = config.UpdateSmall(trustFile, func(old string) (string, error) {
 		var keep []string
 		for _, l := range strings.Split(old, "\n") {
 			fs := strings.Fields(l)

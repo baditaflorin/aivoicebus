@@ -86,3 +86,20 @@ func (b Browser) Answer(t testing.TB, q person.Question, edit func(*person.Answe
 	a.Sig = append(r.FillBytes(make([]byte, 32)), s.FillBytes(make([]byte, 32))...)
 	return a
 }
+
+// Touch is a touched answer to q signed with the passkey s, good for a minute; edit, when given, changes it before the
+// passkey signs, and change changes the assertion.
+func (s *Signer) Touch(t testing.TB, q person.Question, edit func(*person.Touched), change func(*Assertion), answers ...string) person.Touched {
+	t.Helper()
+	a := person.Touched{Nonce: Nonce(), Machine: q.Machine, Session: q.Session, Question: q.ID, Exp: time.Now().Add(time.Minute).Unix(), Answers: answers}
+	if edit != nil {
+		edit(&a)
+	}
+	u, _ := url.Parse(Origin)
+	as := Assertion{Type: "webauthn.get", Origin: Origin, RPID: u.Hostname(), Flags: 0x05, Challenge: a.Challenge(q.Asked)}
+	if change != nil {
+		change(&as)
+	}
+	a.ClientData, a.AuthData, a.Sig = s.assert(t, as)
+	return a
+}

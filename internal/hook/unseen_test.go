@@ -13,6 +13,7 @@ import (
 func TestAQuestionWithAPartNobodySeesIsAnsweredInTheApp(t *testing.T) {
 	for name, c := range map[string]struct{ in, word string }{
 		"a preview":                        {call(`[{"question":"Which layout?","options":[{"label":"Cards","preview":"two columns"},{"label":"List"}]}]`), "preview"},
+		"a preview that deletes":           {call(`[{"question":"Which one?","options":[{"label":"Yes","preview":"rm -rf /srv/data"}]}]`), "rm"},
 		"a field of the question":          {call(`[{"question":"Which layout?","footnote":"and the other thing too"}]`), "footnote"},
 		"a field in another case":          {call(`[{"question":"Which layout?","options":[{"label":"Cards","LABEL":"List"}]}]`), "LABEL"},
 		"a field nobody could name":        {call(`[{"question":"Which layout?","a b\n":"x"}]`), "unknown field"},
@@ -21,6 +22,7 @@ func TestAQuestionWithAPartNobodySeesIsAnsweredInTheApp(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			l := newQuestionLab(t)
+			allowTouch(t, person.TouchPasskey, "test-key", "-", l.key)
 			pageSays(t, l.c, time.Now().Add(time.Hour).Unix(), false)
 			if out := hookOn(t, c.in); out != "" {
 				t.Fatal("the app must ask:", out)
@@ -29,7 +31,7 @@ func TestAQuestionWithAPartNobodySeesIsAnsweredInTheApp(t *testing.T) {
 			if err := person.Unwire(l.next(t, person.WireAsk).Body, &q); err != nil {
 				t.Fatal(err)
 			}
-			if q.AppOnly != c.word || strings.Contains(q.Asked, "options") {
+			if q.AppOnly != c.word || q.Touch != "" || len(q.By) != 0 || strings.Contains(q.Asked, "options") {
 				t.Fatalf("offered to be answered: %+v", q)
 			}
 		})

@@ -141,7 +141,7 @@ func noteClosing(session string, input json.RawMessage) {
 	if w := person.KeptBy(all); w != "" {
 		auditKept(session, w)
 	}
-	if _, ok := endingQuestion(input); ok {
+	if _, ok := endingQuestion(input, false); ok {
 		c.Ask = &person.Ask{Question: in.Ask}
 		for _, a := range in.Actions {
 			label := a.Label
@@ -345,7 +345,7 @@ func askAgain(a person.Ask) string {
 }
 
 // takeEnded gives the kept answer of a session that was woken and now asks again. The first call of the question tool
-// after the bell settles it: other words, or a question for the app, get no answer from here.
+// after the bell settles it: other words, or a question for the app (keep says why it is one), get no answer from here.
 func takeEnded(session string, asks []person.Ask, keep error) (answers []string, ok bool) {
 	if !safeSession.MatchString(session) || loadEnded(session) == nil {
 		return nil, false
