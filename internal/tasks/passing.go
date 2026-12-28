@@ -26,6 +26,18 @@ func PassingNote(m msg.Message, names []string) bool {
 	return true
 }
 
+// Notice reports whether m is a notice: an fyi to a group that answers nothing. It expects no reply, so it does
+// not end a standing-by wait and interrupt what its session is on (the hooks only count it); it waits in the
+// inbox. Anything in doubt is not one.
+func Notice(m msg.Message) bool {
+	if m.Priority() != msg.PrioFYI || !msg.IsBroadcast(m.To) || m.Kind != "" || m.Re != "" ||
+		m.Offer != nil || m.Amends != nil || m.Person != "" || msg.PersonTagged(m) || msg.IsSystemSender(m.From) {
+		return false
+	}
+	_, _, pause := msg.ParsePause(m.Body)
+	return !pause && !msg.IsResume(m.Body)
+}
+
 // mentions reports whether name stands in text as a word of its own, whatever its case.
 func mentions(text, name string) bool {
 	if name == "" {

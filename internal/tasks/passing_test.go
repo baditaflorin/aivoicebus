@@ -46,3 +46,38 @@ func TestOnlyAPlainNoteToEveryoneThatNamesNothingOfMinePasses(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlyAnFyiToAGroupThatAnswersNothingIsANotice(t *testing.T) {
+	notice := msg.Message{From: "mac/claude.1111", To: "@repo=shop", Prio: msg.PrioFYI, Body: "moved the third service"}
+	with := func(change func(*msg.Message)) msg.Message {
+		m := notice
+		change(&m)
+		return m
+	}
+	for why, m := range map[string]msg.Message{
+		"a selector":  notice,
+		"to everyone": with(func(m *msg.Message) { m.To = "all" }),
+		"a machine":   with(func(m *msg.Message) { m.To = "lap" }),
+		"every tool":  with(func(m *msg.Message) { m.To = "*/codex" }),
+	} {
+		if !Notice(m) {
+			t.Errorf("%s is not a notice: %+v", why, m)
+		}
+	}
+	for why, m := range map[string]msg.Message{
+		"not fyi":      with(func(m *msg.Message) { m.Prio = "" }),
+		"urgent":       with(func(m *msg.Message) { m.Prio = msg.PrioUrgent }),
+		"direct":       with(func(m *msg.Message) { m.To = "lap/codex.bbbb" }),
+		"a tool there": with(func(m *msg.Message) { m.To = "lap/codex" }),
+		"a task":       with(func(m *msg.Message) { m.Kind = msg.KindTask }),
+		"a question":   with(func(m *msg.Message) { m.Kind = msg.KindQuestion }),
+		"a reply":      with(func(m *msg.Message) { m.Re = "00000000a1" }),
+		"a correction": with(func(m *msg.Message) { m.Amends = &msg.Amends{} }),
+		"the person's": with(func(m *msg.Message) { m.Body = msg.AskPrefix + "which one?" }),
+		"the node's":   with(func(m *msg.Message) { m.From = msg.SystemHost + "/node" }),
+	} {
+		if Notice(m) {
+			t.Errorf("%s is a notice: %+v", why, m)
+		}
+	}
+}
