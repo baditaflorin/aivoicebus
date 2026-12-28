@@ -266,20 +266,7 @@ func newEnded(args []string, in endedInput, ask person.Ask) (*ended, error) {
 
 // wentOn reports whether the session got anything new to do after its turn ended: a later "user" record in its transcript.
 func (e *ended) wentOn() bool {
-	f, err := os.Open(e.Transcript)
-	if e.Transcript == "" || err != nil {
-		return false
-	}
-	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil || fi.Size() <= e.Size {
-		return false
-	}
-	b, err := io.ReadAll(io.NewSectionReader(f, e.Size, 8<<20))
-	if err != nil {
-		return false
-	}
-	for _, line := range bytes.Split(b, []byte("\n")) {
+	for _, line := range linesAfter(e.Transcript, e.Size) {
 		var r struct {
 			Type string    `json:"type"`
 			Meta bool      `json:"isMeta"`
@@ -447,6 +434,12 @@ func Listen(ctx context.Context) {
 		}
 	}
 	unlock()
+	for _, n := range shownQuestions() {
+		if !n.At.Before(looked) && ctx.Err() == nil {
+			startListener()
+			return
+		}
+	}
 	for _, s := range endedSessions() {
 		if e := loadEnded(s); e != nil && !e.Attached.Before(looked) && ctx.Err() == nil {
 			startListener() // its hook came after the last look, and saw this one still run
@@ -548,10 +541,11 @@ func (l *listener) turn(now time.Time) bool {
 	if after, _ := json.Marshal(l.told); !bytes.Equal(before, after) {
 		_ = writeEnded("told", l.told)
 	}
-	if len(open) > 0 {
+	left := l.shownLeft(now)
+	if len(open) > 0 || left > 0 {
 		l.busy = now
 	}
-	return now.Sub(l.busy) < time.Minute && len(l.told) > 0 || len(open) > 0 // a page that cannot be told is told by the next listener
+	return now.Sub(l.busy) < time.Minute && len(l.told) > 0 || len(open) > 0 || left > 0 // a page that cannot be told is told by the next listener
 }
 
 // look brings one session's question forward and returns its id while it is open.

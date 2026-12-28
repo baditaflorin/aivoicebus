@@ -315,6 +315,22 @@ func TestAQuestionKeptInItsAppIsShownAndTakesNoAnswer(t *testing.T) {
 	if p, _ = l.do(t, "GET", "/", nil); len(p.AppOnly) != 0 || len(p.Questions) != 1 {
 		t.Fatalf("%+v", p)
 	}
+	// its app answered it: it is gone, and holds no place
+	body, err := person.Wire(person.WireAsk, person.Question{ID: "b2", Machine: "air", Session: "s-2", Asked: `[{"question":"Delete it?"}]`, At: time.Now(), AppOnly: "delete"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.r.take(msg.Message{From: "air/question.b2", Body: body}, time.Now())
+	over, err := person.Wire(person.WireOutcome, person.Outcome{State: person.Closed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.r.take(msg.Message{From: "air/question.b2", Body: over}, time.Now())
+	l.r.mu.Lock()
+	defer l.r.mu.Unlock()
+	if l.r.s.Items["b2"] != nil {
+		t.Fatalf("still held: %+v", l.r.s.Items["b2"])
+	}
 }
 
 func TestTheRelaySaysWhichTextsAPageMayNotDecide(t *testing.T) {

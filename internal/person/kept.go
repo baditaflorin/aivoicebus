@@ -28,13 +28,16 @@ var (
 )
 
 // harmless are words of design and engineering that hold one of those stems and decide nothing. They are taken out
-// before the text is judged, so keep them narrow: "accessible" stays kept (a bucket can be publicly accessible), so do
-// "drop in" and "drop zone" written apart, and a configuration "drop-in" (it can change who may log in).
+// before the text is judged, so keep them narrow: a word that also names who may do what is taken out only where the
+// words beside it make it design or maps. "accessible" stays kept (a bucket can be publicly accessible), "Accessibility"
+// alone too (it is a system permission), and so are an administrative level, area or unit (a user's rank and reach), "drop
+// in" and "drop zone" written apart, and a configuration "drop-in" (it can change who may log in).
 var harmless = regexp.MustCompile(`(?i)(^|[^\p{L}])(?:` + strings.Join([]string{
 	`payloads?`, `dropdowns?`, `drop-(?:down|off|shadow)s?`, `drop-in[\s-]replacements?`, `drag[\s-]and[\s-]drop`,
-	`accessibility`, `accesibilit[aă]\p{L}*`, `secretar\p{L}*`, `tokeni[sz]\p{L}*`, `(?:design|colou?r|spacing|typography)[\s-]tokens?`,
+	`accessibility[\s-](?:audits?|scores?|checkers?|tests?|testing|lint(?:er|ing)?|tree|labels?|contrast|violations?)`, `secretar\p{L}*`, `tokeni[sz]\p{L}*`, `(?:design|colou?r|spacing|typography)[\s-]tokens?`,
 	`(?:bundle|size|word|error|performance|web-vitals|latency)[\s-]budgets?(?:-baseline)?`,
-	`administrative[\s-](?:units?|divisions?|regions?|areas?|boundar(?:y|ies)|levels?)`,
+	`administrative[\s-](?:divisions?|boundar(?:y|ies))`, `administrative[\s-]level[\s-]\d+`,
+	`administrative[\s-](?:units?|regions?|areas?|levels?)[\s-](?:layers?|polygons?|geometr(?:y|ies)|shapefiles?|geojson)`,
 }, "|") + `)($|[^\p{L}\p{N}_-])`)
 
 // KeptBy is the word that keeps text, one question with its choices, from being decided by an answer from a page, "" when

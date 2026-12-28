@@ -427,8 +427,12 @@ func (r *Relay) take(m msg.Message, now time.Time) []parcel {
 			}
 			return nil
 		}
-		for _, it := range r.s.Items {
+		for id, it := range r.s.Items {
 			if it.Idle || it.From != m.From || it.State == person.Delivered {
+				continue
+			}
+			if it.AppOnly != "" && o.State == person.Closed {
+				delete(r.s.Items, id) // its app answered it: nothing to show, and no place held
 				continue
 			}
 			switch {
