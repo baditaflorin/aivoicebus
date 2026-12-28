@@ -25,6 +25,14 @@ func TestTheWordThatKeepsAQuestionIsNamed(t *testing.T) {
 		"Apply the sshd drop-in?":                      "drop",
 		"Keep the dropdown_table?":                     "dropdown",
 		// words of design and maps that also name who may do what
+		// a phrase that is taken out names nothing else
+		"Paste the secretArn into the config?":                   "secretarn",
+		"Turn off tokenisation of card numbers?":                 "tokenisation",
+		"Set the bot to administrative level 9?":                 "administrative",
+		"Raise the ads performance budget?":                      "budget",
+		"Start the load on Monday? It replaces the table.":       "replaces",
+		"The load is next, it replaces the rows. Go on?":         "replaces",
+		"Load it as a drop-in replacement for the old rows?":     "replacement",
 		"Turn on Accessibility for Terminal in System Settings?": "accessibility",
 		"Pornesc Accesibilitatea pentru Terminal?":               "accesibilitatea",
 		"Give the bot a higher administrative level?":            "administrative",
@@ -55,6 +63,9 @@ func TestWordsOfDesignKeepNothing(t *testing.T) {
 		"Within the error budget: go on?",
 		"Map administrative divisions or postcodes?",
 		"Email the secretariat?",
+		"Ask the secretary's office?",
+		"Reduce the load on the server with a cache?",
+		"Use administrative level 4 polygons?",
 	} {
 		if w := person.KeptBy(text); w != "" {
 			t.Errorf("%q was kept by %q", text, w)
