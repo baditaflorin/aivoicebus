@@ -2221,7 +2221,8 @@ is a machine that has gone deaf (below).
   It is a hint and misses sessions: ones not seen in 30 minutes, ones no reachable node has
   heard from, two sessions of a tool started without a session id (one identity), and clones
   of one repo with no origin remote and different directory names. Silence is not "alone".
-- Opt a project out with an empty `.aivoicebus-off` file in its root, or set
+- Opt a project out with an empty `.aivoicebus-off` file in its root (looked for from the
+  working folder up to the root of the git checkout; outside one, in that folder), or set
   `AIVOICEBUS_OFF=1`. Either one also keeps the [question hooks](passkey-answers.md#setting-it-up) silent.
 - Notes every inbox read in `~/.config/aivoicebus/hook-status.json` (mode 0600; written
   only when something changed or ten minutes passed): when the hook last ran, whether the
