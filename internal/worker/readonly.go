@@ -61,7 +61,7 @@ func CheckReadDir(dir, home string) (string, error) {
 	if fi, err := os.Stat(real); err != nil || !fi.IsDir() {
 		return "", fmt.Errorf("--read-dir %s is not a folder", dir)
 	}
-	if within(realPath(home), real) {
+	if holds(real, realPath(home)) {
 		return "", fmt.Errorf("--read-dir %s holds your whole home directory: name the project folders it should answer from", dir)
 	}
 	private := SecretPaths(home)
@@ -69,15 +69,29 @@ func CheckReadDir(dir, home string) (string, error) {
 		private = append(private, filepath.Join(home, d))
 	}
 	for _, s := range private {
-		if s = realPath(s); within(s, real) || within(real, s) {
+		if s = realPath(s); holds(real, s) || holds(s, real) {
 			return "", fmt.Errorf("--read-dir %s holds, or lies in, a place where secrets live (%s): name a narrower folder", dir, s)
 		}
 	}
 	return real, nil
 }
 
-// within reports whether path is dir or lies under it.
-func within(path, dir string) bool {
-	rel, err := filepath.Rel(dir, path)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+// holds reports whether dir is path, or a folder above it, as files and not as names: a filesystem
+// that ignores case (macOS) takes many spellings of one folder, so comparing the words would let
+// /users/x or ~/.SSH through. path need not exist: the folders above it that do are still compared.
+func holds(dir, path string) bool {
+	di, err := os.Stat(dir)
+	if err != nil {
+		return false
+	}
+	for {
+		if pi, err := os.Stat(path); err == nil && os.SameFile(di, pi) {
+			return true
+		}
+		up := filepath.Dir(path)
+		if up == path {
+			return false
+		}
+		path = up
+	}
 }

@@ -95,6 +95,9 @@ func Run(args []string, stdin io.Reader, out io.Writer) {
 	case "watch":
 		runWatcher()
 		return
+	case "nodes":
+		watchNodes()
+		return
 	}
 	cw := &countWriter{w: out}
 	out = cw
@@ -138,7 +141,7 @@ func Run(args []string, stdin io.Reader, out io.Writer) {
 		pending.send(ackBudget)  // after the output: only what was written is acknowledged
 		pending.startAuto()      // after the output: a process of its own, never waited for
 		refreshNodes()           // after the output: a session start never waits on it
-		watchNodes()             // likewise: now and then, a look at which nodes still answer
+		startNodeWatch()         // likewise: now and then, a look at which nodes still answer
 		startSSHKeyPublication() // publishes a public key without delaying the session
 		ensureWatcher()          // when messages are shown to working sessions (deliver.go)
 	case <-time.After(deadline):

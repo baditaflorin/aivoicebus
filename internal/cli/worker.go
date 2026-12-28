@@ -190,14 +190,7 @@ func workerCmd(args []string, s Streams) error {
 		Limits: worker.Limits{Timeout: *timeout, MaxOutput: *maxOut},
 		MaxAge: *maxAge, Settle: *settle, DryRun: *dry, Out: s.Out, AllowUnsigned: *allowUnsigned,
 	}
-	if roDirs != nil {
-		empty, err := os.MkdirTemp("", "aivoicebus-readonly-*") // a working directory with nothing in it to read
-		if err != nil {
-			return err
-		}
-		defer os.RemoveAll(empty)
-		w.ReadOnly = empty
-	}
+	w.ReadOnly = roDirs != nil
 	w.Budget = *budget
 	w.Run = runSet
 	if runSet != nil {

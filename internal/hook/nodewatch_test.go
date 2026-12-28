@@ -18,6 +18,9 @@ import (
 // after it came back and went again.
 func TestASilentNodeIsToldOnce(t *testing.T) {
 	releaseMesh(t, version.Release, version.Release)
+	start0 := startNodeWatch // in this process, so that the next start sees what it found
+	startNodeWatch = watchNodes
+	t.Cleanup(func() { startNodeWatch = start0 })
 	s, err := store.Open(t.TempDir(), "n1")
 	if err != nil {
 		t.Fatal(err)

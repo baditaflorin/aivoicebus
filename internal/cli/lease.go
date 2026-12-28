@@ -36,8 +36,10 @@ func leaseCmd(args []string, s Streams) error {
 		args = append([]string{"list"}, args[1:]...)
 	case "acquire", "lock":
 		args = append([]string{"take"}, args[1:]...)
-	case "unlock", "free":
+	case "unlock":
 		args = append([]string{"release"}, args[1:]...)
+	case "free": // "is it free?" as much as "let it go": neither is guessed, as one of them gives up a lock
+		return leaseFreeAsked(args[1:])
 	}
 	if !slices.Contains(completionSubs["lease"], args[0]) {
 		return unknownLeaseSub(asked)
@@ -103,7 +105,8 @@ func leaseCmd(args []string, s Streams) error {
 		ttl := fs.String("ttl", "30m", "how long the lease lasts (take it again to extend it)")
 		note := fs.String("note", "", "what you are doing, for the others")
 		settle := fs.Duration("settle", time.Second, "how long to wait for a lease taken elsewhere at the same moment")
-		words, err := parseAnywhere(fs, forAsTTL(args[1:], s), s)
+		span := fs.String("for", "", "another name for --ttl: take waits for nothing, so the time can only be how long you hold it")
+		words, err := parseAnywhere(fs, args[1:], s)
 		if err != nil {
 			return err
 		}
@@ -114,8 +117,15 @@ func leaseCmd(args []string, s Streams) error {
 		if err := refuseOwnerKey(key); err != nil {
 			return err
 		}
-		ttlSaid := false
-		fs.Visit(func(f *flag.Flag) { ttlSaid = ttlSaid || f.Name == "ttl" })
+		ttlSaid, forSaid := false, false
+		fs.Visit(func(f *flag.Flag) { ttlSaid, forSaid = ttlSaid || f.Name == "ttl", forSaid || f.Name == "for" })
+		switch {
+		case ttlSaid && forSaid:
+			return outbox.Usagef("lease take: --ttl and --for both say how long you hold it, and nothing was taken: give one (--for is how long to wait only in `lease wait`)")
+		case forSaid:
+			*ttl, ttlSaid = *span, true
+			fmt.Fprintln(s.Err, "[aivoicebus] lease take: read --for as --ttl (how long you hold it)")
+		}
 		if len(words) == 2 && !ttlSaid && isSpan(words[1]) { // `take KEY 2h`: a time can only be the ttl
 			*ttl, words = words[1], words[:1]
 			fmt.Fprintf(s.Err, "[aivoicebus] read %s as --ttl %s\n", *ttl, *ttl)
@@ -252,6 +262,16 @@ func unknownLeaseSub(word string) error {
 	return outbox.Usagef("lease has no %q: take, release, list, wait or run (`aivoicebus lease -h`)", view.OneLine(word, 60))
 }
 
+// leaseFreeAsked is the answer to `lease free KEY`: the command that only looks and the one that
+// gives the lease up.
+func leaseFreeAsked(args []string) error {
+	key := "KEY"
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") && msg.ValidLeaseKey(args[0]) {
+		key = args[0]
+	}
+	return outbox.Usagef("lease has no \"free\", which could ask or act, and nothing was released: `aivoicebus lease list %s` says who holds it, `aivoicebus lease release %s` gives yours up", key, key)
+}
+
 // parseAnywhere parses fs's flags wherever they stand among the words, and returns the other words.
 func parseAnywhere(fs *flag.FlagSet, args []string, s Streams) (words []string, err error) {
 	for {
@@ -264,24 +284,6 @@ func parseAnywhere(fs *flag.FlagSet, args []string, s Streams) (words []string, 
 		words = append(words, fs.Arg(0))
 		args = fs.Args()[1:]
 	}
-}
-
-// forAsTTL reads --for as --ttl for `lease take`: take waits for nothing, so the time can only be how
-// long to hold. (`lease wait` has both, and each means its own.)
-func forAsTTL(args []string, s Streams) []string {
-	out := slices.Clone(args)
-	for i, a := range out {
-		name, value, joined := strings.Cut(a, "=")
-		if name != "--for" && name != "-for" {
-			continue
-		}
-		out[i] = "--ttl"
-		if joined {
-			out[i] += "=" + value
-		}
-		fmt.Fprintln(s.Err, "[aivoicebus] lease take: read --for as --ttl (how long you hold it)")
-	}
-	return out
 }
 
 func isSpan(s string) bool {

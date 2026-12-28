@@ -13,13 +13,19 @@ import (
 )
 
 // A node that stops answering this machine is silent: everything goes through the others, so nobody
-// notices until there are no others. A session start therefore looks at each node now and then
-// (after its output, like the node list refresh) and, once one has stayed silent, tells the person
-// once. The mesh-watch on a node host (deploy/mesh-watch.sh) sees what the nodes see of each other;
-// this sees what this machine sees.
+// notices until there are no others. A session start therefore has each node looked at now and then,
+// by a process of its own (`hook --event nodes`) that nobody waits for, and, once one has stayed
+// silent, tells the person once. The mesh-watch on a node host (deploy/mesh-watch.sh) sees what the
+// nodes see of each other; this sees what this machine sees.
 
-// nodeProbeBudget is how long a node has to answer the look; a variable only for the tests.
-var nodeProbeBudget = 700 * time.Millisecond
+// startNodeWatch starts that process when a look is due. The look has the time any request gives a
+// node, far more than a session start could spend: a node that answers slowly is not silent. A
+// variable so that a test can look in its own process.
+var startNodeWatch = func() {
+	if c, err := client.FromEnv(); err == nil && len(c.URLs) >= 2 && config.LoadNodeWatch().Due(clock()) {
+		startSelf("hook", "--event", "nodes")
+	}
+}
 
 // watchNodes looks at every node when a look is due, and records who answered. With one node there
 // is nothing to compare it with.
@@ -43,7 +49,7 @@ func watchNodes() {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			one := &client.Client{URLs: []string{u}, Token: c.Token, Timeout: nodeProbeBudget}
+			one := &client.Client{URLs: []string{u}, Token: c.Token}
 			_, err := one.Health()
 			mu.Lock()
 			defer mu.Unlock()
