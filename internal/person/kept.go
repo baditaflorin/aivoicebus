@@ -27,6 +27,12 @@ var (
 	loadOnServers = regexp.MustCompile(`(?i)load[\s-]*(?:balanc|test|averag|shed|limit|spike|on[^\p{L}]|is[^\p{L}])\p{L}*|(?:production|server|database|cpu|system|memory|disk|high|heavy|peak)\s+load(?:$|[^\p{L}])`)
 )
 
+// rowKey is a key of a database table that shares its name with keys that are secrets. tree is what has a root directory.
+const (
+	rowKey = `(?:primary|partition|unique|index)[\s_-]keys?`
+	tree   = `(?:repo(?:sitory)?|project|package|workspace)`
+)
+
 // harmless are words of design and engineering that hold one of those stems and decide nothing. They are taken out
 // before the text is judged, so keep them narrow: a word that also names who may do what is taken out only where the
 // words beside it make it design or maps. "accessible" stays kept (a bucket can be publicly accessible), "Accessibility"
@@ -40,11 +46,23 @@ var harmless = regexp.MustCompile(`(?i)(^|[^\p{L}])(?:` + strings.Join([]string{
 	`administrative[\s-](?:divisions?|boundar(?:y|ies))`,
 	`administrative[\s-]level[\s-]\d+[\s-](?:divisions?|boundar(?:y|ies)|units?|regions?|areas?|layers?|polygons?|geometr(?:y|ies)|shapefiles?|geojson)`,
 	`administrative[\s-](?:units?|regions?|areas?|levels?)[\s-](?:layers?|polygons?|geometr(?:y|ies)|shapefiles?|geojson)`,
-	// and of those that keep a key, a root, a hook or a permit from being one that lets somebody in
-	`(?:primary|foreign|sort|cache|partition|composite|unique|index|idempotency|translation|shortcut|arrow|object|column|dictionary)[\s_-]keys?`,
-	`(?:the|main|some|few|two|three|our|my)[\s-]key[\s-](?:findings?|takeaways?|metrics?|differences?)`, `key[\s_/-]value[\s-](?:stores?|pairs?|databases?|cache)`,
-	`root[\s-]causes?`, `(?:repo(?:sitory)?|project|package|workspace)[\s-]root`, `guard[\s-]clauses?`, `react[\s-]hooks?`,
-	`(?:building|work|residence|parking|planning)[\s-]permits?`,
+	// and of those that keep a key, a root, a hook or a permit from being one that lets somebody in. A storage account
+	// has a primary key too, and a disk partition has one: these words are ordinary only where those beside them say
+	// database, code or screen.
+	`(?:foreign|composite|sort|idempotency|shortcut|arrow|column|dictionary)[\s_-]keys?`,
+	`primary(?:[\s-](?:and|or)[\s-]|/)foreign[\s_-]keys?`,
+	`(?:composite|compound|surrogate|natural|uuid|ulid|serial|bigint|integer)[\s-]` + rowKey,
+	`(?:uuid|ulid|serial|bigint|integer)[\s-]as[\s-](?:the|a)[\s-]` + rowKey,
+	`(?:table|column|schema)(?:'s|’s)[\s-]` + rowKey,
+	rowKey + `[\s-](?:columns?|constraints?|violations?|collisions?)`,
+	rowKey + `[\s-](?:to|on)[\s-](?:the|a|an|this|that|each)[\s-](?:\p{L}+[\s_])?tables?`,
+	`(?:by|in)[\s-](?:the[\s-])?cache[\s_-]keys?`, `cache[\s_-]keys?[\s-](?:format|prefix|schema|collisions?)`,
+	`(?:missing|unused|duplicate)[\s-]translation[\s_-]keys?`, `i18n[\s-](?:translation[\s-])?keys?`,
+	`(?:the|main|some|few|two|three|our|my)[\s-]key[\s-](?:findings?|takeaways?|metrics?|differences?)`,
+	`(?:a|an|the|use|as|in)[\s-]key[\s_/-]value[\s-](?:stores?|pairs?|databases?|cache)`,
+	`root[\s-]causes?`, `(?:in|at|from|under|to|into)[\s-]the[\s-]` + tree + `[\s-]root`, tree + `[\s-]root[\s-](?:directory|folder|dir)`,
+	`guard[\s-]clauses?`, `react[\s-]hooks?`,
+	`(?:building|residence|parking|planning)[\s-]permits?[\s-](?:dataset|register|registry|records|applications)`,
 }, "|") + `)($|[^\p{L}\p{N}_-])`)
 
 // KeptBy is the word that keeps text, one question with its choices, from being decided by an answer from a page, "" when

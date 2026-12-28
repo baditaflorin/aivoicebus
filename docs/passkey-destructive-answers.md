@@ -35,8 +35,10 @@ Passkeys, passwords, secrets, tokens, keys and keychains, credentials, trust, ac
 `sudo`, `root`, admin, `chmod` and `chown`, firewall, guards and hooks, and disabling or bypassing one, in English and
 Romanian (`person.OnlyHere` in `internal/person/destroy.go`). No touch and no sign-in on the page decides these: an answer
 that widens access could widen what answers can do. A question with words of both kinds is the computer's, and so is an
-answer that brings such a word ("yes, and give me sudo"). A few ordinary words that hold one of those stems ("primary key",
-"root cause", "design tokens") are taken out first.
+answer that brings such a word ("yes, and give me sudo"). A few ordinary phrases that hold one of those stems ("foreign key",
+"root cause", "design tokens") are taken out first. "Primary key", "unique key", "cache key" and "project root" are also
+names of secrets and of the administrator, so they are taken out only where the words beside them say database, code or a
+directory.
 
 So is a question with **a part that nobody would read or sign**: the page draws, `person answer` prints and the signature
 covers the question, its header, whether several may be chosen, and each option's label and description. Anything else the
