@@ -69,7 +69,7 @@ var agentCaller = identity.AgentCaller
 
 // personPasskey is `aivoicebus person passkey ...`: the passkeys whose answers this machine believes.
 func personPasskey(args []string, s Streams) error {
-	const usage = "usage: person passkey trust NAME PUBLIC-KEY PAGE | list | untrust NAME | allow-destructive NAME | disallow-destructive NAME"
+	const usage = "usage: person passkey trust NAME PUBLIC-KEY PAGE | list | untrust NAME | allow-destructive NAME | disallow-destructive NAME | enrol-on HOST..."
 	if len(args) == 2 && args[0] == "disallow-destructive" {
 		return disallowDestroyer(person.TouchPasskey, args[1], s)
 	}
@@ -78,6 +78,9 @@ func personPasskey(args []string, s Streams) error {
 			return err
 		}
 		return allowPasskey(args[1], s)
+	}
+	if len(args) > 0 && args[0] == "enrol-on" {
+		return personEnrolOn(args[1:], s)
 	}
 	if len(args) == 1 && args[0] == "list" {
 		ks, err := person.Passkeys()

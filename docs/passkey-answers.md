@@ -188,6 +188,17 @@ aivoicebus person passkey list
 aivoicebus person passkey untrust NAME
 ```
 
+**Your other Macs, from the one you are on.** Once a passkey is enrolled here, one command enrols it on others you can ssh to:
+
+```sh
+aivoicebus person passkey enrol-on air imac      # HOST as you ssh to it
+```
+
+It adds no way to enrol: on each host it runs that host's own `person passkey trust`, with your terminal, so the host shows
+the fingerprint and asks you to type it. An agent is refused on the machine you run it from, before anything is sent; the
+host can only tell an agent that runs on it, not what is at the other end of an ssh connection. A Mac with a fingerprint key of its own also wants a finger on it,
+which ssh cannot give: the command then prints the one line to paste there.
+
 `aivoicebus setup` (so also `update`, `join` and `doctor --fix`) puts these three hooks into Claude Code's
 `~/.claude/settings.json`, on every machine, with a passkey or without. It is Claude Code's documented way to give
 `AskUserQuestion` its answers ([hooks](https://code.claude.com/docs/en/hooks)). The timeout is longer than the longest
