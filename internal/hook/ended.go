@@ -308,8 +308,8 @@ func bellText(q person.Question, wroteSince bool) string {
 }
 
 // takeEnded gives the kept answer of a session that was woken and now asks again. The first call of the question tool
-// after the bell settles it: other words, or a question for the app, get no answer from here.
-func takeEnded(session string, asks []person.Ask, forTheApp bool) (answers []string, ok bool) {
+// after the bell settles it: other words, or a question for the app (keep says why it is one), get no answer from here.
+func takeEnded(session string, asks []person.Ask, keep error) (answers []string, ok bool) {
 	if !safeSession.MatchString(session) || loadEnded(session) == nil {
 		return nil, false
 	}
@@ -321,8 +321,8 @@ func takeEnded(session string, asks []person.Ask, forTheApp bool) (answers []str
 		var was []person.Ask
 		_ = json.Unmarshal([]byte(e.Q.Asked), &was)
 		switch {
-		case forTheApp:
-			o.Why = errAtTheComputer.Error()
+		case keep != nil:
+			o.Why = keep.Error()
 		case !sameQuestion(was, asks):
 			o.Why = "the session asked something else than you answered: look at its new question"
 		default:

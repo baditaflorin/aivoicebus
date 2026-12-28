@@ -9,8 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -71,6 +73,8 @@ func words(raw json.RawMessage) string {
 
 var errAtTheComputer = errors.New("this must be answered at the computer: it is about deleting, spending, access or something that cannot be undone") // nextstep: told to the page, which says where to answer
 
+var errUnseen = errors.New("this must be answered at the computer: the question has a part that the page does not show") // nextstep: told to the page, which says where to answer
+
 var errNeedsTouch = errors.New("this question needs a touch of its own") // nextstep: told to the page, which has the button
 
 var errNoTouch = errors.New("this question takes no touched answer") // nextstep: told to the page, not to a user
@@ -104,7 +108,7 @@ func (b mailbox) tellTo(to, re, kind string, v any, ttl time.Duration) error {
 }
 
 func newMailbox(c *client.Client, page, machine, id string) mailbox {
-	return mailbox{c: c, me: machine + "/question." + id[:12], page: page}
+	return mailbox{c: c, me: person.QuestionBox(machine, id), page: page}
 }
 
 func (b mailbox) tell(re, kind string, v any) error {
@@ -582,6 +586,13 @@ func RunQuestion(ctx context.Context, args []string, stdin io.Reader, out io.Wri
 		if json.Unmarshal(in.Input, &tool) != nil {
 			return
 		}
+		// Written anew from what is read, before anything looks at it: a second "question" or "label" in the agent's text,
+		// which nobody would see, is then neither judged nor handed back as answered.
+		var read []any
+		if json.Unmarshal(tool.Questions, &read) != nil {
+			return
+		}
+		tool.Questions, _ = json.Marshal(read) // of what was just read
 		asks, ok := claudeAsks(tool.Questions)
 		if !ok {
 			return
@@ -592,8 +603,18 @@ func RunQuestion(ctx context.Context, args []string, stdin io.Reader, out io.Wri
 		for i := 0; i < len(each) && word == ""; i++ {
 			word = person.KeptBy(words(each[i]))
 		}
-		answers, ok := takeEnded(in.SessionID, asks, word != "")
 		ways := touchWays(word, words(tool.Questions))
+		var keep error // why nothing but the app may answer
+		if word != "" {
+			keep = errAtTheComputer
+		}
+		if part := unseen(in.Input); part != "" { // nobody would read it or sign it: no page and no touch
+			keep, ways = errUnseen, nil
+			if word == "" {
+				word = part
+			}
+		}
+		answers, ok := takeEnded(in.SessionID, asks, keep)
 		if word != "" {
 			auditKept(in.SessionID, word)
 			if len(ways) == 0 {
@@ -744,6 +765,52 @@ func noteRedirect(session, ask string) (ok bool) {
 		}
 	})
 	return ok && err == nil // what could not be recorded is not stopped
+}
+
+// unseen names a part of the input of Claude Code's question tool that nobody is shown and nobody signs, "" when
+// every part is: what a page draws, `person answer` prints and a signature covers is a person.Ask and no more. So a
+// field the tool gets later (an option's preview was one) keeps its question in the app until it is shown. Names are
+// compared exactly: a second one in another case would be read here and not by the tool. "metadata" is nothing the
+// person is asked about, and is not handed back.
+func unseen(input json.RawMessage) string {
+	var call map[string]json.RawMessage
+	var questions []map[string]json.RawMessage
+	if json.Unmarshal(input, &call) != nil || json.Unmarshal(call["questions"], &questions) != nil {
+		return "unknown field"
+	}
+	if n := otherThan(call, "questions", "metadata"); n != "" {
+		return n
+	}
+	for _, q := range questions {
+		if n := otherThan(q, "question", "header", "multiSelect", "options"); n != "" {
+			return n
+		}
+		var options []map[string]json.RawMessage
+		if raw, has := q["options"]; has && json.Unmarshal(raw, &options) != nil {
+			return "options"
+		}
+		for _, o := range options {
+			if n := otherThan(o, "label", "description"); n != "" {
+				return n
+			}
+		}
+	}
+	return ""
+}
+
+var fieldName = regexp.MustCompile(`^[A-Za-z_]{1,30}$`)
+
+// otherThan is the first name in m that is none of known, as it may be shown to the person.
+func otherThan(m map[string]json.RawMessage, known ...string) string {
+	for _, name := range slices.Sorted(maps.Keys(m)) {
+		if !slices.Contains(known, name) {
+			if fieldName.MatchString(name) {
+				return name
+			}
+			return "unknown field"
+		}
+	}
+	return ""
 }
 
 // claudeAsks reads AskUserQuestion's questions; ok is false for a shape this adapter does not know.

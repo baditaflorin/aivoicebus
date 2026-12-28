@@ -41,12 +41,12 @@ An answer from the page may approve a merge, a deploy or a load of data that its
 page while a sign-in lasts can approve one too. A load that replaces what is there stays in the app, and so does anything else about production. It must never authorise deleting data, spending money, anything else irreversible, or wider access. The agent sees an
 ordinary answer to its question, so this is not enforced by the signature. Two things stand in its way, and neither is a proof:
 
-- The hook keeps a question in the agent's app when its words, options or descriptions sound like one of these (`person.KeptBy` in
-  `internal/person/kept.go`, English and Romanian), and refuses an answer from the page that does. It matches words: a question that hides
-  what it is about ("Shall I go on?") gets through, and a harmless one is sometimes kept in the app. A few words of design and engineering
-  that hold one of those stems ("drop-down", "payload", "bundle budget") are taken out first; keep that list short, since each one
-  widens what the page may decide. A destructive one can be answered away from its machine with a touch of its own, once you turn that
-  on there: [passkey-destructive-answers.md](passkey-destructive-answers.md).
+- The hook keeps a question in the agent's app when its words, options or descriptions sound like one of these, or are about secrets or
+  who may get in (`person.KeptBy` in `internal/person/kept.go`, English and Romanian), and refuses an answer from the page that does. It
+  matches words: a question that hides what it is about ("Shall I go on?") gets through, and a harmless one is sometimes kept in the app.
+  A few words of design and engineering that hold one of those stems ("drop-down", "payload", "bundle budget", "primary key") are taken
+  out first; keep that list short, since each one widens what the page may decide. A destructive one can be answered away from its
+  machine with a touch of its own, once you turn that on there: [passkey-destructive-answers.md](passkey-destructive-answers.md).
 - With every answer the agent is told that it came from the page and does not authorise any of these. An agent can ignore that.
 
 The agent's own permission prompts are untouched: no answer from here approves one.
@@ -73,7 +73,8 @@ of up to 5 minutes (the relay keeps the open questions in a file, `answers.Optio
 own app, when:
 
 - no passkey is enrolled on the machine, or the mesh cannot be reached: at once;
-- the question is one the page may not decide: at once, after the notice above;
+- the question is one the page may not decide, or has a part the page does not show (an option's `preview`, any field
+  beyond the question, header, choices and their labels and descriptions): at once, after the notice above;
 - no hold is on: at once when the page says so of itself (below), else after its reply, or 5 seconds without one;
 - the hold ends, by its time or because the person ends it on the page;
 - the person hands the question back, on the page or at the computer;

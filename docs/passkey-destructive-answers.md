@@ -7,14 +7,18 @@ answer**. Both are **off until you turn them on**, on the machine that asks.
 | | On the web page | On another Mac of yours |
 |---|---|---|
 | Signed by | the passkey, one touch per answer | the Mac's fingerprint key ([person-mark.md](person-mark.md)) |
-| Does the Touch ID dialog show the words? | **no** | yes: machine, answer, start of the question |
+| Does the Touch ID dialog show the words? | **no** | yes: the machine, and each answer with the start of its question |
 | Turn on (on the asking machine) | `aivoicebus person passkey allow-destructive NAME` | `aivoicebus person allow-destructive NAME [--host HOST]` |
 | Turn off | `aivoicebus person passkey disallow-destructive NAME` | `aivoicebus person disallow-destructive NAME` |
 | Answer | the card's button, which names the answer | `aivoicebus person answer`, then `aivoicebus person answer ID` |
 
 `NAME` is the passkey or key as `person passkey list` or `person list` shows it. `HOST` is the other Mac's name on the mesh,
-when that differs from the key's name. Turning it on asks you to type the key's fingerprint at a terminal (and for your
-finger, on a Mac with a key); an agent cannot run it.
+when that differs from the key's name. Turning it on asks you to type the key's fingerprint at a terminal, and for your
+finger on a Mac with a fingerprint key. The command refuses when it sees that an agent runs it. That stops an agent that
+follows the rules, and is no wall against one that does not ([below](#what-it-does-not-protect-against)).
+
+Forgetting a passkey or a key (`person passkey untrust`, `person untrust`) takes this permission with it: enrolled again,
+it is off.
 
 ## When a machine waits
 
@@ -27,15 +31,29 @@ that a turn already ended with stays at its machine.
 
 ## What stays at the computer regardless
 
-Passkeys, passwords, secrets, tokens, keys, credentials, access, permissions, sign-in, `sudo`, `root`, admin, firewall, and
-disabling or bypassing a guard. An answer that widens access could widen what answers can do. A question with words of
-both kinds is the computer's, and so is an answer that brings such a word ("yes, and give me sudo").
+Passkeys, passwords, secrets, tokens, keys and keychains, credentials, trust, access, permissions, authorisation, sign-in,
+`sudo`, `root`, admin, `chmod` and `chown`, firewall, guards and hooks, and disabling or bypassing one, in English and
+Romanian (`person.OnlyHere` in `internal/person/destroy.go`). No touch and no sign-in on the page decides these: an answer
+that widens access could widen what answers can do. A question with words of both kinds is the computer's, and so is an
+answer that brings such a word ("yes, and give me sudo"). A few ordinary words that hold one of those stems ("primary key",
+"root cause", "design tokens") are taken out first.
+
+So is a question with **a part that nobody would read or sign**: the page draws, `person answer` prints and the signature
+covers the question, its header, whether several may be chosen, and each option's label and description. Anything else the
+question tool carries (an option's `preview`, a field a later version adds) keeps the question at its computer.
 
 ## What is signed and checked
 
 A fixed tag, a nonce, the machine, the full session id, the question's id, the questions exactly as the machine sent them,
-an expiry at most 2 minutes away, and the answers. The tags of the two ways differ, so a signature of one never counts as
+an expiry at most 2 minutes away, and the answers. `person answer` prints every part of the questions it signs, a screen at a
+time: line breaks of the agent's are kept, runs of empty lines are counted, and each of its lines starts with a bar. The tags of the two ways differ, so a signature of one never counts as
 the other's, or as a message or a sign-in.
+
+`person answer` lists a question only when it came from that machine's inbox for that question, and believes only that
+inbox about whether the answer was taken or the question is gone. That is as good as the mesh's word for a sender: with a
+token per machine a peer elsewhere cannot use another machine's name; a session on the asking machine can, and so can anyone
+who holds a token the machines share. It can put a false line on your list or tell you an answer was taken; it cannot
+make the asking machine accept an answer you did not sign.
 
 The machine checks it against its own record of what it asked: the passkey or key is one you allowed here and still
 enrolled, finger, face or passcode was checked (passkey), the signature fits, it has not expired and was never used. A
@@ -44,6 +62,14 @@ the answer had its own touch and approves what the question names and nothing el
 and shows a notification.
 
 ## What it does not protect against
+
+**On the asking machine, from a program that runs as you**, agents included. **Nothing here stops it.** The passkeys, the
+keys and the permission are files in `~/.config/aivoicebus` (`person-passkeys`, `person-keys`, `person-destructive`): it can
+write its own key into them and sign its own answers, or change the hooks or the program that checks. Your finger on the
+command guards the command, not the files, and the list a fingerprint would be checked against is one of them. On Linux,
+and on a Mac without a fingerprint key, the command asks for no finger at all: only for a terminal and for no sign of an
+agent, and a program can make both. These answers protect against the page, the mesh and its peers, not against this
+machine's own account; there the agent's permission prompts are what counts.
 
 **On the web page:**
 
@@ -58,7 +84,7 @@ and shows a notification.
 
 - **A program running as you on that Mac**, agents included, can ask the key for a signature with a reason of its own. It
   cannot touch the sensor. A dialog you did not start is a no.
-- The dialog shows only the start of a long question; the terminal shows all of it.
+- The dialog shows only the start of a long question and of a long answer; the terminal shows all of it.
 - It needs a Mac with Touch ID.
 
 **Both:**

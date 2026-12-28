@@ -38,15 +38,22 @@ var harmless = regexp.MustCompile(`(?i)(^|[^\p{L}])(?:` + strings.Join([]string{
 	`(?:bundle|size|word|error|performance|web-vitals|latency)[\s-]budgets?(?:-baseline)?`,
 	`administrative[\s-](?:divisions?|boundar(?:y|ies))`, `administrative[\s-]level[\s-]\d+`,
 	`administrative[\s-](?:units?|regions?|areas?|levels?)[\s-](?:layers?|polygons?|geometr(?:y|ies)|shapefiles?|geojson)`,
+	// and of those that keep a key, a root, a hook or a permit from being one that lets somebody in
+	`(?:primary|foreign|sort|cache|partition|composite|unique|index|idempotency|translation|shortcut|arrow|json|object|map|column|dictionary)[\s_-]keys?`,
+	`(?:the|main|some|few|two|three|our|my)[\s-]key[\s-](?:findings?|takeaways?|metrics?|differences?)`, `key[\s_/-]values?`,
+	`root[\s-]causes?`, `(?:repo(?:sitory)?|project|package|workspace)[\s-]root`, `guard[\s-]clauses?`, `react[\s-]hooks?`,
+	`(?:building|work|residence|parking|planning)[\s-]permits?`,
 }, "|") + `)($|[^\p{L}\p{N}_-])`)
 
 // KeptBy is the word that keeps text, one question with its choices, from being decided by an answer from a page, "" when
-// the page may decide it. Production alone is such a thing; merging, deploying or loading data to production is not,
+// the page may decide it. What OnlyHere finds is such a thing too. Production alone is such a thing; merging, deploying or loading data to production is not,
 // unless the load replaces what is there.
 func KeptBy(text string) string {
 	text = harmless.ReplaceAllString(text, "${1} ${2}")
-	if w := wordAt(notFromAPage, text); w != "" {
-		return w
+	for _, list := range []*regexp.Regexp{notFromAPage, onlyHere} {
+		if w := wordAt(list, text); w != "" {
+			return w
+		}
 	}
 	load := loadsData.MatchString(loadOnServers.ReplaceAllString(text, " "))
 	if load {
@@ -68,14 +75,17 @@ func wordAt(re *regexp.Regexp, text string) string {
 	if r, n := utf8.DecodeRuneInString(text[start:]); !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '$' && r != '€' && r != '£' {
 		start += n // the character the pattern wants before a word
 	}
-	for end < len(text) {
-		r, n := utf8.DecodeRuneInString(text[end:])
-		if !unicode.IsLetter(r) {
-			break
-		}
-		end += n
+	inWord := func(r rune) bool {
+		return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '$' || r == '€' || r == '£'
 	}
-	return strings.ToLower(strings.TrimRightFunc(text[start:end], func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '$' && r != '€' && r != '£'
-	}))
+	if r, _ := utf8.DecodeLastRuneInString(text[start:end]); inWord(r) { // else the pattern looked past the word's end
+		for end < len(text) {
+			r, n := utf8.DecodeRuneInString(text[end:])
+			if !unicode.IsLetter(r) {
+				break
+			}
+			end += n
+		}
+	}
+	return strings.ToLower(strings.TrimRightFunc(text[start:end], func(r rune) bool { return !inWord(r) }))
 }

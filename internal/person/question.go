@@ -85,6 +85,15 @@ type Question struct {
 	By    []string `json:"by,omitempty"`
 }
 
+// QuestionBox is the inbox a machine asks a question from and hears its answer in: whoever holds a question checks
+// its sender against it. "" for an id too short to be one.
+func QuestionBox(machine, id string) string {
+	if len(id) < 12 {
+		return ""
+	}
+	return machine + "/question." + id[:12]
+}
+
 // Held asks the page whether it keeps questions; ID names the question the hook waits with, "" when it only wants to know.
 type Held struct {
 	ID string `json:"id"`

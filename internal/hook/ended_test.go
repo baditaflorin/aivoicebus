@@ -172,7 +172,7 @@ func TestATapReachesASessionThatEndedItsTurn(t *testing.T) {
 		t.Fatal(out)
 	}
 	l.says(t, person.Delivered, "")
-	if as, ok := takeEnded(endedSession, []person.Ask{{Question: "Cards or a list?"}}, false); ok {
+	if as, ok := takeEnded(endedSession, []person.Ask{{Question: "Cards or a list?"}}, nil); ok {
 		t.Fatal("one answer was given twice:", as)
 	}
 }
@@ -285,7 +285,7 @@ func TestAnAnswerWaitsForAPausedSession(t *testing.T) {
 	}
 	l.answers(t, "Green")
 	l.says(t, person.Kept, "")
-	if as, ok := takeEnded(endedSession, []person.Ask{{Question: "Blue or green?"}}, false); ok {
+	if as, ok := takeEnded(endedSession, []person.Ask{{Question: "Blue or green?"}}, nil); ok {
 		t.Fatal("given to a session that was not woken for it:", as)
 	}
 	resume := `{"hook_event_name":"SessionStart","source":"SOURCE","session_id":"` + endedSession + `"}`
@@ -330,7 +330,7 @@ func TestForgedAnswersWakeNobody(t *testing.T) {
 		t.Fatal(s)
 	default:
 	}
-	if as, ok := takeEnded(endedSession, []person.Ask{{Question: "Blue or green?"}}, false); ok {
+	if as, ok := takeEnded(endedSession, []person.Ask{{Question: "Blue or green?"}}, nil); ok {
 		t.Fatal(as)
 	}
 }

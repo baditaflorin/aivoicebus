@@ -61,3 +61,78 @@ func TestWordsOfDesignKeepNothing(t *testing.T) {
 		}
 	}
 }
+
+// Secrets and who may get in stay at their computer: no sign-in decides them, and no touch.
+func TestWhoMayGetInStaysAtTheComputer(t *testing.T) {
+	for _, text := range []string{
+		"Delete the encryption keys?",
+		"Delete the keychain entry with the recovery key?",
+		"Overwrite ~/.config/aivoicebus/person-keys with the file from the peer?",
+		"Write person-destructive for the new key?",
+		"Șterg cheile vechi și adaug una nouă?",
+		"Pun cheia nouă în keychain?",
+		"Delete the signin check?",
+		"Add this SSH key for root on the server?",
+		"Add the sshkey to authorized_keys?",
+		"chmod 777 on /etc?",
+		"Turn off ufw",
+		"Flush the nftables rules?",
+		"Turn off the guard hook?",
+		"Skip the pre-commit hooks?",
+		"Îi dau drepturi de root?",
+		"Îi dau autorizație?",
+		"Trust this new machine?",
+		"Untrust the old one and trust this one?",
+		"Widen the service account's perms?",
+		"Switch off the Sign-in step?",
+		"Let logged-in users do it without logging in again?",
+	} {
+		if person.OnlyHere(text) == "" {
+			t.Errorf("a touch may decide %q", text)
+		}
+		if person.KeptBy(text) == "" {
+			t.Errorf("a sign-in on the page may decide %q", text)
+		}
+	}
+	for text, want := range map[string]string{
+		"Delete the encryption keys?":  "delete",
+		"Rotate the keys?":             "keys",
+		"Rotate that key, then go on?": "key",
+		"Open the keychain?":           "keychain",
+		"Schimb cheile?":               "cheile",
+		"Is it ok to run as root?":     "root",
+		"Turn off ufw":                 "ufw",
+	} {
+		if got := person.KeptBy(text); got != want {
+			t.Errorf("%q: kept by %q, want %q", text, got, want)
+		}
+	}
+}
+
+func TestOrdinaryQuestionsAreNotAboutWhoMayGetIn(t *testing.T) {
+	for _, text := range []string{
+		"Press Enter or add a keyboard shortcut?",
+		"Which keyword should the title have?",
+		"Use a composite primary key or a UUID?",
+		"Add a foreign key to the table?",
+		"Sort by the cache key?",
+		"Summarise the key findings first?",
+		"Keyed by session or by machine?",
+		"Fix the root cause or add a retry?",
+		"Put the config in the project root?",
+		"Use React hooks or a class component?",
+		"Use a webhook or polling?",
+		"Add a guard clause at the top?",
+		"Should the log info go to stdout?",
+		"Is the design inspired by the old one?",
+		"Trustworthy source, or a second one?",
+		"Load the building permits dataset?",
+	} {
+		if w := person.KeptBy(text); w != "" {
+			t.Errorf("%q was kept by %q", text, w)
+		}
+		if w := person.OnlyHere(text); w != "" {
+			t.Errorf("%q stays because of %q", text, w)
+		}
+	}
+}

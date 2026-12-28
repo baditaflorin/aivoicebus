@@ -82,8 +82,12 @@ func TrustPasskey(k Passkey) error {
 	})
 }
 
-// UntrustPasskey removes the passkey called name and reports whether there was one.
+// UntrustPasskey removes the passkey called name and reports whether there was one. What it was allowed to approve goes
+// with it, first: enrolled again, it is allowed nothing.
 func UntrustPasskey(name string) (bool, error) {
+	if _, err := DisallowDestroyer(TouchPasskey, name); err != nil {
+		return false, err
+	}
 	found := false
 	err := config.UpdateSmall(passkeyFile, func(old string) (string, error) {
 		var keep strings.Builder

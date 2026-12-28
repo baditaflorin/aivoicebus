@@ -88,3 +88,28 @@ func TestADestructiveQuestionReachesTheLaptopAndItsAnswerCounts(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+// A passkey that was forgotten and enrolled again approves nothing destructive until it is allowed again.
+func TestForgettingWhatMayApproveTakesThePermissionWithIt(t *testing.T) {
+	l := newQuestionLab(t)
+	laptop := persontest.New(t)
+	if _, err := person.Trust("laptop", laptop.B64()); err != nil {
+		t.Fatal(err)
+	}
+	allowTouch(t, person.TouchPasskey, "test-key", "-", l.key)
+	allowTouch(t, person.TouchKey, "laptop", "laptop", laptop)
+	if ok, err := person.UntrustPasskey("test-key"); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	raw, _ := laptop.Public()
+	if ok, err := person.Untrust(person.KeyID(raw)); !ok || err != nil { // by its id, as `person untrust` allows
+		t.Fatal(ok, err)
+	}
+	l.key.EnrolPasskey(t, "test-key")
+	if _, err := person.Trust("laptop", laptop.B64()); err != nil {
+		t.Fatal(err)
+	}
+	if ways, hosts := person.TouchWays(); len(ways) != 0 || len(hosts) != 0 {
+		t.Fatal("allowed again by being enrolled again:", ways, hosts)
+	}
+}

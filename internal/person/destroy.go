@@ -34,13 +34,24 @@ const (
 )
 
 // onlyHere finds what stays at its computer even with a touch: secrets and who may get in. An answer that widens access
-// could widen what answers can do.
+// could widen what answers can do. KeptBy holds it against a sign-in on the page too.
 var onlyHere = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:` + strings.Join([]string{
-	`passkey`, `password`, `passphrase`, `parol`, `secret`, `token`, `credential`, `(?:api|ssh|private|signing|deploy)[\s_-]?keys?`,
-	`access`, `acces`, `permission`, `permisiun`, `permit`, `drepturi`, `grant`, `authori[sz]`, `authentic`, `autentific`,
-	`privileg`, `sudo`, `root`, `admin`, `log[\s-]?in`, `sign[\s-]in`, `2fa`, `mfa`, `chmod`, `chown`,
-	`firewall`, `iptables`, `ufw`, `make public`, `expos`, `disabl`, `dezactiv`, `bypass`, `guard`,
+	// secrets and keys
+	`passkey`, `password`, `passphrase`, `parol`, `secret`, `token`, `credential`,
+	`keys?` + wordEnd, `(?:api|ssh|private|signing|deploy)[\s_-]?keys?`, `key[\s_-]?(?:chain|ring|store|pair)`,
+	`chei(?:e|a|i|le|lor|ii|ei)?` + wordEnd,
+	// who may get in, and as whom
+	`access`, `acces`, `permission`, `permisiun`, `perms` + wordEnd, `permit`, `drepturi`, `grant`, `authori[sz]`, `autoriz`,
+	`authentic`, `autentific`, `privileg`, `sudo`, `root`, `admin`, `(?:un|dis|mis)?trust(?:s|ed|ing)?` + wordEnd,
+	`(?:log|sign)[\s-]?ins?` + wordEnd, `(?:logon|log-on|sign-?on)s?` + wordEnd, `(?:logged|signed)[\s-](?:in|on)` + wordEnd,
+	`2fa`, `mfa`, `chmod`, `chown`,
+	// what guards it
+	`firewall`, `iptables`, `nftables`, `ufw`, `make public`, `expos`, `disabl`, `dezactiv`, `bypass`, `guard`,
+	`hooks?` + wordEnd, `(?:pre|post)[\s_-]?tool[\s_-]?use`, `person-destructive`,
 }, "|") + `)`)
+
+// wordEnd ends a word of the list that would else be found inside an ordinary one ("keyboard", "log info").
+const wordEnd = `(?:$|[^\p{L}])`
 
 // OnlyHere is the word that keeps text at its computer even with a touch, "" when a touched answer may decide it.
 func OnlyHere(text string) string {
