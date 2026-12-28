@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/baditaflorin/aivoicebus/internal/config"
@@ -18,24 +19,38 @@ import (
 
 // `person passkey enrol-on HOST...` enrols a passkey of this machine on other Macs without walking to them. It adds no
 // way to enrol: on each host it runs that host's own `person passkey trust`, over ssh with the person's terminal, so the
-// host refuses an agent, shows the fingerprint and asks the person to type it, as if they sat there.
+// host shows the fingerprint and asks for it to be typed. An agent is refused here, before anything is sent: the host
+// can only tell an agent that runs on it, not what is at the other end of an ssh connection.
 
 const enrolUsage = "usage: person passkey enrol-on HOST... [--passkey NAME]   (HOST as you ssh to it)"
 
 // remotePath finds aivoicebus where installers put it: a command run over ssh gets a short PATH.
 const remotePath = `PATH="$HOME/.local/bin:$HOME/go/bin:/opt/homebrew/bin:/usr/local/bin:$PATH" `
 
+// sshDeadline bounds a call to a host that has no terminal of the person's, and sshGrace is how long ssh then has
+// to end by itself. A variable for tests.
+var sshDeadline = 5 * time.Minute
+
+const sshGrace = 5 * time.Second
+
 // overSSH runs command on host. With tty the person's terminal is the remote one; without it, the output is returned.
 // A variable for tests.
+//
+// Only ssh puts a terminal back as it found it, so it is never killed outright. With tty it holds the terminal in raw
+// mode and gets no deadline: the person is there to end it, and a connection that died ends by ServerAlive. Without,
+// it may still be asking for a password with echo off, so at the deadline it is asked to end (SIGTERM) first.
 var overSSH = func(host, command string, tty bool, s Streams) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	defer cancel()
+	args := []string{"-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=15", "--", host, remotePath + command}
 	if tty {
-		cmd := exec.CommandContext(ctx, "ssh", "-t", "--", host, remotePath+command)
+		cmd := exec.Command("ssh", append([]string{"-t"}, args...)...)
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = s.In, s.Out, s.Err
 		return "", cmd.Run()
 	}
-	cmd := exec.CommandContext(ctx, "ssh", "-o", "ConnectTimeout=15", "--", host, remotePath+command)
+	ctx, cancel := context.WithTimeout(context.Background(), sshDeadline)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "ssh", args...)
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = sshGrace
 	cmd.Stderr = s.Err
 	out, err := cmd.Output()
 	return string(out), err

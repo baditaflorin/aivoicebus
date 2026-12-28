@@ -166,8 +166,9 @@ aivoicebus person passkey untrust NAME
 aivoicebus person passkey enrol-on air imac      # HOST as you ssh to it
 ```
 
-It adds no way to enrol: on each host it runs that host's own `person passkey trust`, with your terminal. So the host refuses
-an agent, shows the fingerprint and asks you to type it. A Mac with a fingerprint key of its own also wants a finger on it,
+It adds no way to enrol: on each host it runs that host's own `person passkey trust`, with your terminal, so the host shows
+the fingerprint and asks you to type it. An agent is refused on the machine you run it from, before anything is sent; the
+host can only tell an agent that runs on it, not what is at the other end of an ssh connection. A Mac with a fingerprint key of its own also wants a finger on it,
 which ssh cannot give: the command then prints the one line to paste there.
 
 and Claude Code gets these hooks (`setup` does not install it). It is Claude Code's documented way to give `AskUserQuestion` its answers
