@@ -32,7 +32,7 @@ func newsCmd(args []string, s Streams) error {
 	if err != nil {
 		return err
 	}
-	hook.Rules(s.Out, c, identity.Me(), c.Labels, ms)
+	hook.Rules(s.Out, c, identity.Me(), c.Labels)
 	view.News(s.Out, ms, time.Now())
 	return nil
 }

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/baditaflorin/aivoicebus/internal/msg"
+	"github.com/baditaflorin/aivoicebus/internal/person"
 	"github.com/baditaflorin/aivoicebus/internal/release"
 	"github.com/baditaflorin/aivoicebus/internal/secrets"
 	"github.com/baditaflorin/aivoicebus/internal/sharestore"
@@ -526,7 +527,7 @@ func NewHandler(s *store.Store, token string, opts ...Option) http.Handler {
 			http.Error(w, "me required (at most 200 characters, no control characters)", http.StatusBadRequest)
 			return
 		}
-		js(w, s.Rules(me, msg.ParseLabels(r.URL.Query().Get(msg.ParamLabels))))
+		js(w, s.Rules(me, msg.ParseLabels(r.URL.Query().Get(msg.ParamLabels)), person.RuleReader(r.URL.Query()["key"])))
 	}))
 	mux.HandleFunc("/v1/receipts", readonly(func(w http.ResponseWriter, r *http.Request, _ Principal) {
 		id := r.URL.Query().Get("id")

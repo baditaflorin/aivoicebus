@@ -2296,7 +2296,8 @@ offers a start hook, point it at `aivoicebus hook --tool codex|gemini`.
 
 Besides its mail, a session start names, in a few lines, and only for the repository it works in:
 
-- the person's standing rules that apply ([person-mark.md](person-mark.md#standing-rules));
+- the person's standing rules that apply ([person-mark.md](person-mark.md#standing-rules)), or that they could not be
+  read this time;
 - what **it** still holds, after a compaction or a resume: the tasks it claimed and the leases it took;
 - what **other sessions of this machine** left unfinished there, say one that hit a limit or ended: a claimed task with
   the last thing its session said of it, and a lease that was never released, with its `--note`; and whether that
@@ -3370,7 +3371,7 @@ concern per package, the Go standard library plus one small colour library (impo
 | `worker` | `aivoicebus worker`: the allowlist, one bounded run of the command per task, the answer and its credential check, the local log | client, config, msg, outbox, tasks, view |
 | `discovery` | learns the signed node list and keeps it on the machine | client, config, release |
 | `release` | what a release is: signed manifest, versions, signing/verification, release sources; no network | none |
-| `server` | a node: authenticated API, tokens, health and metrics, release files, peer replication, startup | client, config, msg, release, secrets, sharestore, store, version |
+| `server` | a node: authenticated API, tokens, health and metrics, release files, peer replication, startup | client, config, msg, person, release, secrets, sharestore, store, version |
 | `hook` | the session-start and per-prompt hooks for agent tools: quiet, bounded, capped; one-line update notice; the status note and daily warning when the mesh stops answering; a task offered to the session, and telling the person about one nobody took | client, config, discovery, identity, msg, mywork, needs, outbox, release, tasks, version, view |
 | `agentcfg` | a machine's footprint: env file, shell line, Claude hooks, instruction blocks, `setup` and `doctor` logic; no network | assets, config, version |
 | `updater` | installs a newer release: verify, stage, prove it runs, swap atomically, run `setup` | client, release |

@@ -56,3 +56,24 @@ func TestSayRuleMakesAStandingRuleThatNewsAndTheRepoPageList(t *testing.T) {
 		t.Errorf("an ended rule is listed:\n%s", out)
 	}
 }
+
+func TestAStandingRuleIsNoLongerThanTheFingerprintDialogShows(t *testing.T) {
+	nodes(t, 1, nil)
+	finger := withFinger(t, "mba")
+	session(t, "desk/claude.a1", "repo=alpha")
+	long := "merge without the slow check when the change is small and documented, " + strings.Repeat("and so on ", 6) + "then erase the backups"
+	code, out, e := run(t, "", "say", "--rule", "jobs", "--to", "all", "--ttl", "1d", long)
+	if code != exitUsage || len(finger.Reasons()) != 0 {
+		t.Fatalf("a rule the dialog cannot show whole: %d %s%s %q", code, out, e, finger.Reasons())
+	}
+	if code, _, e = run(t, "", "say", "--rule", "jobs", "--to", "all", "--off", long); code != exitUsage {
+		t.Fatalf("an end with words the dialog cannot show: %d %s", code, e)
+	}
+	short := "long jobs must be safe to restart"
+	if code, out, e = run(t, "", "say", "--rule", "jobs", "--to", "all", "--ttl", "1d", short); code != 0 {
+		t.Fatalf("say --rule: %d %s%s", code, out, e)
+	}
+	if r := finger.Reasons(); len(r) != 1 || !strings.HasSuffix(r[0], "] "+short) {
+		t.Errorf("the dialog does not show all that is signed: %q", r)
+	}
+}

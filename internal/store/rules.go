@@ -6,27 +6,30 @@ import (
 	"github.com/baditaflorin/aivoicebus/internal/msg"
 )
 
-// rulesKept is the most rule messages a read is given, the newest ones.
-const rulesKept = 200
+// Rules is the standing rules (msg/rule.go) that reach me, read or not: the latest of each name and
+// scope among those read finds a mark the reader believes on (msg.NewestRules). Only what is signed
+// counts, so no number of look-alikes crowds a rule out; the reading machine judges each one again.
+// A withdrawn one is never served. Reading it marks nothing.
+func (s *Store) Rules(me string, labels msg.Labels, read func(msg.Message) (msg.Rule, bool)) []msg.Message {
+	return msg.NewestRules(s.ruleShaped(me, labels), read) // outside the lock: read checks signatures
+}
 
-// Rules is every message shaped like a standing rule (msg/rule.go) that reaches me, read or not, the
-// expired and the replaced ones too: only the reading machine can check the person's mark, so it, not
-// this node, picks what stands. A withdrawn one is left out. Reading it marks nothing.
-func (s *Store) Rules(me string, labels msg.Labels) []msg.Message {
+// ruleShaped is every message shaped like a standing rule that reaches me, with Retracted set on a
+// withdrawn one, whose body is still here: it is for Rules alone.
+func (s *Store) ruleShaped(me string, labels msg.Labels) []msg.Message {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sweepLocked(s.now().UTC())
 	out := []msg.Message{}
 	for _, i := range s.candidatesLocked(me, labels) {
 		m := s.msgs[i]
-		// The mark is the last line: asking for one keeps a peer's look-alikes from crowding out the real ones.
 		if !msg.RuleShaped(m.Body) || !strings.Contains(m.Body, "\n[person v1 ") || m.IsTest() || s.forged[m.ID] || !msg.MatchesLabeled(m.To, me, labels) {
 			continue
 		}
-		if _, gone := s.retractionLocked(m.ID, m.From); gone {
-			continue
+		if r, gone := s.retractionLocked(m.ID, m.From); gone {
+			m.Retracted = &msg.Retraction{By: r.by, At: r.at, Leak: r.leak}
 		}
 		out = append(out, m)
 	}
-	return out[max(0, len(out)-rulesKept):]
+	return out
 }

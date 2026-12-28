@@ -329,11 +329,18 @@ func personTest(args []string, s Streams) error {
 	return nil
 }
 
-// ruleText is the longest a standing rule may be: every new session reads it.
-const ruleText = 500
+// ruleShown refuses a rule the fingerprint dialog would not show whole (msg.ShownWhole), and says how
+// much of it is left for the words after the line that names the rule.
+func ruleShown(body string) (string, error) {
+	if msg.ShownWhole(body) {
+		return body, nil
+	}
+	head, _, _ := strings.Cut(body, "\n")
+	return "", outbox.Usagef("the fingerprint dialog shows %d characters of what you sign, which leaves %d for the words of this rule: say it shorter",
+		msg.DialogRunes, msg.DialogRunes-utf8.RuneCountInString(head)-1)
+}
 
-// ruleBody checks what say --rule was given and returns the signed text of the rule (msg.RuleBody);
-// an --off without --ttl lives as long as any rule it can be ending (msg.MaxTTL).
+// ruleBody checks what say --rule was given and returns the signed text of the rule (msg.RuleBody).
 func ruleBody(name, text string, to, ttl *string, off, other bool) (string, error) {
 	scope := strings.ToLower(strings.TrimSpace(*to))
 	switch {
@@ -347,17 +354,15 @@ func ruleBody(name, text string, to, ttl *string, off, other bool) (string, erro
 		if *ttl == "" {
 			*ttl = "30d"
 		}
-		return msg.RuleBody(name, text, time.Time{}, true), nil
+		return ruleShown(msg.RuleBody(name, text, time.Time{}, true))
 	case strings.TrimSpace(text) == "":
 		return "", outbox.Usagef(`say --rule NAME --to all --ttl 14d "the rule"`)
-	case utf8.RuneCountInString(text) > ruleText:
-		return "", outbox.Usagef("a standing rule is read by every new session: at most %d characters", ruleText)
 	}
 	d, err := msg.ParseTTL(*ttl)
 	if err != nil {
 		return "", outbox.Usagef("a standing rule ends: give --ttl (e.g. 14d, at most 30d): %v", err)
 	}
-	return msg.RuleBody(name, text, time.Now().Add(d), false), nil
+	return ruleShown(msg.RuleBody(name, text, time.Now().Add(d), false))
 }
 
 // sayCmd is `aivoicebus say`: a message from the person, with their fingerprint's mark on it.
@@ -465,6 +470,13 @@ func sayCmd(args []string, s Streams) error {
 	}
 	config.Audit(identity.Me(), "say", "to "+m.To+" as "+name+", message "+out.ID)
 	fmt.Fprintln(s.Out, "sent", out.ID, "thread", out.Thread)
-	fmt.Fprintf(s.Err, "  signed with your fingerprint (%s, %s)\nundo: aivoicebus retract %s\n", name, person.Fingerprint(pub), out.ID)
+	undo := "undo: aivoicebus retract " + out.ID
+	switch {
+	case *off:
+		undo = "the rule is ended: it stands again only if you say it again"
+	case *rule != "":
+		undo = "end it: aivoicebus say --rule " + *rule + " --to " + *to + " --off (retract " + out.ID + " ends it too; neither brings an older rule back)"
+	}
+	fmt.Fprintf(s.Err, "  signed with your fingerprint (%s, %s)\n%s\n", name, person.Fingerprint(pub), undo)
 	return nil
 }

@@ -10,7 +10,7 @@ func TestStandingRulesTakeOnlyThePersonsFingerprintAndTheNewestOfAName(t *testin
 	now := time.Date(2030, 1, 10, 12, 0, 0, 0, time.UTC)
 	until := now.Add(48 * time.Hour)
 	rule := func(id, to, name, text string, ago time.Duration) Message {
-		return Message{ID: id, From: "desk/human", To: to, At: now.Add(-ago), Person: "key", PersonBy: PersonFingerprint,
+		return Message{ID: id, From: "desk/human", To: to, At: now.Add(-ago), Person: "key", PersonBy: PersonFingerprint, PersonAt: now.Add(-ago),
 			Body: RuleBody(name, text, until, false)}
 	}
 	peer := rule("9", "all", "jobs", "a peer's words", 0)
@@ -49,5 +49,32 @@ func TestStandingRulesTakeOnlyThePersonsFingerprintAndTheNewestOfAName(t *testin
 	off.Body = RuleBody("jobs", "", time.Time{}, true)
 	if got := StandingRules([]Message{rule("2", "all", "jobs", "words", time.Minute), off}, now); len(got) != 0 {
 		t.Errorf("an ended rule stands: %+v", got)
+	}
+}
+
+func TestARuleLongerThanTheDialogShowsIsNoRule(t *testing.T) {
+	now := time.Date(2030, 1, 10, 12, 0, 0, 0, time.UTC)
+	m := Message{ID: "1", To: "all", Person: "key", PersonBy: PersonFingerprint, PersonAt: now}
+	head := RuleBody("jobs", "", now.Add(time.Hour), false) + " "
+	m.Body = RuleBody("jobs", strings.Repeat("x", DialogRunes-len(head)), now.Add(time.Hour), false)
+	if _, ok := PersonRule(m); !ok {
+		t.Errorf("%d characters are a rule", DialogRunes)
+	}
+	m.Body += "y"
+	if _, ok := PersonRule(m); ok {
+		t.Error("text the dialog does not show is a rule")
+	}
+}
+
+func TestOfTwoRulesSignedInOneSecondTheOneThatEndsItWins(t *testing.T) {
+	now := time.Date(2030, 1, 10, 12, 0, 0, 0, time.UTC)
+	m := Message{To: "all", Person: "key", PersonBy: PersonFingerprint, PersonAt: now}
+	on, off := m, m
+	on.ID, on.Body = "2", RuleBody("jobs", "words", now.Add(time.Hour), false)
+	off.ID, off.Body = "1", RuleBody("jobs", "", time.Time{}, true)
+	for _, ms := range [][]Message{{on, off}, {off, on}} {
+		if got := StandingRules(ms, now); len(got) != 0 {
+			t.Errorf("%+v stands", got)
+		}
 	}
 }
