@@ -47,6 +47,11 @@ func (b *stuckBoard) send(m msg.Message) msg.Message {
 	return out
 }
 
+// replacementOf sends a task from the sender with a key or supersedes line.
+func (b *stuckBoard) replacementOf(body string, w msg.Wants) msg.Message {
+	return b.send(msg.Message{From: stuckSender, To: "air", Kind: msg.KindTask, Body: msg.AppendWants(body, w)})
+}
+
 // say is a message in the task's thread.
 func (b *stuckBoard) say(from, kind, body string) msg.Message {
 	return b.send(msg.Message{From: from, To: stuckSender, Re: b.task.ID, Thread: b.task.Thread, Kind: kind, Body: body})

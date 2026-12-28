@@ -741,10 +741,10 @@ is offered `[run]` tasks and no other. A task sent to such a session by name rea
 Nodes that know the label advertise `offers-label`; an older one goes on offering. The reader has
 just been seen, so this is "the next session of the best kind to read".
 
-**Work in hand comes first.** A session that holds a lease, or a task it claimed and has not ended, answered or been
-silent on for an hour, stands behind every other one while somebody else is about to read the task (listening,
-prompted or titled and seen in the last 15 minutes), so it is not asked to say no. When nobody else is, it is offered
-the task as before. To be offered tasks whatever it holds, start it with `AIVOICEBUS_OFFERS=all` (label `offers=all`).
+**Work in hand comes first.** A session that holds a lease, or a task it
+claimed and has not ended, answered or been silent on for an hour, stands behind every other one while somebody else
+is about to read the task (listening, prompted or titled and seen in the last 15 minutes), so it is not asked to say
+no. When nobody else is, it is offered the task as before. To be offered tasks whatever it holds, start it with `AIVOICEBUS_OFFERS=all` (label `offers=all`).
 
 That session holds the offer
 for **10 minutes**: it is shown the task in full with one line under it, `offered to this session alone
@@ -772,9 +772,10 @@ sent it, how many sessions were offered it and its first words (not a sealed one
 tells the person at once. Its id is derived from the task's, so sessions that notice at the same
 moment make one message (a node refuses a second message under an id it holds); the nodes stop
 delivering it once the task is taken, done, withdrawn, settled by the person or expired. Done means closed as
-above, or an `[end]` that answers a reply in the task's own chain (a decline, a progress line, the note to the
-person) from whoever may close it; an end that answers another task in the thread is not this one's. The session-start line for the person
-shows it like any task for the person.
+above (an `[end]` or final state that answers the task itself) or replaced (`--supersedes`, `--key`). An `[end]`
+further down (an "ok, thanks" under a decline, or `thread --close-stale`, which answers the last message) closes
+no task and clears no notice, except the person's own `[end]` under this note, which quiets it and the expiry
+line for that person only. The session-start line for the person shows it like any task for the person.
 
 **Nothing expires in silence.** A task nobody takes is told, by the node, to the session that sent it and to the
 person of the machine it was meant for, in a line it makes up when they read their inbox and never stores (like a
@@ -1157,8 +1158,9 @@ the task's or anyone else's words.
 The person's copy goes away by itself, so finished work leaves no notice behind:
 
 - the agent that sent it answers (`reply --kind answer`) or ends (`reply --end`) the thread it was stuck in (`--re`);
-- what it was stuck on (`--re`) is done or withdrawn after it said so: a task that was ended (by anyone who may
-  close it), given a final state, taken back or settled by the person, or a message that was retracted.
+- what it was stuck on (`--re`) is done or withdrawn after it said so: a task that was closed (an `[end]` or final
+  state that answers the task itself, from anyone who may close it), replaced, taken back or settled by the person,
+  or a message that was retracted. An `[end]` that answers a reply under the task leaves the notice.
 
 Silence does not clear it: an agent that waits for the person says nothing, and the bus has no signal that a session
 ended. Nor do progress, a plain reply, another `stuck`, a withdrawn answer or someone else's answer; a notice sent

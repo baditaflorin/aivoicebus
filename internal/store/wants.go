@@ -1,7 +1,9 @@
 package store
 
 import (
+	"iter"
 	"strings"
+	"time"
 
 	"github.com/baditaflorin/aivoicebus/internal/msg"
 )
@@ -31,24 +33,39 @@ func (s *Store) indexWantsLocked(m msg.Message) {
 
 // replacedLocked reports whether a later message replaces m.
 func (s *Store) replacedLocked(m msg.Message) bool {
-	if len(s.supers) == 0 && len(s.keyed) == 0 {
-		return false
+	for range s.replacementsLocked(m) {
+		return true
 	}
-	valid := func(id string) bool {
-		b, ok := s.byIDLocked(id)
-		return ok && msg.Replaces(b, m) && !s.forged[b.ID] && !s.retractedLocked(b.ID, b.From)
-	}
-	for _, id := range s.supers[m.ID] {
-		if valid(id) {
-			return true
+	return false
+}
+
+// replacedAtLocked is when m was first replaced, if it was.
+func (s *Store) replacedAtLocked(m msg.Message) (first time.Time, replaced bool) {
+	for at := range s.replacementsLocked(m) {
+		if !replaced || at.Before(first) {
+			first, replaced = at, true
 		}
 	}
-	if k, ok := s.keyOf[m.ID]; ok {
-		for _, id := range s.keyed[k] {
-			if id != m.ID && valid(id) {
-				return true
+	return first, replaced
+}
+
+// replacementsLocked yields when each message that replaces m, and still stands, was sent.
+func (s *Store) replacementsLocked(m msg.Message) iter.Seq[time.Time] {
+	return func(yield func(time.Time) bool) {
+		if len(s.supers) == 0 && len(s.keyed) == 0 {
+			return
+		}
+		lists := [][]string{s.supers[m.ID], nil}
+		if k, ok := s.keyOf[m.ID]; ok {
+			lists[1] = s.keyed[k]
+		}
+		for _, ids := range lists {
+			for _, id := range ids {
+				b, ok := s.byIDLocked(id)
+				if ok && msg.Replaces(b, m) && !s.forged[b.ID] && !s.retractedLocked(b.ID, b.From) && !yield(b.At) {
+					return
+				}
 			}
 		}
 	}
-	return false
 }

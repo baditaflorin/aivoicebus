@@ -198,8 +198,8 @@ func (s *Store) escalationLocked(id string) (msg.Message, bool) {
 }
 
 // escalationSettledLocked reports whether e, which told the person nobody took a task, has nothing
-// left to say: the task was taken, is done (taskDoneLocked), was settled by that person, or has expired.
-// Its job is done, so it is not delivered.
+// left to say: the task was taken, is done (taskDoneLocked), was settled by that person or answered by them
+// with an [end] (personEndedLocked), or has expired. Its job is done, so it is not delivered.
 func (s *Store) escalationSettledLocked(e msg.Message, now time.Time) bool {
 	t, ok := s.byIDLocked(e.Re)
 	if !ok {
@@ -211,7 +211,7 @@ func (s *Store) escalationSettledLocked(e msg.Message, now time.Time) bool {
 	if _, done := s.taskDoneLocked(t); done {
 		return true
 	}
-	return s.settledForLocked(t, e.To) || t.Expired(now)
+	return s.settledForLocked(t, e.To) || s.personEndedLocked(t, e.To) || t.Expired(now)
 }
 
 // pruneOffersLocked forgets the offers of tasks that no longer go round: not held, taken, closed,

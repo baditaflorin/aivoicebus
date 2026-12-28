@@ -9,47 +9,32 @@ import (
 // A notice about a task ("nobody took it", "stuck on it") is old news once the task is done, and it
 // is judged when mail is read, like the rest: nothing is written.
 
-// endHops bounds the walk from an end back to the task it ends.
-const endHops = 16
-
-// taskDoneLocked reports whether task t needs nobody any more, and since when: withdrawn or replaced
-// by its sender, closed (msg.Closes), or ended under it: an end or final state that answers a reply in
-// the task's own chain (a decline, a progress message, the note that told the person), which the same
-// sessions may say as may close it. An end that answers another task in the thread is not this one's.
+// taskDoneLocked reports whether task t needs nobody any more, and since when: withdrawn by its sender,
+// closed (an [end] or final state that answers the task itself, taskClosedLocked) or replaced. A word further
+// down its chain closes nothing: an [end] there ("ok, thanks" under a decline, `thread --close-stale`, which
+// answers the last message) is about that reply, and the task may still be on offer. A close counts from its
+// own time also when the task was replaced before it.
 func (s *Store) taskDoneLocked(t msg.Message) (time.Time, bool) {
 	if r, ok := s.retractionLocked(t.ID, t.From); ok {
 		return r.at, true
 	}
-	if s.supersededLocked(t) || s.replacedLocked(t) {
-		return s.now().UTC(), true
+	if c, ok := s.taskClosedLocked(t); ok {
+		return c.At, true
 	}
-	var first time.Time
-	for _, i := range s.threads[t.Thread] {
-		e := s.msgs[i]
-		if e.ID == t.ID || s.forged[e.ID] || !s.underTaskLocked(e, t.ID) {
-			continue
-		}
-		direct := e
-		direct.Re = t.ID // judged as if it answered the task itself
-		if msg.Closes(t, direct) && !s.retractedLocked(e.ID, e.From) && (first.IsZero() || e.At.Before(first)) {
-			first = e.At
-		}
-	}
-	return first, !first.IsZero()
+	return s.replacedAtLocked(t) // a task is never amended (msg.AmendmentPair), only superseded or keyed away
 }
 
-// underTaskLocked reports whether m answers task id, directly or through replies that are no task.
-func (s *Store) underTaskLocked(m msg.Message, id string) bool {
-	re := m.Re
-	for range endHops {
-		if re == id {
+// personEndedLocked reports whether person answered the line that told them nobody took task t with an [end].
+// It is their own word on their own notice: it quiets what they are told and closes nothing.
+func (s *Store) personEndedLocked(t msg.Message, person string) bool {
+	if !msg.Settleable(t) {
+		return false
+	}
+	note := msg.EscalationID(t.ID)
+	for _, i := range s.threads[t.Thread] {
+		if e := s.msgs[i]; e.Re == note && e.Kind == msg.KindEnd && e.From == person && !s.forged[e.ID] && !s.retractedLocked(e.ID, e.From) {
 			return true
 		}
-		up, ok := s.byIDLocked(re)
-		if !ok || up.Kind == msg.KindTask {
-			return false
-		}
-		re = up.Re
 	}
 	return false
 }
