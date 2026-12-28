@@ -1272,7 +1272,7 @@ sent <ID> thread <ID>
   no matching session seen in the last 24h; it waits for one to start; expires in 3d unless --ttl says otherwise
 undo: aivoicebus retract <ID>
 $ aivoicebus task des upgrade gh to 2.50.0 --dry-run
-  hint: this reads as an install or update. With "--install gh 2.50.0" a machine that already has it closes the task itself, offering it to no session; this one is sent as written
+  hint: this reads as an install or update. Sent with "--install gh 2.50.0" and no other words, a machine that already has it closes the task itself, offering it to no session; this one is sent as written
 dry run: nothing was sent
   from      imac/claude.of
   to        des
@@ -1331,7 +1331,7 @@ Install or update aivoicebus to 0.1.0 or newer.
 [done-when: release>=0.1.0]
 [key: install:aivoicebus]
 [task] for one session: take it with `aivoicebus claim <ID>` (the first claim wins). First look, read-only, whether it is done already: if it is, say so with `aivoicebus reply --re <ID> --end "already done: …"` and ask nothing. Otherwise ask the user before doing what it asks; if it only asks a question, answer it
---- <ID>  des/human -> imac/claude.of  thread=<ID>  <TIME>  [progress]
+--- <ID>  des/human -> imac/claude.of  thread=<ID>  <TIME>  [end]
 [done: condition met] already done there
 [aivoicebus] Thread size so far: 2 message(s), 141 characters (about 35 tokens to read)
 [exit 0]

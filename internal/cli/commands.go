@@ -107,6 +107,8 @@ type taskMove struct {
 	ask  bool
 	why  string
 	pick func(machine string) (to, why string)
+	// declared, when set, is given send's flags once they are declared, and nothing is sent.
+	declared func(*flag.FlagSet)
 }
 
 // sendImpl is send and reply. reply answers the newest unread message unless --re says which.
@@ -165,6 +167,10 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 	orSuccessor := fs.Bool("or-successor", reply, "if the session named is gone for 15 minutes with this unread, the nodes hand it to the session that replaces it (the newest live one on its machine with the same tool and repo, or one that claims its role): for one exact session, a note, a question or an answer. On for a reply (--or-successor=false keeps it for the session named), off for send")
 	trustRole := fs.Bool("trust-role", false, "use a role alias (@build) that nobody pinned and one session claims; never for urgent or file/log sends. Better: aivoicebus role pin build 'host/claude.*'")
 	test := fs.Bool("test", false, "send in the test lane: it reaches only sessions that opted in (AIVOICEBUS_TEST=1), is never put into a hook's context or a replay, is left out of stats, view and export, lives at most 10 minutes and is purged; a reply to a test message is one already. Read the answers with inbox --test")
+	if len(moves) > 0 && moves[0].declared != nil {
+		moves[0].declared(fs)
+		return nil
+	}
 	if err := parseFlags(fs, args, s); err != nil {
 		return err
 	}

@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"math/rand/v2"
@@ -28,13 +29,26 @@ import (
 // there takes it (claim); a conversation goes back and forth with `--wait`, each side blocking in
 // one command until the other answers, until one of them ends it (`reply --end`).
 
+// sendValueFlags are the flags of send that take the word after them, as send itself declares them,
+// so that a flag's value is never read as part of a task's text.
+func sendValueFlags() map[string]bool {
+	valued := map[string]bool{}
+	_ = sendImpl(nil, Streams{}, false, false, taskMove{declared: func(fs *flag.FlagSet) {
+		fs.VisitAll(func(f *flag.Flag) {
+			b, ok := f.Value.(interface{ IsBoolFlag() bool })
+			valued[f.Name] = !ok || !b.IsBoolFlag()
+		})
+	}})
+	return valued
+}
+
 // taskCmd: `aivoicebus task TARGET "text"` is `send --to TARGET --kind task`.
 func taskCmd(args []string, s Streams) error {
 	usage := outbox.Usagef(`usage: task [MACHINE] "what to do" [--person] [--any] [--install TOOL VERSION] [--needs repo:owner/name,gpu] [--with-thread ID] [--tool codex] [--can gpu] [--model 'gpt-*'] [--wait-reply 10m [--quiet-after 10m] [--claim-within 2m --fallback M2,M3]] [--until 20m [--detach]] [--ttl 1d] [--file F]   (one session there takes it)`)
 	// Routing flags pick who may take it; everything else is send's. The machine is the first word
 	// when another word (the text) follows it, or when no capability or model routes the task.
 	args = joinWaitState(args) // --wait-state ready 10m: both words are the flag's
-	valued := map[string]bool{"ttl": true, "wait-reply": true, "wait-state": true, "quiet-after": true, "file": true, "via": true, "prio": true, "thread": true, "re": true, "tail": true, "kind": true, "to": true, "max-turns": true, "deadline": true, "until": true, "reply-by": true, "need-by": true, "escalate": true, "escalate-wait": true, "done-when": true, "key": true, "supersedes": true}
+	valued := sendValueFlags()
 	var machine, tool, can, model, fallback, claimWithin, each, waitAll, needs, withThread string
 	anyListening, person := false, false
 	var installTool, installVersion string

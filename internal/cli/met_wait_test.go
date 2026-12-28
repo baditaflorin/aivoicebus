@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -22,8 +23,17 @@ func whileWaiting(t *testing.T, reader func(c *client.Client)) {
 	}
 }
 
-func readsAt(me string) func(*client.Client) {
-	return func(c *client.Client) {
+// readsAt is that session reading its mail, as itself and over its own connection.
+func readsAt(t *testing.T, me string) func(*client.Client) {
+	return func(*client.Client) {
+		old := os.Getenv("AIVOICEBUS_ME")
+		defer os.Setenv("AIVOICEBUS_ME", old)
+		os.Setenv("AIVOICEBUS_ME", me)
+		c, err := client.FromEnv()
+		if err != nil {
+			t.Error(err)
+			return
+		}
 		if ms, err := c.Inbox(me, false); err == nil {
 			tasks.Open(c, me, ms)
 		}
@@ -43,7 +53,7 @@ func TestAMetConditionEndsTheSendersWait(t *testing.T) {
 			releaseIs(t, "0.30.0")
 			present(t, sa)
 			present(t, "desk2/claude.q7")
-			whileWaiting(t, readsAt(sa))
+			whileWaiting(t, readsAt(t, sa))
 			t.Setenv("AIVOICEBUS_ME", boss)
 			code, out, e := run(t, "", append(args, "--wait-reply", "8s")...)
 			if code != 0 || !strings.Contains(out, "already done there") || strings.Contains(e, "gave it to") {
@@ -80,7 +90,7 @@ func TestOneMachineOfAGroupHavingItDoesNotFinishTheTask(t *testing.T) {
 	mesh(t)
 	releaseIs(t, "0.30.0")
 	present(t, sa)
-	whileWaiting(t, readsAt(sa))
+	whileWaiting(t, readsAt(t, sa))
 	t.Setenv("AIVOICEBUS_ME", boss)
 	code, out, e := run(t, "", "task", "all", "--install", "aivoicebus", "0.20.0", "--wait-reply", "4s", "--quiet-after", "1s", "--why", "every machine needs it")
 	if code != exitTimeout || !strings.Contains(e, msg.DoneMetTag) || strings.Contains(e, "has been silent") {
@@ -91,6 +101,58 @@ func TestOneMachineOfAGroupHavingItDoesNotFinishTheTask(t *testing.T) {
 		if m.Kind == msg.KindEnd || m.Kind == msg.KindAnswer {
 			t.Errorf("one machine closed a task to all: %+v", m)
 		}
+	}
+}
+
+// A flag's value is not the sender's words: the install that is all a task asks keeps its done-when,
+// and the value stays with its flag.
+func TestAFlagsValueIsNotTaskText(t *testing.T) {
+	mesh(t)
+	present(t, sa)
+	present(t, "desk2/claude.q7")
+	t.Setenv("AIVOICEBUS_ME", boss)
+	for _, args := range [][]string{
+		{"task", "lap", "--install", "gh", "2.50.0", "--why", "the build needs it"},
+		{"task", "lap", "--install", "gh", "2.50.0", "--budget-chars", "5000"},
+		{"task", "--each", "lap,desk2", "--install", "gh", "2.50.0", "--why", "the build needs it"},
+	} {
+		code, out, e := run(t, "", args...)
+		if code != 0 || strings.Contains(e, "no done-when") {
+			t.Errorf("%q: %d\n%s\n%s", args, code, out, e)
+		}
+	}
+	c, err := client.FromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ms, err := c.Inbox(sa, false)
+	if err != nil || len(ms) == 0 {
+		t.Fatal(ms, err)
+	}
+	for _, m := range ms {
+		if !strings.Contains(m.Body, "[done-when: tool:gh>=2.50.0]") || strings.Contains(m.Body, "build needs it") || strings.Contains(m.Body, "5000") {
+			t.Errorf("body: %q", m.Body)
+		}
+	}
+}
+
+// --each gives every machine's copy the condition typed for it.
+func TestEachCarriesTheDoneWhen(t *testing.T) {
+	mesh(t)
+	present(t, sa)
+	present(t, "desk2/claude.q7")
+	t.Setenv("AIVOICEBUS_ME", boss)
+	code, _, e := run(t, "", "task", "--each", "lap,desk2", "update it", "--done-when=release>=9.0.0", "--key", "up")
+	if code != 0 {
+		t.Fatal(code, e)
+	}
+	c, err := client.FromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ms, err := c.Inbox(sa, false)
+	if err != nil || len(ms) != 1 || !strings.Contains(ms[0].Body, "[done-when: release>=9.0.0]") || !strings.Contains(ms[0].Body, "[key: up]") {
+		t.Fatalf("%v %+v", err, ms)
 	}
 }
 
