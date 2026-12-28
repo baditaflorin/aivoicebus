@@ -53,6 +53,25 @@ func TestASessionHoldingALeaseIsNotAskedWhileAnIdleOneIsAbout(t *testing.T) {
 	}
 }
 
+// A record kept as a lease (who owns a subject, a public SSH key the session-start hook publishes) is
+// not work in hand: its session is idle.
+func TestASessionThatOnlyHoldsARecordIsStillOffered(t *testing.T) {
+	for _, key := range []string{msg.OwnerKey("service:gateway"), "sshpub:user:lap"} {
+		t.Run(key, func(t *testing.T) {
+			s, _ := retractStore(t)
+			for _, me := range []string{busyOne, idleOne} {
+				s.InboxFor(me, false, nil)
+				s.NoteTitle(me, "work")
+			}
+			send(t, s, msg.Message{From: busyOne, To: busyOne, Kind: msg.KindLease, TTL: int64(msg.MaxTTL / time.Second), Body: msg.LeaseBody(key, "machine=lap")})
+			task := offerTask(t, s, "lap")
+			if got := offered(s, busyOne, task.ID); got == nil || got.Offer == nil {
+				t.Fatalf("it holds only a record and is the first to read: %+v", got)
+			}
+		})
+	}
+}
+
 func TestABusySessionIsStillOfferedWhenNobodyElseIsAboutToReadIt(t *testing.T) {
 	s, clock, job := atWork(t)
 	*clock = clock.Add(msg.OfferActiveWithin) // the idle one has been quiet: it may never read

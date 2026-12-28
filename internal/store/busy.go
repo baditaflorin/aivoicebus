@@ -47,12 +47,12 @@ func (s *Store) yieldBusyLocked(tiers map[string]int, now time.Time) {
 	}
 }
 
-// leaseHoldersLocked is who holds a lease now.
+// leaseHoldersLocked is who holds a lease on work now: a record kept as a lease (msg.IsRecordKey) is no work.
 func (s *Store) leaseHoldersLocked(now time.Time) map[string]bool {
 	var live []msg.Lease
 	for _, i := range s.leases {
 		m := s.msgs[i]
-		if l, ok := msg.LeaseOf(m); ok && l.Until.After(now) && !s.forged[m.ID] && !s.retractedLocked(m.ID, m.From) {
+		if l, ok := msg.LeaseOf(m); ok && !msg.IsRecordKey(l.Key) && l.Until.After(now) && !s.forged[m.ID] && !s.retractedLocked(m.ID, m.From) {
 			live = append(live, l)
 		}
 	}

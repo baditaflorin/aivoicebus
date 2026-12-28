@@ -741,7 +741,7 @@ is offered `[run]` tasks and no other. A task sent to such a session by name rea
 Nodes that know the label advertise `offers-label`; an older one goes on offering. The reader has
 just been seen, so this is "the next session of the best kind to read".
 
-**Work in hand comes first.** A session that holds a lease, or a task it
+**Work in hand comes first.** A session that holds a lease (an owner or SSH key record is not one), or a task it
 claimed and has not ended, answered or been silent on for an hour, stands behind every other one while somebody else
 is about to read the task (listening, prompted or titled and seen in the last 15 minutes), so it is not asked to say
 no. When nobody else is, it is offered the task as before. To be offered tasks whatever it holds, start it with `AIVOICEBUS_OFFERS=all` (label `offers=all`).

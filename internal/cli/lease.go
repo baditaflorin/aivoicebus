@@ -225,7 +225,7 @@ func withoutOwnerRecords(hs []msg.Lease, globs []string) []msg.Lease {
 	if slices.ContainsFunc(globs, func(g string) bool { return strings.HasPrefix(g, msg.OwnerPrefix) }) {
 		return hs
 	}
-	return slices.DeleteFunc(slices.Clone(hs), func(h msg.Lease) bool { return msg.IsOwnerKey(h.Key) || strings.HasPrefix(h.Key, sshkeys.Prefix) })
+	return slices.DeleteFunc(slices.Clone(hs), func(h msg.Lease) bool { return msg.IsRecordKey(h.Key) })
 }
 
 // heldLease is one element of `lease list --json`.
