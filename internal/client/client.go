@@ -873,9 +873,9 @@ func Check(ms []msg.Message) {
 		}
 		// The person's own mark, the last line of the body: judged on the text as it was signed, then taken
 		// off the body, so every surface shows the words and one tag, never the raw line.
-		m.Person, m.PersonBad, m.PersonBy, m.PersonOver, m.PersonUnchecked = "", "", "", false, false
+		m.Person, m.PersonBad, m.PersonBy, m.PersonOver, m.PersonUnchecked, m.PersonAt = "", "", "", false, false, time.Time{}
 		if v := person.Judge(*m); v.Marked {
-			m.Body, m.Person, m.PersonBad, m.PersonBy, m.PersonOver, m.PersonUnchecked = v.Text, v.Name, v.Bad, v.By, v.Over, v.Unchecked
+			m.Body, m.Person, m.PersonBad, m.PersonBy, m.PersonOver, m.PersonUnchecked, m.PersonAt = v.Text, v.Name, v.Bad, v.By, v.Over, v.Unchecked, v.At
 			if m.Person != "" { // no mark covers the title and the model: neither may speak next to the person's tag
 				m.FromTitle, m.FromModel = "", ""
 			}

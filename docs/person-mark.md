@@ -14,7 +14,7 @@ A key that lives in the Secure Enclave of a Mac with Touch ID, made so that:
 - it cannot leave the chip: the file on disk (`person.key`) is a blob only that Mac's Secure Enclave can use;
 - it signs only after your fingerprint, once per signature, with no password fallback (`biometryCurrentSet`), and a
   finger added later invalidates it;
-- the macOS dialog shows the start of the text being signed.
+- the macOS dialog shows the start of the text being signed, its first 160 characters.
 
 `aivoicebus say --to TARGET "text"` builds the message, shows you the text, asks for your finger, and sends it with a
 last line `[person v1 KEY-ID TIME SIGNATURE]`. The signature covers the message's id, sender, target, reply-to, kind,
@@ -70,6 +70,36 @@ aivoicebus person untrust NAME              # a lost or replaced Mac
 
 Compare the fingerprint on both screens, and carry the key by hand: a key that came over the bus proves nothing. A
 machine with no Touch ID (a Mac mini, a server) can read marks once it has enrolled the keys, but cannot sign.
+
+## Standing rules
+
+A rule shown to every new session is a permanent way into its context, so only the fingerprint mark makes one:
+
+```sh
+aivoicebus say --rule restarts --to all --ttl 14d "long jobs must be safe to restart"
+aivoicebus say --rule waiver --to @repo=NAME --ttl 3d "merge without the slow check"
+aivoicebus say --rule waiver --to @repo=NAME --off          # end it
+```
+
+The signed text opens with `[standing-rule NAME until TIME]`, so the Mac's dialog says that a rule is being signed,
+and the name, the end (at most 30 days) and the scope (the message's target) are under the signature. **The whole signed
+text fits in the dialog**: the first line and the rule together are at most 160 characters, which leaves about 100 for
+the rule's words. `say` refuses a longer one, and a reader takes a longer one for an ordinary message.
+
+Of one name and scope only the rule you signed last counts, by the time under your signature, so a node's clock or the
+order messages arrive in does not decide (two Macs that sign need their clocks right). A session start, after a
+compaction too, names up to four rules that apply (`news` and `news --repo` list more), once a machine has enrolled the
+key: a machine that has not shows none. The same words without a valid fingerprint mark (a peer's, or signed by a
+passkey on the web page, whose dialog does not show the text) are an ordinary message and replace nothing.
+
+Rules are read from the nodes apart from the mail, read or not. A node picks, for each name and scope, the last one
+signed by a key the reading machine names, so look-alikes crowd nothing out, and the reading machine checks each one
+again. When that read fails or comes too late (a node older than this release always fails it), the session is told that
+the rules were not read; they are never guessed from unread mail.
+
+Like any message, a rule can be withdrawn (`retract`) by a session on the Mac that sent it. Withdrawing the last one of
+a name and scope leaves that name and scope with **no rule**: a rule it replaced or ended does not come back, and
+withdrawing an older one changes nothing. So a session can take a rule away, never add, change or revive one.
 
 ## What it does not do
 

@@ -21,6 +21,7 @@ import (
 	"github.com/baditaflorin/aivoicebus/internal/config"
 	"github.com/baditaflorin/aivoicebus/internal/identity"
 	"github.com/baditaflorin/aivoicebus/internal/msg"
+	"github.com/baditaflorin/aivoicebus/internal/mywork"
 	"github.com/baditaflorin/aivoicebus/internal/release"
 	"github.com/baditaflorin/aivoicebus/internal/secrets"
 	"github.com/baditaflorin/aivoicebus/internal/view"
@@ -667,6 +668,7 @@ func (p *Plan) Send(c *client.Client) (msg.Message, error) {
 		return out, err
 	}
 	rememberSent(out)
+	mywork.Sent(out, sessionLabels) // what this session took, for the one that works here after it
 	return out, nil
 }
 
@@ -685,6 +687,8 @@ func (p *Plan) SendOnce(c *client.Client) (msg.Message, error) {
 	rememberSent(out)
 	return out, nil
 }
+
+func sessionLabels() msg.Labels { return identity.Labels("") }
 
 // Describe is the dry-run report: what would be sent and what it would cost.
 func (p Plan) Describe(w io.Writer) {
