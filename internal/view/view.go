@@ -67,6 +67,17 @@ func Thread(w io.Writer, all, ms []msg.Message, maxBody int) {
 	}
 }
 
+// ThreadAfter renders a selected window with the same trust banner, whole-thread
+// state and amendment summary. A cursor selects a position in the returned
+// order, not a replication change feed; earlier messages may have changed.
+func ThreadAfter(w io.Writer, all, ms []msg.Message, cursor string, maxBody int) {
+	Thread(w, all, ms, maxBody)
+	fmt.Fprintf(w, "[aivoicebus] Showing messages after %s in current thread order. Earlier messages may have changed; read the full thread when needed.\n", cursor)
+	if len(ms) == 0 {
+		fmt.Fprintln(w, "(no messages after this id)")
+	}
+}
+
 // Subject is what a thread is about: the first line of its opening message, as a reader is shown
 // that message (so an attachment link never appears), on one line, sanitised and cut to
 // SubjectRunes. The opener is the message whose id is the thread and that replies to nothing; a

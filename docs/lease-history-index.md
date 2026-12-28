@@ -134,9 +134,18 @@ flag. The installer also manages credentials; it is only appropriate on the
 authoritative administrative controller. A binary-only rollout must preserve
 existing token, identity, observer and profile bytes.
 
-A rollback must restore the previous unit before restarting the previous binary.
-The previous unit does not expand this new variable, so a retained node.env
-assignment cannot feed unsupported flags to an older binary.
+A binary-only rollback to a release that supports lease retention, including
+0.30.0, preserves the existing unit and `LEASE_RETENTION_ARGS`. Both indexed
+modes disable legacy compaction. A full rollback to a unit that predates lease
+retention must restore that unit before starting its previous binary, so it
+does not receive unsupported flags.
+
+When inspecting or rolling back preserved indexed history in legacy Off mode
+with a binary from 0.30.0 or later, pass `--compact-after 0` before it opens the
+data directory. The default 168-hour compaction replaces aged lease records
+with placeholders and prevents an exact forward return to the indexed history.
+Earlier binaries do not accept this flag. The compatibility gate exercises the
+binary-only indexed rollback and the uncompacted legacy reader separately.
 
 ## Write cost
 

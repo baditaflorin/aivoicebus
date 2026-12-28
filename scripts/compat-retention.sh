@@ -237,17 +237,22 @@ class Fixture:
             out.append({'origin':'fixture-seed','seq':len(out)+1,'msg':message})
         return out
 
-    def start(self,binary=None,strict=False):
+    def start(self,binary=None,strict=False,*,indexed=False,disable_legacy_compaction=False):
         self.close()
         binary=str(binary or self.new)
+        indexed=indexed or binary==self.new
         sock=socket.socket();sock.bind(('127.0.0.1',0));port=sock.getsockname()[1];sock.close()
         self.url='http://127.0.0.1:'+str(port)
         self.env['AIVOICEBUS_URL']=self.url
         args=[binary,'serve','--addr','127.0.0.1:'+str(port),'--data',str(self.data),
               '--token-file',str(self.token_file),'--node','fixture-local']
-        if binary==self.new:
+        if indexed:
             args+=['--lease-retention','on','--lease-retention-hosts','fixture-builder']
             if strict:args+=['--require-signed']
+        elif disable_legacy_compaction:
+            # The legacy reader must not rewrite preserved history. This flag
+            # first appeared in 0.30.0; older releases do not accept it.
+            args+=['--compact-after','0']
         self.log=open(self.root/('server-'+uuid.uuid4().hex+'.log'),'wb')
         self.process=subprocess.Popen(args,env=self.env,stdout=self.log,stderr=self.log,start_new_session=True)
         deadline=time.monotonic()+15
@@ -256,7 +261,7 @@ class Fixture:
             try:
                 health=self.get('/v1/health')
                 require(not health.get('peers'), 'fixture unexpectedly has peers')
-                if binary==self.new:
+                if indexed:
                     metrics=self.request('/metrics').decode()
                     require('aivoicebus_lease_retention_mode{mode="on"} 1' in metrics,'fixture not On')
                     match=re.search(r'^aivoicebus_lease_managed_messages (\d+)$',metrics,re.M)
@@ -377,7 +382,14 @@ def main():
             capable=[(v,b) for v,b in old.items() if tuple(map(int,v.split('.')))>=(0,6,0)]
             require(capable,'no historical lease-capable client/server supplied')
             for version,binary in capable:
-                fixture.start(binary);fixture.readonly(new,'rollback-'+version)
+                has_legacy_compaction=tuple(map(int,version.split('.')))>=(0,30,0)
+                if has_legacy_compaction:
+                    # Binary-only rollout/rollback preserves the unit and its
+                    # LEASE_RETENTION_ARGS. Exercise the same On configuration
+                    # before separately testing a legacy, non-indexed reader.
+                    fixture.start(binary,indexed=True);fixture.readonly(new,'rollback-indexed-'+version)
+                    fixture.start();fixture.readonly(binary,'forward-indexed-'+version)
+                fixture.start(binary,disable_legacy_compaction=has_legacy_compaction);fixture.readonly(new,'rollback-'+version)
                 fixture.start();fixture.readonly(binary,'forward-'+version)
             assertions['rollback_old_new_on']='pass'
             for number,(version,binary) in enumerate(capable):fixture.lease_cycle(binary,number)

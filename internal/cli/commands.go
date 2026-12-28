@@ -54,6 +54,11 @@ func hookCmd(args []string, s Streams) error {
 	return nil
 }
 
+// The reply loop measures local arrival time. Keeping the clock and wait together
+// lets its tests advance both without a wall-clock scheduling assumption.
+var replyWaitNow = time.Now
+var replyWaitFor = waitFor
+
 func send(args []string, s Streams) error { return sendImpl(args, s, false, true) }
 
 // reply is send with --re taken from the last unread message when it is not given.
@@ -433,12 +438,12 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 			}
 		}
 		fmt.Fprintf(s.Err, "waiting up to %s for an answer in thread %s...\n", waitReply.String(), out.Thread)
-		deadline := time.Now().Add(*waitReply)
+		deadline := replyWaitNow().Add(*waitReply)
 		cur := out
 		// Who took the current task, when, and when they last said how it goes (a claim or progress):
 		// the local time it arrived drives the quiet timer, the node's times are what the alert says.
 		var takenAt, lastWordAt, lastHeard time.Time
-		claimBy := time.Now().Add(*claimWithin) // with --fallback: when the current target's turn ends
+		claimBy := replyWaitNow().Add(*claimWithin) // with --fallback: when the current target's turn ends
 		quietSaid := false
 		held := false // ask: the nodes say the one session asked read it, or cannot say: not moved on
 		quiet := time.Duration(0)
@@ -483,16 +488,16 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 			}
 			out = cur
 			takenBy, takenAt, lastWordAt, lastHeard, quietSaid, held = "", time.Time{}, time.Time{}, time.Time{}, false, false
-			claimBy = time.Now().Add(*claimWithin)
+			claimBy = replyWaitNow().Add(*claimWithin)
 			return nil
 		}
 		for {
-			window := time.Until(deadline)
+			window := deadline.Sub(replyWaitNow())
 			switch {
 			case takenBy == "" && !held && (len(fallbacks) > 0 || mv.ask):
-				window = min(window, max(time.Until(claimBy), 0))
+				window = min(window, max(claimBy.Sub(replyWaitNow()), 0))
 			case takenBy != "" && quiet > 0 && !quietSaid:
-				window = min(window, max(time.Until(lastHeard.Add(quiet)), 0))
+				window = min(window, max(lastHeard.Add(quiet).Sub(replyWaitNow()), 0))
 			}
 			if quiet > 0 && !quietSaid {
 				// A claim does not end a wait, so a wait that starts untaken looks again within
@@ -500,12 +505,12 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 				window = min(window, quiet)
 			}
 			progress := claimProgress(s)
-			got, err := waitFor(c, me, tasks.Filter{Thread: cur.Thread, Progress: func(m msg.Message) {
+			got, err := replyWaitFor(c, me, tasks.Filter{Thread: cur.Thread, Progress: func(m msg.Message) {
 				if !msg.SaysNobodyTook(m) { // a decline or a node's "still untaken" takes nothing: the task can still move on
 					if takenBy == "" {
 						takenBy, takenAt = m.From, m.At
 					}
-					lastWordAt, lastHeard = m.At, time.Now()
+					lastWordAt, lastHeard = m.At, replyWaitNow()
 				}
 				progress(m)
 			}}, window, 3*time.Second)
@@ -515,18 +520,18 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 			if !errors.Is(err, tasks.ErrTimeout) {
 				return err
 			}
-			if takenBy != "" && quiet > 0 && !quietSaid && time.Since(lastHeard) >= quiet {
+			if takenBy != "" && quiet > 0 && !quietSaid && replyWaitNow().Sub(lastHeard) >= quiet {
 				quietSaid = true
-				line := tasks.SilentText(tasks.Silent{ID: cur.ID, To: cur.To, By: takenBy, TakenAt: takenAt, LastWord: lastWordAt}, time.Now())
+				line := tasks.SilentText(tasks.Silent{ID: cur.ID, To: cur.To, By: takenBy, TakenAt: takenAt, LastWord: lastWordAt}, replyWaitNow())
 				fmt.Fprintf(s.Err, "[aivoicebus] %s. Ask them: aivoicebus reply --re %s \"...\"\n", strings.TrimPrefix(line, "aivoicebus: "), cur.ID)
-				if len(fallbacks) > 0 && time.Until(deadline) >= time.Second {
+				if len(fallbacks) > 0 && deadline.Sub(replyWaitNow()) >= time.Second {
 					if err := moveOn(fmt.Sprintf("%s took it and then said nothing for %s", view.Name(takenBy, msg.MaxIdentity), quiet.String())); err != nil {
 						return err
 					}
 				}
 				continue
 			}
-			if time.Until(deadline) < time.Second {
+			if deadline.Sub(replyWaitNow()) < time.Second {
 				if mv.ask && takenBy == "" && !held { // nobody took it at all: take it back (exit 3)
 					fallbacks = nil
 					return moveOn(fmt.Sprintf("nobody took it within %s", waitReply.String()))
@@ -535,19 +540,19 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 				if *asJSON {
 					_ = writeJSON(s.Out, result(cur, nil, "timeout"))
 				}
-				if exp, ok := cur.ExpiresAt(); ok && cur.Kind == msg.KindTask && takenBy == "" && time.Now().After(exp) {
+				if exp, ok := cur.ExpiresAt(); ok && cur.Kind == msg.KindTask && takenBy == "" && replyWaitNow().After(exp) {
 					return outbox.Tag("task-expired-waiting", exitError{exitTimeout}) // for `aivoicebus retro`
 				}
 				return exitError{exitTimeout}
 			}
 			// Nobody took it in --claim-within: take it back there and give it to the next target.
 			// (A window can end sooner, to look at the quiet timer: that is not this.)
-			if takenBy == "" && !held && (len(fallbacks) > 0 || mv.ask) && !time.Now().Before(claimBy) {
+			if takenBy == "" && !held && (len(fallbacks) > 0 || mv.ask) && !replyWaitNow().Before(claimBy) {
 				if mv.ask { // a session asked may answer without claiming: once it read it, it has it
 					if by, how, known := tasks.TakenBy(c, cur); !known || by != "" {
 						held = true
 						if by != "" {
-							takenBy, lastHeard = by, time.Now()
+							takenBy, lastHeard = by, replyWaitNow()
 							fmt.Fprintf(s.Err, "[aivoicebus] %s %s; still waiting for the answer...\n", view.Name(by, msg.MaxIdentity), how)
 						}
 						continue
@@ -661,8 +666,39 @@ func inbox(args []string, s Streams) error {
 	watch := fs.Duration("watch", 0, "poll interval (e.g. 20s); 0 = once")
 	asJSON := fs.Bool("json", false, "print the messages as a JSON array (with --watch: one compact array per poll that has any)")
 	test := fs.Bool("test", false, "also read the test lane (needs AIVOICEBUS_TEST=1): the test messages sent to this session, which no other read shows")
+	limit := fs.Int("limit", 0, "read-only history page size with --all (positive; all messages when omitted, or 20 with --after)")
+	after := fs.String("after", "", "read history after this exact full message id in id order (requires --all)")
 	if err := parseFlags(fs, args, s); err != nil {
 		return err
+	}
+	limitSet, afterSet := false, false
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "limit":
+			limitSet = true
+		case "after":
+			afterSet = true
+		}
+	})
+	page := limitSet || afterSet
+	pageLimit, cursor := *limit, ""
+	if page {
+		if !*all || *ack || *watch != 0 {
+			return outbox.Usagef("history pagination needs --all without --ack or --watch; acknowledge individual message ids separately")
+		}
+		if limitSet && pageLimit <= 0 {
+			return outbox.Usagef("history page limit must be positive; use --limit N")
+		}
+		if !limitSet {
+			pageLimit = outbox.InboxHistoryPageSize
+		}
+		if afterSet {
+			var err error
+			cursor, err = outbox.InboxHistoryCursor(*after)
+			if err != nil {
+				return err
+			}
+		}
 	}
 	c, err := client.FromEnv()
 	if err != nil {
@@ -682,6 +718,13 @@ func inbox(args []string, s Streams) error {
 		}
 		if !*all { // without records of what machines should have, and with what is already done here closed
 			ms = tasks.Open(c, me, ms)
+		}
+		remaining := 0
+		if page {
+			ms, remaining, err = outbox.InboxHistoryPage(ms, cursor, pageLimit)
+			if err != nil {
+				return err
+			}
 		}
 		if *asJSON && (len(ms) > 0 || *watch == 0) {
 			if err := writeMessages(s.Out, ms, *watch > 0); err != nil {
@@ -708,7 +751,30 @@ func inbox(args []string, s Streams) error {
 		}
 		if *watch == 0 {
 			if len(ms) == 0 && !*asJSON {
-				fmt.Fprintln(s.Out, view.StyleOf(s.Out).Dim("(no unread messages)"))
+				empty := "(no unread messages)"
+				if page {
+					empty = "(no messages in this inbox history)"
+					if afterSet {
+						empty = "(no messages after this id)"
+					}
+				}
+				fmt.Fprintln(s.Out, view.StyleOf(s.Out).Dim(empty))
+			}
+			if page {
+				w, flags := s.Out, ""
+				if *asJSON {
+					w, flags = s.Err, " --json"
+				}
+				if *full {
+					flags += " --full"
+				}
+				if *test {
+					flags += " --test"
+				}
+				if remaining > 0 {
+					fmt.Fprintf(w, "[+%d more; continue with aivoicebus inbox --all --limit %d --after %s%s]\n", remaining, pageLimit, ms[len(ms)-1].ID, flags)
+				}
+				fmt.Fprintln(w, view.InboxHistoryPageNote)
 			}
 			return nil
 		}
@@ -748,6 +814,7 @@ func thread(args []string, s Streams) error {
 	fs := newFlagSet("thread")
 	asJSON := fs.Bool("json", false, "print the messages as a JSON array")
 	digest := fs.Bool("digest", false, "the thread in a few lines: who took part, the task's state, each side's last word, open or ended")
+	after := fs.String("after", "", "only messages following this full message id in the current thread order (earlier messages may have changed)")
 	stale := fs.Bool("close-stale", false, "end a conversation nobody has written in for --stale-after, with a summary (only its sender or the user; never done on its own)")
 	staleAfter := fs.Duration("stale-after", 30*time.Minute, "with --close-stale: how long without a message makes a conversation stale")
 	test := fs.Bool("test", false, "read the test lane too (needs AIVOICEBUS_TEST=1): a thread of test messages is shown by no other read")
@@ -762,10 +829,22 @@ func thread(args []string, s Streams) error {
 		rest = append([]string{rest[0]}, takeJSON(fs.Args(), asJSON)...)
 	}
 	if len(rest) != 1 {
-		return outbox.Usagef("usage: thread <id> [--json | --digest | --close-stale [--stale-after 30m]]")
+		return outbox.Usagef("usage: thread <id> [--after MESSAGE_ID] [--json | --digest | --close-stale [--stale-after 30m]]")
 	}
-	if *stale && (*asJSON || *digest) {
-		return outbox.Usagef("--close-stale writes an [end]; it does not combine with --json or --digest: run it again with one of them")
+	afterSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "after" {
+			afterSet = true
+		}
+	})
+	if afterSet && strings.TrimSpace(*after) == "" {
+		return outbox.Usagef("--after needs a full message id; omit the flag to read the whole thread")
+	}
+	if *stale && (*asJSON || *digest || *after != "") {
+		return outbox.Usagef("--close-stale writes an [end]; it does not combine with --json, --digest or --after: run it again with one of them")
+	}
+	if *digest && *after != "" {
+		return outbox.Usagef("--digest summarises the whole thread; use --after on its own or with --json")
 	}
 	if *staleAfter < time.Minute {
 		return outbox.Usagef("--stale-after is at least 1m: run it again with a longer span")
@@ -795,6 +874,17 @@ func thread(args []string, s Streams) error {
 	}
 	if *stale {
 		return closeStale(c, ms, *staleAfter, s)
+	}
+	if *after != "" {
+		shown, err := outbox.ThreadAfter(ms, *after)
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			return writeMessages(s.Out, shown, false)
+		}
+		view.ThreadAfter(s.Out, ms, shown, strings.ToLower(strings.TrimSpace(*after)), 0)
+		return nil
 	}
 	if *asJSON {
 		return writeMessages(s.Out, ms, false)

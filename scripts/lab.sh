@@ -362,7 +362,9 @@ grep -q . "$HOME/.config/aivoicebus/token.nodes" 2>/dev/null && fail "rotation p
 section "a machine's own token: bound to that machine and revocable alone"
 MT="$HOME/.config/aivoicebus/machine-tokens/lab"
 out=$(deploy/machine-token.sh add lab 2>&1); has "a dry run says what it would do" "dry run only" "$out"; [ ! -e "$MT" ] && pass "and makes nothing" || fail "dry run made a token"
-out=$(deploy/machine-token.sh add lab --apply 2>&1); has "add: the machine gets a token" "lab has its own token" "$out"
+# This is a successful refresh, which can wait for startup's peer/share recovery.
+# Give it the operator's readiness budget; the lab's short default still bounds failure scenarios.
+out=$(env -u AIVOICEBUS_HEALTH_WAIT deploy/machine-token.sh add lab --apply 2>&1); has "add: the machine gets a token" "lab has its own token" "$out"
 [ "$(stat -c %a "$MT")" = 600 ] && pass "its file is mode 600" || fail "machine token mode $(stat -c %a "$MT")"
 lacks "and the token is never printed" "$(cat "$MT")" "$out"
 for i in 1 2 3 4; do [ "$(code "$MT" "$(url $i)/v1/who")" = 200 ] && pass "node $i accepts it" || fail "node $i rejects the machine token"; done
@@ -600,9 +602,22 @@ nodectl 4 start
 eventually "n4 is back under the usual unit" 15 takes "$TOKEN_FILE" 4
 
 section "a canary's earlier restart does not fail a good release"
+prior_release=$(version_of 1)
+[ -n "$prior_release" ] || { fail "the canary has no known release before the induced restart"; exit 1; }
 kill -KILL "$(serve_pid 1)"
 restarted_once() { [ "$(cat "$LAB/nodes/lab_n1/run/nrestarts" 2>/dev/null)" = 1 ]; }
 eventually "the supervisor restarted node 1 once" 10 restarted_once
+# The supervisor increments its restart count before starting the process. The
+# good-release test must start with an authenticated, peer-ready canary again.
+canary_ready_for_rollout() {
+  restarted_once && ( . deploy/ops.sh
+    is_shared_token "$TOKEN_FILE" 127.0.0.11 &&
+      AIVOICEBUS_VERIFY_WAIT=1 verify_node 127.0.0.11 "$TOKEN_FILE" "$prior_release"
+  ) >/dev/null 2>&1
+}
+ready=""
+for _ in $(seq 1 40); do canary_ready_for_rollout && { ready=1; break; }; sleep 1; done
+[ -n "$ready" ] && pass "the restarted canary is on its prior release with peer links and shared auth" || { fail "the restarted canary is not ready for a good rollout"; exit 1; }
 out=$(deploy/rollout.sh "$REL6" --unsigned --apply --soak 3 2>&1); rc=$?
 [ $rc = 0 ] && pass "the rollout succeeds (the baseline is taken after the install)" || { fail "rollout exit $rc"; echo "$out" | tail -15; }
 has "the canary soaked" "canary stable" "$out"
@@ -1088,6 +1103,12 @@ done
 cp "$LAB/retention.env" "$LAB/nodes/lab_n1/etc/aivoicebus/node.env"
 cp "$LAB/nodes/lab_n1/etc/systemd/system/aivoicebus.service" "$LAB/retention.new-unit"
 cp "$LAB/nodes/lab_n1/usr/local/bin/aivoicebus" "$LAB/retention.new-bin"
+out=$(AIVOICEBUS_BIN="$OLD" deploy/install.sh --apply --binary-only n1 2>&1); rc=$?
+[ $rc = 0 ] && ok "binary-only restoration retains the On startup flags" retention_mode on || fail "indexed restoration failed: $out"
+[ "$(retention_files)" = "$retention_before" ] && cmp -s "$LAB/retention.env" "$LAB/nodes/lab_n1/etc/aivoicebus/node.env" && pass "indexed restoration preserves unit, environment and credentials" || fail "indexed restoration changed configuration"
+out=$(AIVOICEBUS_BIN="$NEW" deploy/install.sh --apply --binary-only n1 2>&1); rc=$?
+[ $rc = 0 ] && ok "binary-only forward again retains On startup flags" retention_mode on || fail "indexed forward failed: $out"
+[ "$(retention_files)" = "$retention_before" ] && cmp -s "$LAB/retention.env" "$LAB/nodes/lab_n1/etc/aivoicebus/node.env" && pass "indexed forward preserves unit, environment and credentials" || fail "indexed forward changed configuration"
 # The paired old unit never expands the new variable. Retained node.env bytes can
 # therefore survive restoration without feeding unsupported flags to an old CLI.
 sed 's/ \$LEASE_RETENTION_ARGS//' "$LAB/retention.new-unit" >"$LAB/retention.old-unit"

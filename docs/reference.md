@@ -675,6 +675,17 @@ its offer line. `--ack`, `--all`, `--test`, `--watch` and `--json` mean what the
 much of each it showed), and `inbox --full` prints exactly what `inbox` printed before the one-line form. The MCP tool `aivoicebus_inbox` is
 compact the same way (`full: true` lists whole bodies, up to 1500 characters each). Thirty-five unread broadcasts of about 400 characters each print 16.5 KB whole and 7.6 KB as lines.
 
+For a long inbox history, use `inbox --all --limit 20`. The continuation names the last message's full id; use
+`inbox --all --limit 20 --after ID` for the next page (`--after` without a limit also shows 20). These pages are
+read-only and do not combine with `--ack` or `--watch`. JSON remains an array of the shown messages, with
+the continuation and its warning on stderr. In MCP, `all: true` shows the first page of up to 20, and `after: ID`
+with `all: true, ack: false` shows the next page. Acknowledging a historical message never removes it from
+`all`, so the continuation cursor is needed. Read-only history pages use ascending full message id order (case-sensitive, independent of chronology).
+Replicas holding the same visible ids produce the same order even if arrival order or node-stamped times differ.
+A cursor must be an exact full id in the answering node's history; a missing or ambiguous cursor is an error. Earlier messages
+may have changed or arrived late. Read history again from the first page when you need to verify them. The
+unpaged CLI and acknowledging MCP reads keep their existing arrival order.
+
 `aivoicebus reply "text"` is `send --re` for the one unread message that could be answered. A
 newest-wins guess would let anyone who can write to a session pick whom it answers, so with two or
 more candidates (or `--to` without `--re`) it exits 2 and lists them with their senders, asking for
@@ -1040,6 +1051,14 @@ object. Bodies are peer text: untrusted, like everywhere.
 `digest: true`) prints who took part and how many messages each sent, who took the task, each
 side's last word (one line each), and whether the thread is open or ended, instead of every
 message: what a session woken on a long conversation needs first.
+
+**Read the next part of a conversation.** `aivoicebus thread ID --after LAST_MESSAGE_ID` shows only
+messages following that exact full id in the current thread order, while keeping the whole-thread
+subject, state and amendment summary. Combine with `--json` for a message array. The MCP tool takes
+`after: LAST_MESSAGE_ID` and lists the next page, identifying the continuation when more messages
+follow. Earlier messages may have been amended or arrived late; use the full thread when their
+current contents matter. An unknown cursor is an error, and `--after` cannot be combined with digest
+or close-stale.
 
 **Close a conversation that went quiet.** `aivoicebus thread ID --close-stale [--stale-after 30m]`
 ends a conversation nobody has written in for `--stale-after` (default 30 minutes, at least 1m) that

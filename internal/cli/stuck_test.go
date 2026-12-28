@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -209,27 +210,82 @@ func TestAWaitSaysOnceWhenATakenTaskGoesSilent(t *testing.T) {
 	}
 }
 
-// Progress heartbeats keep a taken task from looking silent: no alert, and the answer arrives.
+// Heartbeats reset the waiting sender's quiet timer. Script the wait windows and
+// advance its local arrival clock together so a busy CI worker cannot fabricate a
+// genuine silence interval just by descheduling the fixture's heartbeat sender.
 func TestHeartbeatsKeepATakenTaskFromLookingSilent(t *testing.T) {
 	const taker = "qb-lap/claude.q2"
 	mesh(t)
 	present(t, taker)
-	c, _ := client.FromEnv()
-	background(t, func(ctx context.Context) {
-		m, ok := claimAs(ctx, c, taker)
-		for i := 0; ok && i < 12; i++ { // a heartbeat every 500ms, an eighth of --quiet-after
-			if ok = pause(ctx, 500*time.Millisecond); ok {
-				c.Send(msg.Message{ID: msg.NewID(), From: taker, To: boss, Re: m.ID, Thread: m.Thread, Kind: msg.KindProgress, Body: "still on it " + time.Now().Format("05.000")})
+	start := time.Now()
+	now := start
+	rounds, heartbeats := 0, 0
+	oldNow, oldWait := replyWaitNow, replyWaitFor
+	t.Cleanup(func() { replyWaitNow, replyWaitFor = oldNow, oldWait })
+	replyWaitNow = func() time.Time { return now }
+	replyWaitFor = func(c *client.Client, me string, f tasks.Filter, window, _ time.Duration) ([]msg.Message, error) {
+		t.Helper()
+		if me != boss || f.Thread == "" || f.Progress == nil {
+			t.Fatal("task reply wait did not request its thread and progress callback")
+		}
+		send := func(kind, body string) msg.Message {
+			t.Helper()
+			m, err := c.Send(msg.Message{ID: msg.NewID(), From: taker, To: boss, Re: f.Thread, Thread: f.Thread, Kind: kind, Body: body})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return m
+		}
+		beat := func(second int) {
+			now = start.Add(time.Duration(second) * time.Second)
+			heartbeats++
+			m := send(msg.KindProgress, fmt.Sprintf("still on it %d", heartbeats))
+			f.Progress(m)
+			if err := c.AckVia(m.ID, me, msg.ViaCLI, 0); err != nil {
+				t.Fatal(err)
 			}
 		}
-		if ok {
-			c.Send(msg.Message{ID: msg.NewID(), From: taker, To: boss, Re: m.ID, Thread: m.Thread, Kind: msg.KindAnswer, Body: "done after the heartbeats"})
+		rounds++
+		switch rounds {
+		case 1:
+			if window != 4*time.Second {
+				t.Fatalf("initial quiet window: got %s, want 4s", window)
+			}
+			claim := send(msg.KindClaim, "on it")
+			f.Progress(claim)
+			if err := c.AckVia(claim.ID, me, msg.ViaCLI, 0); err != nil {
+				t.Fatal(err)
+			}
+			for _, second := range []int{1, 2, 3} {
+				beat(second)
+			}
+			now = start.Add(4 * time.Second)
+			return nil, tasks.ErrTimeout
+		case 2:
+			if window != 3*time.Second {
+				t.Fatalf("heartbeat did not reset the quiet window: got %s, want 3s", window)
+			}
+			for _, second := range []int{5, 6} {
+				beat(second)
+			}
+			now = start.Add(7 * time.Second)
+			return nil, tasks.ErrTimeout
+		case 3:
+			if window != 3*time.Second {
+				t.Fatalf("second heartbeat did not reset the quiet window: got %s, want 3s", window)
+			}
+			beat(8)
+			now = start.Add(9 * time.Second)
+			return []msg.Message{send(msg.KindAnswer, "done after the heartbeats")}, nil
+		default:
+			t.Fatalf("unexpected extra reply wait after the scripted answer: %d", rounds)
+			return nil, tasks.ErrTimeout
 		}
-	})
+	}
 	t.Setenv("AIVOICEBUS_ME", boss)
 	code, out, e := run(t, "", "task", "qb-lap", "busy one", "--wait-reply", "20s", "--quiet-after", "4s")
-	if code != 0 || !strings.Contains(out, "done after the heartbeats") || strings.Contains(e, "silent") {
-		t.Fatalf("%d\n%s\n%s", code, out, e)
+	if code != 0 || !strings.Contains(out, "done after the heartbeats") || strings.Contains(e, "has been silent since") || strings.Count(e, "still on it") != 6 || rounds != 3 || heartbeats != 6 {
+		t.Fatalf("%d, waits=%d, heartbeats=%d\n%s\n%s", code, rounds, heartbeats, out, e)
 	}
 }
 
