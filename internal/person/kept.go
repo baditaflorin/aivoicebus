@@ -39,8 +39,8 @@ var harmless = regexp.MustCompile(`(?i)(^|[^\p{L}])(?:` + strings.Join([]string{
 	`administrative[\s-](?:divisions?|boundar(?:y|ies))`, `administrative[\s-]level[\s-]\d+`,
 	`administrative[\s-](?:units?|regions?|areas?|levels?)[\s-](?:layers?|polygons?|geometr(?:y|ies)|shapefiles?|geojson)`,
 	// and of those that keep a key, a root, a hook or a permit from being one that lets somebody in
-	`(?:primary|foreign|sort|cache|partition|composite|unique|index|idempotency|translation|shortcut|arrow|json|object|map|column|dictionary)[\s_-]keys?`,
-	`(?:the|main|some|few|two|three|our|my)[\s-]key[\s-](?:findings?|takeaways?|metrics?|differences?)`, `key[\s_/-]values?`,
+	`(?:primary|foreign|sort|cache|partition|composite|unique|index|idempotency|translation|shortcut|arrow|object|column|dictionary)[\s_-]keys?`,
+	`(?:the|main|some|few|two|three|our|my)[\s-]key[\s-](?:findings?|takeaways?|metrics?|differences?)`, `key[\s_/-]value[\s-](?:stores?|pairs?|databases?|cache)`,
 	`root[\s-]causes?`, `(?:repo(?:sitory)?|project|package|workspace)[\s-]root`, `guard[\s-]clauses?`, `react[\s-]hooks?`,
 	`(?:building|work|residence|parking|planning)[\s-]permits?`,
 }, "|") + `)($|[^\p{L}\p{N}_-])`)
