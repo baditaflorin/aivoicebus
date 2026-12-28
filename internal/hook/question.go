@@ -540,7 +540,15 @@ func RunQuestion(ctx context.Context, args []string, stdin io.Reader, out io.Wri
 		Call  string          `json:"tool_use_id"`
 	}
 	b, err := io.ReadAll(io.LimitReader(stdin, 4<<20))
-	if err == nil && json.Unmarshal(b, &in) == nil && (in.Event == "Stop" || in.Event == "SessionStart") {
+	if err == nil {
+		err = json.Unmarshal(b, &in)
+	}
+	// A project that opted out, as for the session hook: nothing of it goes to the page. The session works
+	// where its input says, which need not be where the hook runs.
+	if optedOut(".") || optedOut(in.CWD) {
+		return
+	}
+	if err == nil && (in.Event == "Stop" || in.Event == "SessionStart") {
 		closeShown(in.SessionID)
 		RunEnded(args, b)
 		return

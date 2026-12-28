@@ -138,8 +138,9 @@ func TestSetupMigratesOldInstallsAndKeepsEverythingElse(t *testing.T) {
 	if !strings.Contains(string(raw), `"echo pre"`) || !strings.Contains(string(raw), `"echo keep-me"`) {
 		t.Errorf("other hooks were not preserved: %s", raw)
 	}
-	if n, want := strings.Count(string(raw), "aivoicebus"), strings.Count(HookCommand, "aivoicebus")+strings.Count(PromptHookCommand, "aivoicebus"); n != want {
-		t.Errorf("exactly one aivoicebus hook per event expected, found %d mentions, want %d: %s", n, want, raw)
+	want := strings.Count(HookCommand, "aivoicebus") + strings.Count(PromptHookCommand, "aivoicebus") + len(questionHookSpecs)*strings.Count(QuestionHookCommand, "aivoicebus")
+	if n := strings.Count(string(raw), "aivoicebus"); n != want {
+		t.Errorf("exactly one aivoicebus hook of each kind per event expected, found %d mentions, want %d: %s", n, want, raw)
 	}
 	if hookStatus(doc) != "current" {
 		t.Errorf("hook is %s", hookStatus(doc))

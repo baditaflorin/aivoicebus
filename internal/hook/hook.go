@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -41,7 +42,7 @@ const (
 	maxShown = 5                     // messages printed in full; the rest wait in the inbox
 	maxBody  = view.SessionStartBody // runes of each body printed
 
-	// OptOutFile in the working directory switches the hook off for a project.
+	// OptOutFile in a project's root switches the hooks off for it (optedOut).
 	OptOutFile = ".aivoicebus-off"
 )
 
@@ -85,7 +86,7 @@ func Run(args []string, stdin io.Reader, out io.Writer) {
 	if os.Getenv("AIVOICEBUS_OFF") != "" {
 		return
 	}
-	if _, err := os.Stat(OptOutFile); err == nil {
+	if optedOut(".") {
 		return
 	}
 	switch p := Point(hookEvent(args)); p {
@@ -536,6 +537,30 @@ func readInput(stdin io.Reader) hookInput {
 		in.Model = in.ModelName
 	}
 	return in
+}
+
+// optedOut reports whether OptOutFile is in dir or, when dir is inside a git checkout, in a folder above it
+// up to the checkout's root. Outside a checkout only dir is looked at, so a file left in a parent folder
+// does not silence everything under it. "" is no directory.
+func optedOut(dir string) bool {
+	if dir == "" {
+		return false
+	}
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return false
+	}
+	exists := func(path string) bool { _, err := os.Stat(path); return err == nil }
+	found := false
+	for at := dir; ; at = filepath.Dir(at) {
+		found = found || exists(filepath.Join(at, OptOutFile))
+		switch {
+		case exists(filepath.Join(at, ".git")):
+			return found // the root of the checkout
+		case filepath.Dir(at) == at:
+			return exists(filepath.Join(dir, OptOutFile)) // no checkout
+		}
+	}
 }
 
 // toolArg is the value of --tool ("agent" when absent).
