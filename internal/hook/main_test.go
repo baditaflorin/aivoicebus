@@ -18,6 +18,7 @@ import (
 func TestMain(m *testing.M) {
 	Deadline, PromptDeadline, refreshBudget = time.Minute, time.Minute, time.Minute
 	memoryGrace = time.Minute
+	startProbeBudget, promptProbeBudget = time.Minute, time.Minute
 	os.Setenv("AIVOICEBUS_DETECT", "off")
 	notifyPerson = func(int) {}
 	notifyTouched = func() {}

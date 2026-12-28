@@ -216,6 +216,7 @@ func look(c *client.Client, id string, w work, mode string, asked time.Time) {
 			_ = c.AckVia(m.ID, w.Me, msg.ViaHook, s.Chars)
 		}
 	}
+	ms = msg.DropDesired(ms) // the session-start hook compares them (desired.go)
 	for _, m := range ms {
 		if msg.WantsOf(m).DoneWhen != "" {
 			ms, _ = wants.Split(wants.Local(), ms) // one whose condition is met here is settled at the next session start

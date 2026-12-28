@@ -102,8 +102,8 @@ func promptCheck(args []string, stdin io.Reader, out io.Writer, deadline, every 
 	if err != nil {
 		return nil
 	}
-	env := wants.Local()
-	ms, met := wants.Split(env, ms) // a message whose condition is met here is settled, not shown
+	env := wants.LocalWithin(promptProbeBudget)
+	ms, met := wants.Split(env, msg.DropDesired(ms)) // a message whose condition is met here is settled, not shown
 	share := newPromptShare(in.SessionID, mode)
 	ms, before := share.split(ms) // shown while the agent worked: only the acknowledgement is owed
 	// What the person signed first: it is their word to this session, given somewhere else, whatever its priority and the hour.

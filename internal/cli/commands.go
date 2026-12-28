@@ -107,6 +107,8 @@ type taskMove struct {
 	ask  bool
 	why  string
 	pick func(machine string) (to, why string)
+	// declared, when set, is given send's flags once they are declared, and nothing is sent.
+	declared func(*flag.FlagSet)
 }
 
 // sendImpl is send and reply. reply answers the newest unread message unless --re says which.
@@ -139,7 +141,7 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 	wait := fs.Bool("wait", false, "with --file: wait up to 5 minutes and say whether it was read")
 	var metas metaFlag
 	fs.Var(&metas, "meta", "with --file: seal a key=value inside the file's encrypted payload for the reader (repeatable; any keys: it is open data the reader may use or ignore; the file name, size and sha256 are sealed with it)")
-	doneWhen := fs.String("done-when", "", "a condition the receiving machine checks by itself, with no network and no model: when it is true the message is settled there and costs its readers nothing. release>=X.Y.Z (the installed release), has:FACT (as who --has), file:~/PATH (exists), service:LABEL (a launchd/systemd unit is loaded)")
+	doneWhen := fs.String("done-when", "", "a condition the receiving machine checks by itself, with no network and no model: when it is true the message is settled there and costs its readers nothing. release>=X.Y.Z (the installed release), has:FACT (as who --has), file:~/PATH (exists), service:LABEL (a launchd/systemd unit is loaded), tool:NAME>=VERSION (a tool on the receiving machine's list), hook:NAME (an aivoicebus hook is configured: claude, codex, gemini, claude-question)")
 	wantKey := fs.String("key", "", "name what this message is for (letters, digits . _ : @ -): a later message with the same key to the same target from this machine replaces it, for every session that has not read it (update-0own)")
 	supersedes := fs.String("supersedes", "", "the id of an earlier message this machine sent, which this one replaces: sessions that have not read it are shown only this one")
 	asJSON := fs.Bool("json", false, "print the result as JSON")
@@ -165,6 +167,10 @@ func sendImpl(args []string, s Streams, reply, authored bool, moves ...taskMove)
 	orSuccessor := fs.Bool("or-successor", reply, "if the session named is gone for 15 minutes with this unread, the nodes hand it to the session that replaces it (the newest live one on its machine with the same tool and repo, or one that claims its role): for one exact session, a note, a question or an answer. On for a reply (--or-successor=false keeps it for the session named), off for send")
 	trustRole := fs.Bool("trust-role", false, "use a role alias (@build) that nobody pinned and one session claims; never for urgent or file/log sends. Better: aivoicebus role pin build 'host/claude.*'")
 	test := fs.Bool("test", false, "send in the test lane: it reaches only sessions that opted in (AIVOICEBUS_TEST=1), is never put into a hook's context or a replay, is left out of stats, view and export, lives at most 10 minutes and is purged; a reply to a test message is one already. Read the answers with inbox --test")
+	if len(moves) > 0 && moves[0].declared != nil {
+		moves[0].declared(fs)
+		return nil
+	}
 	if err := parseFlags(fs, args, s); err != nil {
 		return err
 	}
@@ -715,6 +721,9 @@ func inbox(args []string, s Streams) error {
 		ms, err := c.Inbox(me, *all)
 		if err != nil {
 			return err
+		}
+		if !*all { // without records of what machines should have, and with what is already done here closed
+			ms = tasks.Open(c, me, ms)
 		}
 		remaining := 0
 		if page {

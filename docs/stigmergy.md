@@ -19,6 +19,7 @@ tokens, an open one at most one short line.
 | settle | an ack `settle:ID` by `<machine>/human` | the person (`done`) or a hook (a met `--done-when`) | the nodes, when delivering | never (it is a record) | **0**: the message is not delivered |
 | key, supersedes | the last lines of a message body | the sender | the nodes and the hooks | the later message | **0** for the replaced one |
 | done-when | the last line of a message body | the sender | the receiving machine's hooks and `status` | the condition becomes true | **0** once true |
+| desired | a `[desired] CONDITION` note with a key (`desired set`) | anyone | each machine's session start and `desired` | its lifetime, a later record, retraction | one line a day while something is missing, else **0** |
 | message | an inbox entry (`send`, `task`, `ask`) | anyone | every session it reaches | read, expiry, retraction | its text, at every session start until read |
 
 ## What a want adds
@@ -29,7 +30,8 @@ A **want** is an ordinary task with three more words: a key, a done-when and a T
         --key update-0own --done-when 'release>=0.15.0' --ttl 3d
 
 It is open while a session or the person could still do it, and it **evaporates** by itself when a fact satisfies it:
-`done-when` is checked on the receiving machine, locally, from a fixed list (`release>=`, `has:`, `file:~/`, `service:`),
+`done-when` is checked on the receiving machine, locally, from a fixed list (`release>=`, `has:`, `file:~/`, `service:`,
+`tool:`, `hook:`),
 never from message text. Whoever settles it first wins, and none of them needs a model: the person (`done`), the machine
 (`--done-when`), the sender (a later message with the same `--key`, or `--supersedes`), an agent (`claim`, then `end`), or
 time (`--ttl`). A settled want stays in `thread` for audit and is never shown again, to a session that already started or to

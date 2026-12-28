@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -18,8 +19,10 @@ import (
 //
 // They are body text, so every node and every client of every release carries them untouched; one
 // that predates them shows the lines as they are and settles nothing. They are never run: a done-when
-// is parsed into one of the four conditions below, from a fixed list, and anything else is no
-// condition (the line stays text, and `send --done-when` refuses it at the sender).
+// is parsed into one of the conditions below, from a fixed list, and anything else is no
+// condition (the line stays text, and `send --done-when` refuses it at the sender). A sender picks
+// which condition and its argument, never what is run: tool and hook conditions name an entry of a
+// list the receiving machine holds (conditions.go).
 
 // MaxWantLine is the longest value a trailer line may carry.
 const MaxWantLine = 200
@@ -30,9 +33,12 @@ const (
 	CondHas     = "has"     // has:KEY: a fact this machine publishes (msg.ParseFactQuery)
 	CondFile    = "file"    // file:~/PATH: the path exists, under the home directory; never read
 	CondService = "service" // service:LABEL: a launchd or systemd unit is loaded here
+	CondTool    = "tool"    // tool:NAME>=VERSION: a tool on this machine's list says that version or later
+	CondHook    = "hook"    // hook:NAME: that aivoicebus hook is configured here (HookNames)
 )
 
-// Cond is one parsed condition. Arg is the release, the fact, the path (as written, with its ~/) or the unit.
+// Cond is one parsed condition. Arg is the release, the fact, the path (as written, with its ~/), the unit,
+// NAME>=VERSION (ToolArg splits it) or the hook's name.
 type Cond struct {
 	Kind, Arg string
 }
@@ -52,7 +58,7 @@ func ParseCond(s string) (Cond, error) {
 	raw := s
 	s = strings.TrimSpace(s)
 	bad := func(why string) (Cond, error) {
-		return Cond{}, fmt.Errorf("--done-when %q: %s; the conditions are release>=X.Y.Z, has:FACT (as `who --has`), file:~/PATH and service:LABEL", raw, why)
+		return Cond{}, fmt.Errorf("--done-when %q: %s; the conditions are release>=X.Y.Z, has:FACT (as `who --has`), file:~/PATH, service:LABEL, tool:NAME>=VERSION and hook:NAME", raw, why)
 	}
 	if len(s) > MaxWantLine || hasControl(s) {
 		return bad("too long, or it holds a control character")
@@ -88,6 +94,17 @@ func ParseCond(s string) (Cond, error) {
 			return bad("a service label is letters, digits and . _ @ - only")
 		}
 		return Cond{CondService, arg}, nil
+	case CondTool:
+		name, v, ok := toolArg(arg)
+		if !ok {
+			return bad("a tool is written tool:NAME>=VERSION, such as tool:gh>=2.50 (a name of small letters, digits and . _ + -, a version of numbers)")
+		}
+		return Cond{CondTool, name + ">=" + v}, nil
+	case CondHook:
+		if !slices.Contains(HookNames, arg) {
+			return bad("the hooks are " + strings.Join(HookNames, ", "))
+		}
+		return Cond{CondHook, arg}, nil
 	}
 	return bad("not one of them")
 }

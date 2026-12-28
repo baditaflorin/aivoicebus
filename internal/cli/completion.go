@@ -28,6 +28,7 @@ var completionSubs = map[string][]string{
 	"trust-key": {"add", "list", "rm"},
 	"release":   {"keygen", "seal-key", "pubkey", "pack", "verify", "nodes"},
 	"share":     {"put", "get", "ls", "notes", "add"},
+	"desired":   {"set"},
 	"usage":     assets.UsageTopics(),
 }
 

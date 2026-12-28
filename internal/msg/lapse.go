@@ -58,6 +58,9 @@ func IsExpiredLapse(m Message) bool {
 	return strings.HasPrefix(body, ExpiredTag)
 }
 
-// SaysNobodyTook reports whether m is news that a task is still nobody's: a decline or a lapse
-// notice. Both can reach a waiting sender as progress, and neither may count as a claim.
-func SaysNobodyTook(m Message) bool { return IsDecline(m) || IsLapse(m) }
+// SaysNobodyTook reports whether m is news that a task is still nobody's: a decline, a lapse notice,
+// or one machine of a group saying it already has what was asked. Each can reach a waiting sender as
+// progress, and none may count as a claim.
+func SaysNobodyTook(m Message) bool {
+	return IsDecline(m) || IsLapse(m) || m.Kind == KindProgress && IsMetNote(m)
+}
