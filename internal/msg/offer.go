@@ -31,6 +31,13 @@ const (
 	// OfferLiveWithin is how recently any session must have been seen to be offered a task at all:
 	// the limit a send to one session also uses for "live".
 	OfferLiveWithin = 30 * time.Minute
+	// OfferBusyFor is how long after its last word in the thread a session still counts as at the task it
+	// claimed (a session at work says how it goes every few minutes).
+	OfferBusyFor = time.Hour
+	// OfferReadySoon is the worst OfferTier of a session a busy one yields to: listening, prompted or open.
+	OfferReadySoon = 2
+	// OfferBusyTiers moves a busy session behind every OfferTier.
+	OfferBusyTiers = 10
 	// EscalateAfter is how long a task may go untaken before the person is told.
 	EscalateAfter = 30 * time.Minute
 

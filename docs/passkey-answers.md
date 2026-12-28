@@ -41,12 +41,35 @@ An answer from the page may approve a merge, a deploy or a load of data that its
 page while a sign-in lasts can approve one too. A load that replaces what is there stays in the app, and so does anything else about production. It must never authorise deleting data, spending money, anything else irreversible, or wider access. The agent sees an
 ordinary answer to its question, so this is not enforced by the signature. Two things stand in its way, and neither is a proof:
 
-- The hook keeps a question in the agent's app when its words, options or descriptions sound like one of these (`notFromAPage` in
-  `internal/hook/question.go`, English and Romanian), and refuses an answer from the page that does. It matches words: a question that hides
-  what it is about ("Shall I go on?") gets through, and a harmless one is sometimes kept in the app.
+- The hook keeps a question in the agent's app when its words, options or descriptions sound like one of these, or are about secrets or
+  who may get in (`person.KeptBy` in `internal/person/kept.go`, English and Romanian), and refuses an answer from the page that does. It
+  matches words: a question that hides what it is about ("Shall I go on?") gets through, and a harmless one is sometimes kept in the app.
+  A few words of design and engineering that hold one of those stems ("drop-down", "payload", "bundle budget", "foreign key") are taken
+  out first; keep that list short, since each one widens what the page may decide. A word that is also a secret's name is taken out only
+  where the words beside it settle what it is: "add a primary key to the users table" passes, "regenerate the primary key" does not. A destructive one can be answered away from its
+  machine with a touch of its own, once you turn that on there: [passkey-destructive-answers.md](passkey-destructive-answers.md).
 - With every answer the agent is told that it came from the page and does not authorise any of these. An agent can ignore that.
 
 The agent's own permission prompts are untouched: no answer from here approves one.
+
+A question may also carry a part that nobody is shown and nobody signs, such as an option's preview or a field the tool gets later. Only
+`question`, `header`, `multiSelect`, `options` with `label` and `description`, and the call's `metadata` are known. With anything else the
+question is kept as below, with that part's name for the word.
+
+## Where a kept question waits
+
+The page says where to answer it, instead of offering an answer of its own:
+
+- **A question an agent waits with** (`AskUserQuestion`): while questions are kept for the page, the hook tells it once that one waits on
+  this machine, with the word that keeps it (`app_only` in `person.Question`). The question and its header go, the choices do not.
+  Nothing listens for an answer, and the relay refuses one. A relay that does not know the field refuses the whole notice. The page drops it
+  once the app's question is answered, refused or broken off: the machine's listener reads that in the session's transcript, and the
+  `Stop` and `SessionStart` hooks close what is left (on Windows, which has no listener, only they do). It takes no hook beyond the three below. It is also dropped when the session brings
+  another question. With no hold, nothing is sent: these words stay on the machine.
+- **A question a turn ended with**: the page has its text already from the activity log, and asks the relay which of those it may not decide
+  (`POST /check`, the same list).
+
+The machine records every question it keeps and the word, in its audit file (`aivoicebus audit`).
 
 ## How long a question waits, and when the app asks instead
 
@@ -55,6 +78,8 @@ of up to 5 minutes (the relay keeps the open questions in a file, `answers.Optio
 own app, when:
 
 - no passkey is enrolled on the machine, or the mesh cannot be reached: at once;
+- the question is one the page may not decide, or has a part the page does not show (an option's `preview`, any field
+  beyond the question, header, choices and their labels and descriptions): at once, after the notice above;
 - no hold is on: at once when the page says so of itself (below), else after its reply, or 5 seconds without one;
 - the hold ends, by its time or because the person ends it on the page;
 - the person hands the question back, on the page or at the computer;
@@ -109,11 +134,14 @@ somebody is there to see it. Nobody waits for it, so the page keeps it apart fro
 never the answer:
 
 1. The machine checks the signed answer exactly as above, for this session and these words, and keeps it.
-2. The session's `Stop` hook wakes it with a text that says it is a hook, approves nothing and carries no answer, and asks it to put the same
-   question again with `AskUserQuestion`. That tool's hook then gives the kept answer as the tool's result, once.
+2. The session's `Stop` hook wakes it with a text that says it is a hook, approves nothing and carries no answer, and gives it the input to call
+   `AskUserQuestion` with. That tool's hook then gives the kept answer as the tool's result, once.
 
-The question must come back in the same words and still offer every choice the person had. If not, or if it now sounds like something the page
-may not decide, the kept answer is thrown away, the page says so, and the question is a new one. A woken session has 5 minutes to ask.
+That input is what the person saw: the question in the same words and the choices they had, each choice's description repeating its label. Where
+there were fewer than two choices, two fixed ones make up the number the tool wants (`Let me type my answer`, `Not now`), under the header
+`Question`. A description, header, choice or field of the session's own was read by nobody, so with one, or with other words, or if the question
+now sounds like something the page may not decide, the kept answer is thrown away, the page says so, and the question is a new one, shown whole
+to whoever answers it. A woken session has 5 minutes to ask.
 
 What the page is told: `kept` (checked, the session is paused), `waking`, then `delivered` only once the question tool has the answer, or
 `refused` with the reason. `closed` means the session went on by itself.
@@ -160,17 +188,41 @@ aivoicebus person passkey list
 aivoicebus person passkey untrust NAME
 ```
 
-and Claude Code gets these hooks (`setup` does not install it). It is Claude Code's documented way to give `AskUserQuestion` its answers
-([hooks](https://code.claude.com/docs/en/hooks)). The timeout is longer than the longest hold; a hook cut off by it leaves the question to the app. The last two are for turns that are over:
+**Your other Macs, from the one you are on.** Once a passkey is enrolled here, one command enrols it on others you can ssh to:
+
+```sh
+aivoicebus person passkey enrol-on air imac      # HOST as you ssh to it
+```
+
+It adds no way to enrol: on each host it runs that host's own `person passkey trust`, with your terminal, so the host shows
+the fingerprint and asks you to type it. An agent is refused on the machine you run it from, before anything is sent; the
+host can only tell an agent that runs on it, not what is at the other end of an ssh connection. A Mac with a fingerprint key of its own also wants a finger on it,
+which ssh cannot give: the command then prints the one line to paste there.
+
+`aivoicebus setup` (so also `update`, `join` and `doctor --fix`) puts these three hooks into Claude Code's
+`~/.claude/settings.json`, on every machine, with a passkey or without. It is Claude Code's documented way to give
+`AskUserQuestion` its answers ([hooks](https://code.claude.com/docs/en/hooks)). The timeout is longer than the longest
+hold; a hook cut off by it leaves the question to the app. The last two are for turns that are over:
 
 ```json
 {"hooks": {"PreToolUse": [{"matcher": "AskUserQuestion|mcp__ccd_turn__wrap_up",
-  "hooks": [{"type": "command", "command": "aivoicebus question-hook --tool claude", "timeout": 30000}]}],
+  "hooks": [{"type": "command", "command": "[ -x \"$HOME/.local/bin/aivoicebus\" ] || exit 0; exec \"$HOME/.local/bin/aivoicebus\" question-hook --tool claude", "timeout": 30000}]}],
  "Stop": [{
-  "hooks": [{"type": "command", "command": "aivoicebus question-hook --tool claude", "timeout": 30000, "asyncRewake": true}]}],
+  "hooks": [{"type": "command", "command": "[ -x \"$HOME/.local/bin/aivoicebus\" ] || exit 0; exec \"$HOME/.local/bin/aivoicebus\" question-hook --tool claude", "timeout": 30000, "asyncRewake": true}]}],
  "SessionStart": [{"matcher": "resume",
-  "hooks": [{"type": "command", "command": "aivoicebus question-hook --tool claude", "timeout": 30000, "asyncRewake": true}]}]}}
+  "hooks": [{"type": "command", "command": "[ -x \"$HOME/.local/bin/aivoicebus\" ] || exit 0; exec \"$HOME/.local/bin/aivoicebus\" question-hook --tool claude", "timeout": 30000, "asyncRewake": true}]}]}}
 ```
+
+The last two are for turns that are over: with `PreToolUse` alone, no question a turn ended with is offered to the page.
+The timeout is longer than the longest hold; a hook cut off by it leaves the question to the app. `exec` makes the program
+the direct child of the agent, which it watches and wakes, and nothing may follow it: the wake is its exit status 2.
+
+A machine with no passkey gets them too. Its hooks send no question, only a notice, at most once an hour, that it
+has no passkey: that is how the page knows which computer still needs one. Hooks added by hand earlier are replaced
+by these, not added twice. `doctor` warns when one of the three is missing or different, and `uninstall` removes them.
+In a project with a `.aivoicebus-off` file in its root (looked for from the session's folder up to the root of the git
+checkout; outside one, in that folder), or in a session with `AIVOICEBUS_OFF` set, all three send nothing, the notice
+included.
 
 An earlier try woke an idle session with a signed text (`Stop` hook, `asyncRewake`). It was delivered, but the sessions did not take it as the
 person's answer, because Claude Code marks such text as not user input. That is right, and it is why the text that wakes a session now carries none.

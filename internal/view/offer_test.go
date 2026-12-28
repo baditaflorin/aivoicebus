@@ -13,7 +13,7 @@ func TestTheOfferLineSaysUntilWhenAndHowToTakeOrPassIt(t *testing.T) {
 	m := msg.Message{ID: "0123456789", To: "lap", Kind: msg.KindTask, Offer: &msg.Offer{Until: until, Before: 2, Left: 3}}
 	got := OfferLine(m)
 	for _, want := range []string{"Task 0123456789 went to lap, not to one session", "until 14:40Z", "2 had it before", "3 more could take it after",
-		"aivoicebus claim 0123456789", `aivoicebus decline 0123456789 "why"`, "tell the user what it asks before doing it"} {
+		"aivoicebus claim 0123456789", `aivoicebus decline 0123456789 "why"`, "tell the user what it asks before doing it", "If not, say and run nothing: it passes on by itself then"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("offer line lacks %q: %s", want, got)
 		}

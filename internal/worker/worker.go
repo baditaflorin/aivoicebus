@@ -54,6 +54,9 @@ type Worker struct {
 	// Sandbox runs each command without access to this user's secrets (SecretPaths), when the
 	// system has a way to (Sandboxed).
 	Sandbox bool
+	// ReadOnly is read-only mode (readonly.go): an agent's run starts in an empty directory made for it,
+	// with ReadOnlyEnv of Env. Named commands are the owner's own and run as ever.
+	ReadOnly bool
 	// Budget is how many tokens (in and out, as the agents report them) the worker's runs may use
 	// in any 24 hours: over it, it takes no task until older runs fall out of the window. 0 is none.
 	Budget int
@@ -219,7 +222,11 @@ func (w *Worker) Pass(ctx context.Context) (int, error) {
 		w.overNote = false
 	}
 	var queue []msg.Message
-	for _, m := range ms {
+	closer := w.C
+	if w.DryRun {
+		closer = nil
+	}
+	for _, m := range tasks.Open(closer, w.Me, ms) { // one already done here is closed, not run
 		if m.Kind == msg.KindTask && m.Retracted == nil {
 			queue = append(queue, m)
 		}
@@ -342,7 +349,21 @@ func (w *Worker) handle(ctx context.Context, m msg.Message, entry string, base E
 		limits.Dir = wt.dir
 	}
 	w.say("task %s from %s (allowed by %q): running %s", m.ID, who, entry, QuoteCommand(w.Argv))
-	env := append(withoutIdentity(w.Env), "AIVOICEBUS_TASK_ID="+m.ID, "AIVOICEBUS_TASK_FROM="+m.From, "AIVOICEBUS_TASK_THREAD="+m.Thread,
+	agentEnv := w.Env
+	if w.ReadOnly {
+		// for this run alone: the system cleans $TMPDIR under a worker that runs for weeks
+		empty, err := os.MkdirTemp("", "aivoicebus-readonly-*")
+		if err != nil {
+			w.say("task %s: no empty folder to run in: %v", m.ID, err)
+			base.Outcome, base.Why = "error", "read-only folder: "+err.Error()
+			_, _ = w.reply(m, fmt.Sprintf("[worker on %s] not run: could not make a folder to run in (%v).", msg.HostOf(w.Me), err))
+			w.log(base)
+			return false
+		}
+		defer os.RemoveAll(empty)
+		agentEnv, limits.Dir = ReadOnlyEnv(w.Env), empty
+	}
+	env := append(withoutIdentity(agentEnv), "AIVOICEBUS_TASK_ID="+m.ID, "AIVOICEBUS_TASK_FROM="+m.From, "AIVOICEBUS_TASK_THREAD="+m.Thread,
 		"AIVOICEBUS_TASK_DEPTH="+strconv.Itoa(m.Depth+1), // what the run sends is a task deeper
 		"AIVOICEBUS_OFF=1") // no session hooks in the run: the agent gets the task, not this machine's inbox (found live: it read and answered old peer messages)
 	if w.Format != FormatText {

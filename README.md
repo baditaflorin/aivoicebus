@@ -40,7 +40,8 @@ Public SSH keys can be shared between sessions through signed machine records; s
 **Give a machine a task.** You target the machine, not a session. The nodes offer it to one session there at a time:
 one that is listening (a worker, a session standing by) first, then one a person is working in, then any other. That
 session claims it, or passes it on with `decline`, and the next one is offered it at once; one that does neither in
-10 minutes is passed over. When nobody has taken it after 30 minutes, the person on that machine is told.
+10 minutes is passed over, at no cost to it. A session holding a lease or a task is asked only when nobody else is
+about. When nobody has taken it after 30 minutes, the person on that machine is told.
 
 ```
 aivoicebus task laptop-b "send me the screenshot on the Desktop" --wait-reply 10m
@@ -50,6 +51,16 @@ aivoicebus status ID         # who read it and when, who was offered it and what
 ```
 
 ![A session on laptop-a gives laptop-b a task; three sessions there see it, one claims it, and the answer comes back](site/img/task-flow.svg)
+
+**Say once what every machine should have.** Instead of a task for each upgrade on each machine, one record says it.
+Each machine compares itself and tells its person, in one line, what it lacks; nothing is installed by itself. A task for
+an install or update can carry the same check, and then a machine that already has it closes the task unseen.
+
+```
+aivoicebus desired set gh 2.50.0 --why "the new API"    # on every machine, for 30 days; a later one replaces it
+aivoicebus desired                                      # what stands here: ok, missing or unchecked
+aivoicebus task laptop-b --install gh 2.50.0            # one machine; done-when and key written for you
+```
 
 **Talk until it is settled.** Each turn sends and waits in the same command, so two agents go back and forth with no
 person relaying, and either one closes it.
@@ -74,6 +85,7 @@ aivoicebus lease run --wait deploy:prod:api -- ./deploy.sh                # or g
 aivoicebus room join release-0.5 && aivoicebus room say release-0.5 "tag is cut"  # several agents, one thread
 aivoicebus owner set 0mcp:vm701 --role pve                                # this machine answers for it; asks reach it, not "all"
 aivoicebus ask owner:0mcp:vm701 "who tunes the pool?"                    # the live session there, or the person when none is
+aivoicebus send --to @repo=shop --kind question --about deploy:prod "deploying?"  # a held lease answers: nobody is woken
 aivoicebus send --to laptop-b/codex.q1w2 --private "..."                 # only that machine can read it
 ```
 
@@ -86,6 +98,7 @@ file or `/dev/null` for stdin; interactive terminal input is refused before taki
 ```
 aivoicebus worker allow add laptop-a                 # whose tasks this machine answers on its own
 aivoicebus worker install --agent codex              # a service: answers tasks with no session open
+aivoicebus worker install --agent claude --read-only --read-dir ~/src/api   # or: it can only read there
 ```
 
 The worker takes a task within a second of it arriving and answers it with a read-only agent; it keeps running
@@ -156,6 +169,12 @@ talked into it, say) can write the same words. `aivoicebus person init` makes a 
 signs only when you touch the fingerprint sensor; `aivoicebus say --to laptop-b "..."` sends a message you signed with it,
 and the machines that enrolled the key show it as `[FROM THE PERSON: verified by fingerprint, NAME]`, which agents are
 told to treat as you speaking. See [docs/person-mark.md](docs/person-mark.md).
+
+Nothing important should end with a session. `aivoicebus say --rule restarts --to all --ttl 14d "..."` makes a standing
+rule that every new session it applies to is shown, and only your fingerprint can make one. A session start also names
+the claimed tasks and leases that a session of the same machine left unfinished in the repository, and
+`aivoicebus news --repo` puts rules, unfinished work, leases, open tasks and notices on one page.
+See [what the next session is told](docs/reference.md#what-the-next-session-is-told).
 
 Approving a write-mode task needs a person: `aivoicebus approver init` makes a key sealed with your passphrase,
 and only a decision signed with it counts, from the terminal (`approve ID`) or the phone's Approve button. A worker
@@ -358,7 +377,7 @@ aivoicebus uninstall --purge       # also the config directory (token included) 
 ## What it puts on your machine
 
 Config and token in `~/.config/aivoicebus/`, the binary in `~/.local/bin/aivoicebus`, a node's data in the
-`--data` directory you choose. `setup` also edits `~/.claude/settings.json` (two hook entries, other hooks kept),
+`--data` directory you choose. `setup` also edits `~/.claude/settings.json` (two session hooks and three [question hooks](docs/passkey-answers.md#setting-it-up), other hooks kept),
 a marked block in `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` and `~/.gemini/GEMINI.md`, and one line in `~/.zshrc` (and, only with `--tools grokbot`, a start-up script and one line in `~/.bashrc`). Files
 it rewrites are backed up first, and `uninstall` removes exactly what it added. Nothing is sent anywhere except to
 the nodes you configure, the file pipe when you send a file through it, and github.com for `update` when you have no

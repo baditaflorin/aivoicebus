@@ -24,6 +24,9 @@ const newsHeadline = 90
 // standing reports whether m is a note to a group that still holds at now: nothing that has to be
 // taken or answered (those are `queue` and `needs`), and not run out, withdrawn or amended.
 func standing(m msg.Message, now time.Time) bool {
+	if _, rule := msg.PersonRule(m); rule { // told with the standing rules, not as news
+		return false
+	}
 	return msg.IsBroadcast(m.To) && m.Kind == "" && !msg.PersonOnly(m) && !msg.IsSystemSender(m.From) &&
 		m.Retracted == nil && m.AmendedBy == nil && !m.Expired(now)
 }
@@ -107,6 +110,24 @@ func (s subject) line(st Style, now time.Time) string {
 		b.WriteString("  " + st.Dim(fmt.Sprintf("(+%d earlier from it)", s.more)))
 	}
 	return b.String()
+}
+
+// NoticeLines is the lines of News without their frame, those addressed to the repository repo
+// first.
+func NoticeLines(ms []msg.Message, now time.Time, repo string) []string {
+	all, _ := subjects(ms, now)
+	about := func(s subject) int {
+		if repo != "" && strings.Contains(s.newest.To, "repo="+repo) {
+			return 0
+		}
+		return 1
+	}
+	slices.SortStableFunc(all, func(a, b subject) int { return about(a) - about(b) })
+	out := make([]string, len(all))
+	for i, s := range all {
+		out[i] = s.line(Style{}, now)
+	}
+	return out
 }
 
 // News writes the announcements that still stand among ms (an inbox read of everything, read or

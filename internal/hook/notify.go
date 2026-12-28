@@ -30,6 +30,18 @@ var notifyPerson = func(n int) {
 	}
 }
 
+// notifyTouched tells whoever is at this computer that a destructive question was answered from elsewhere.
+var notifyTouched = func() {
+	if runtime.GOOS != "darwin" {
+		return
+	}
+	cmd := exec.Command("osascript", "-e", `display notification "A question about deleting or spending was answered with your touch from elsewhere. It is in the audit log." with title "aivoicebus"`)
+	detach(cmd)
+	if cmd.Start() == nil {
+		_ = cmd.Process.Release()
+	}
+}
+
 // notifyNew raises one notification for the tasks of ps not notified on this machine yet, and
 // records them.
 func notifyNew(ps []msg.Message) {

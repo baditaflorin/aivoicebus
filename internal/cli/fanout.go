@@ -29,6 +29,7 @@ type fanResult struct {
 
 func fanOut(machines []string, tool, text, waitAll string, flags []string, s Streams) error {
 	asJSON := slices.Contains(flags, "--json") || slices.Contains(flags, "-json")
+	wants := wantsIn(flags)
 	var d time.Duration
 	if waitAll != "" {
 		var err error
@@ -57,7 +58,7 @@ func fanOut(machines []string, tool, text, waitAll string, flags []string, s Str
 		if err != nil {
 			return outbox.Usagef("%v", err)
 		}
-		plan, err := outbox.Prepare(c, outbox.Request{To: to, Body: text, Kind: msg.KindTask, Queue: true, TargetSaid: true}, io.Discard)
+		plan, err := outbox.Prepare(c, outbox.Request{To: to, Body: text, Kind: msg.KindTask, Queue: true, TargetSaid: true, Wants: wants}, io.Discard)
 		if err != nil {
 			return fmt.Errorf("%s: %w", m, err)
 		}
@@ -139,4 +140,21 @@ func fanOut(machines []string, tool, text, waitAll string, flags []string, s Str
 		return exitError{exitTimeout}
 	}
 	return nil
+}
+
+// wantsIn is what flags say each copy wants: its done-when, key and what it replaces.
+func wantsIn(flags []string) (w msg.Wants) {
+	into := map[string]*string{"done-when": &w.DoneWhen, "key": &w.Key, "supersedes": &w.Supersedes}
+	for i, f := range flags {
+		name, val, hasEq := strings.Cut(strings.TrimLeft(f, "-"), "=")
+		p := into[name]
+		if p == nil || !strings.HasPrefix(f, "-") {
+			continue
+		}
+		if !hasEq && i+1 < len(flags) {
+			val = flags[i+1]
+		}
+		*p = val
+	}
+	return w
 }

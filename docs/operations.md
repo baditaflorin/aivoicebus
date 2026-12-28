@@ -633,6 +633,15 @@ of them, and runs from `deploy/aivoicebus-mesh-watch.timer` every five minutes:
 The node names and addresses are written out, so change `MESH_WATCH_NODES` whenever you publish a
 new node list.
 
+Each machine also watches from its own side, with nothing to set up. At most every 15 minutes a
+session start has each of its nodes asked for `/v1/health`, after the session has its output, by a
+process of its own that nobody waits for: a node has as long to answer as any request gives it (8 s),
+so a slow one is not silent. A node that has been silent for an hour, through three looks or more, while another node answered, is told to
+the person once; it is forgotten when it answers again, so a later silence is told again. The record
+is `~/.config/aivoicebus/node-watch.json`. A node that is gone for good: remove it from
+`AIVOICEBUS_URL`, or retire it from the signed node list (keep the `# removed` line in `nodes.conf`,
+or the next list no longer retires it).
+
 ## A machine that has gone deaf
 
 The hooks are silent by design, so a machine whose token was retired (or whose nodes are all

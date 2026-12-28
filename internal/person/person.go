@@ -148,6 +148,8 @@ type Verdict struct {
 	Over bool
 	// Unchecked: this machine has nothing to check the mark with, so Bad is no sign of a forgery.
 	Unchecked bool
+	// At is when a valid fingerprint mark was made (it is under the signature).
+	At time.Time
 }
 
 // What a mark was made with (Verdict.By).
@@ -197,12 +199,39 @@ func Judge(m msg.Message) Verdict {
 			v.Bad = "the signature does not verify: the text or its addressing was changed, or it is not from that key"
 			return v
 		}
-		v.Name = k.Name
+		v.Name, v.At = k.Name, time.Unix(f.at, 0).UTC()
 		return v
 	}
 	v.Bad = "the key " + f.kid + " is not one the person enrolled on this machine (`aivoicebus person list`)"
 	return v
 }
+
+// RuleReader reads standing rules (msg/rule.go) for a reader that believes keys (base64 public keys):
+// the rule of a message that ends in a fingerprint mark one of them made over it. It is what a node can
+// say of a mark, and nothing of the machine that sent the message: the reader judges that itself (Judge).
+func RuleReader(keys []string) func(msg.Message) (msg.Rule, bool) {
+	pubs := map[string]*ecdsa.PublicKey{}
+	for _, k := range keys[:min(len(keys), maxReaderKeys)] {
+		if pub, raw, err := ParsePublic(k); err == nil {
+			pubs[KeyID(raw)] = pub
+		}
+	}
+	return func(m msg.Message) (msg.Rule, bool) {
+		text, line, ok := Split(m.Body)
+		if !ok {
+			return msg.Rule{}, false
+		}
+		f, ok := parseMark(line)
+		if !ok || pubs[f.kid] == nil || !Verify(pubs[f.kid], Payload(m, text, f.at), f.sig) {
+			return msg.Rule{}, false
+		}
+		m.Body = text
+		return msg.ParseRule(m, time.Unix(f.at, 0).UTC())
+	}
+}
+
+// maxReaderKeys bounds the keys one read may name; a person has a few Macs.
+const maxReaderKeys = 32
 
 // ValidName reports whether s is a name for an enrolled key: letters, digits and . _ -, up to 40.
 func ValidName(s string) bool {
@@ -222,8 +251,8 @@ func ValidName(s string) bool {
 func Reason(to, text string) string {
 	one := strings.Join(strings.Fields(text), " ")
 	r := []rune(one)
-	if len(r) > 160 {
-		one = string(r[:160]) + "…"
+	if len(r) > msg.DialogRunes {
+		one = string(r[:msg.DialogRunes]) + "…"
 	}
 	return fmt.Sprintf("send to %s: %s", to, one)
 }

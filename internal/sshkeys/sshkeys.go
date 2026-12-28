@@ -18,7 +18,7 @@ import (
 	"github.com/baditaflorin/aivoicebus/internal/msg"
 )
 
-const Prefix = "sshpub:"
+const Prefix = msg.SSHKeyPrefix
 
 var subjectRE = regexp.MustCompile(`^[a-zA-Z0-9._:\[\]-]{1,120}$`)
 

@@ -60,6 +60,34 @@ func Settleable(m Message) bool {
 	return !MustAnswer(m) && !IsSystemSender(m.From)
 }
 
+// OneHost reports whether to names one machine, or something on one machine, and no group of them.
+func OneHost(to string) bool {
+	h := HostOf(to)
+	return h != "" && h != "all" && h != "*" && !IsSelector(to)
+}
+
+// MetKind is how a machine that already has what m asks for says so to its sender. To one machine that
+// finishes m: an [end] closes a task (Closes), so no session is offered it and nobody is told it went
+// untaken, and an answer answers anything else without ending its conversation. Either ends the
+// sender's wait as any answer does, in every release. One machine of a group having it finishes nothing
+// for the others: a status update, which takes nothing (SaysNobodyTook).
+func MetKind(m Message) string {
+	switch {
+	case !OneHost(m.To):
+		return KindProgress
+	case m.Kind == KindTask:
+		return KindEnd
+	}
+	return KindAnswer
+}
+
+// IsMetNote reports whether m says that a message's condition was met on a machine that read it. A
+// release before MetKind says it as a status update whatever the target.
+func IsMetNote(m Message) bool {
+	rest, ok := strings.CutPrefix(strings.TrimSpace(m.Body), DoneMetTag)
+	return ok && m.Re != "" && (rest == "" || rest[0] == ' ') && (m.Kind == KindProgress || m.Kind == KindEnd || m.Kind == KindAnswer)
+}
+
 // MaySettle reports whether by may settle a message for host: it is that machine's person.
 func MaySettle(by, host string) bool {
 	return ValidIdentity(by) && IsHuman(by) && HostOf(by) == strings.ToLower(host)

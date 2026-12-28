@@ -11,7 +11,7 @@ var topicWords = map[string]string{
 	"amend": "retract", "task": "tasks", "claim": "tasks", "decline": "tasks", "handoff": "ask", "room": "ask", "standby": "wait",
 	"files": "share", "file": "share", "get": "share", "role": "roles", "caps": "roles", "owner": "machines", "owners": "machines",
 	"ssh": "machines", "ssh-keys": "machines", "needs": "person", "sound": "person", "secret": "secrets", "mcp": "setup",
-	"doctor": "setup", "update": "setup", "join": "setup",
+	"doctor": "setup", "update": "setup", "join": "setup", "desired": "machines", "install": "tasks",
 }
 
 // sections is usage.md's topics in order: the name, what it is about, and the text under it.

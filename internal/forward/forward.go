@@ -25,6 +25,7 @@ import (
 	"github.com/baditaflorin/aivoicebus/internal/client"
 	"github.com/baditaflorin/aivoicebus/internal/config"
 	"github.com/baditaflorin/aivoicebus/internal/msg"
+	"github.com/baditaflorin/aivoicebus/internal/tasks"
 	"github.com/baditaflorin/aivoicebus/internal/view"
 )
 
@@ -196,7 +197,8 @@ func (f *Forwarder) Pass(ctx context.Context) (int, error) {
 		return 0, nil
 	}
 	var cand []msg.Message
-	for _, m := range ms {
+	closer, _ := f.Bus.(*client.Client)
+	for _, m := range tasks.Open(closer, f.Me, ms) { // one already done here is closed and wakes nobody
 		d := f.judge(m, now)
 		if d.why == "" {
 			cand = append(cand, m)

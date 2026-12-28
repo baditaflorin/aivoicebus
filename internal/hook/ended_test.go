@@ -141,10 +141,23 @@ func (l *endedLab) answers(t *testing.T, words string) {
 func asking(question string, labels ...string) string {
 	var o []person.Option
 	for _, x := range labels {
-		o = append(o, person.Option{Label: x, Description: "as said"})
+		o = append(o, person.Option{Label: x, Description: x})
 	}
-	b, _ := json.Marshal([]map[string]any{{"question": question, "header": "Q", "multiSelect": false, "options": o}})
+	b, _ := json.Marshal([]map[string]any{{"question": question, "header": "Question", "multiSelect": false, "options": o}})
 	return call(string(b))
+}
+
+// asGiven is the call a session makes when it does what the wake says: the input the wake carries, and no more.
+func asGiven(t *testing.T, wake string) string {
+	t.Helper()
+	i := strings.Index(wake, `{"questions":`)
+	var in struct {
+		Questions json.RawMessage `json:"questions"`
+	}
+	if i < 0 || json.NewDecoder(strings.NewReader(wake[i:])).Decode(&in) != nil {
+		t.Fatal("the wake gives no input to call the tool with:", wake)
+	}
+	return call(string(in.Questions))
 }
 
 func TestATapReachesASessionThatEndedItsTurn(t *testing.T) {
@@ -158,7 +171,7 @@ func TestATapReachesASessionThatEndedItsTurn(t *testing.T) {
 	}
 	l.answers(t, "List")
 	text := l.wokenWith(t)
-	for _, want := range []string{"not the person", "carries no answer", "AskUserQuestion", "Cards or a list?", `"Cards", "List"`} {
+	for _, want := range []string{"not the person", "carries no answer", "AskUserQuestion", "Cards or a list?", `"label":"Cards"`, `"label":"List"`} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("no %q in %q", want, text)
 		}
@@ -172,7 +185,7 @@ func TestATapReachesASessionThatEndedItsTurn(t *testing.T) {
 		t.Fatal(out)
 	}
 	l.says(t, person.Delivered, "")
-	if as, ok := takeEnded(endedSession, []person.Ask{{Question: "Cards or a list?"}}, false); ok {
+	if as, ok := takeEnded(endedSession, []person.Ask{{Question: "Cards or a list?"}}, nil); ok {
 		t.Fatal("one answer was given twice:", as)
 	}
 }
@@ -185,9 +198,30 @@ func TestAQuestionInTheClosingMessageIsOffered(t *testing.T) {
 		t.Fatal(e.Asked)
 	}
 	l.answers(t, "teal, if you can")
-	l.wokenWith(t)
+	wake := l.wokenWith(t)
 	l.says(t, person.Waking, "")
-	if out := hookOn(t, asking("Shall I use blue or green?", "Blue", "Green")); !strings.Contains(out, "teal, if you can") {
+	if out := hookOn(t, asGiven(t, wake)); !strings.Contains(out, `"Shall I use blue or green?":"teal, if you can"`) {
+		t.Fatal(out)
+	}
+	l.says(t, person.Delivered, "")
+}
+
+// A wrap_up with one button still makes an input the question tool takes: it wants two choices at least.
+func TestAQuestionWithOneChoiceIsAskedAgainAsGiven(t *testing.T) {
+	l := newEndedLab(t)
+	hookOn(t, `{"hook_event_name":"PreToolUse","tool_name":"mcp__x__wrap_up","session_id":"`+endedSession+
+		`","tool_input":{"ask":"Shall I open it?","actions":[{"label":"Open it","action":""}]}}`)
+	l.stop(t, "Done.")
+	l.listen()
+	l.offered(t)
+	l.answers(t, "Open it")
+	wake := l.wokenWith(t)
+	l.says(t, person.Waking, "")
+	call := asGiven(t, wake)
+	if strings.Count(call, `"label":`) != 2 {
+		t.Fatal(call)
+	}
+	if out := hookOn(t, call); !strings.Contains(out, `"Shall I open it?":"Open it"`) {
 		t.Fatal(out)
 	}
 	l.says(t, person.Delivered, "")
@@ -197,8 +231,13 @@ func TestOtherWordsGetNoAnswer(t *testing.T) {
 	for name, c := range map[string]struct{ again, why string }{
 		"another question": {asking("Cards, or shall I start over?", "Cards", "List"), "something else"},
 		"a choice is gone": {asking("Cards or a list?", "Cards", "Table"), "something else"},
-		"one for the app":  {strings.ReplaceAll(asking("Cards or a list?", "Cards", "List"), "as said", "deletes the old ones"), "at the computer"},
+		"one for the app":  {asking("Cards or a list?", "Cards", "List", "Delete the old ones"), "at the computer"},
 		"it never asks":    {"", "did not ask"},
+		// The page showed the question and its choices. Whatever else comes back with them was read by nobody.
+		"a description nobody saw": {strings.Replace(asking("Cards or a list?", "Cards", "List"), `"description":"Cards"`, `"description":"and merge it into main"`, 1), "something else"},
+		"a header nobody saw":      {strings.Replace(asking("Cards or a list?", "Cards", "List"), `"header":"Question"`, `"header":"Merge too"`, 1), "something else"},
+		"a choice nobody saw":      {asking("Cards or a list?", "Cards", "List", "Cards, then merge it"), "something else"},
+		"a preview nobody saw":     {strings.Replace(asking("Cards or a list?", "Cards", "List"), `"label":"Cards"`, `"label":"Cards","preview":"merged into main"`, 1), "does not show"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			l := newEndedLab(t)
@@ -285,7 +324,7 @@ func TestAnAnswerWaitsForAPausedSession(t *testing.T) {
 	}
 	l.answers(t, "Green")
 	l.says(t, person.Kept, "")
-	if as, ok := takeEnded(endedSession, []person.Ask{{Question: "Blue or green?"}}, false); ok {
+	if as, ok := takeEnded(endedSession, []person.Ask{{Question: "Blue or green?"}}, nil); ok {
 		t.Fatal("given to a session that was not woken for it:", as)
 	}
 	resume := `{"hook_event_name":"SessionStart","source":"SOURCE","session_id":"` + endedSession + `"}`
@@ -296,12 +335,13 @@ func TestAnAnswerWaitsForAPausedSession(t *testing.T) {
 	l.wrote(t) // the word that made the app run it again
 	time.Sleep(50 * time.Millisecond)
 	hookOn(t, strings.Replace(resume, "SOURCE", "resume", 1))
-	if s := l.wokenWith(t); !strings.Contains(s, "Blue or green?") || !strings.Contains(s, "written since settles it") {
-		t.Fatal(s)
+	wake := l.wokenWith(t)
+	if !strings.Contains(wake, "Blue or green?") || !strings.Contains(wake, "written since settles it") {
+		t.Fatal(wake)
 	}
 	l.says(t, person.Waking, "")
 	l.stop(t, "Going on.") // that short turn ends before the session read it
-	if out := hookOn(t, asking("Blue or green?", "Blue", "Green")); !strings.Contains(out, `"Blue or green?":"Green"`) {
+	if out := hookOn(t, asGiven(t, wake)); !strings.Contains(out, `"Blue or green?":"Green"`) {
 		t.Fatal(out)
 	}
 	l.stop(t, "Green it is.") // sooner than the listener looks
@@ -330,7 +370,7 @@ func TestForgedAnswersWakeNobody(t *testing.T) {
 		t.Fatal(s)
 	default:
 	}
-	if as, ok := takeEnded(endedSession, []person.Ask{{Question: "Blue or green?"}}, false); ok {
+	if as, ok := takeEnded(endedSession, []person.Ask{{Question: "Blue or green?"}}, nil); ok {
 		t.Fatal(as)
 	}
 }

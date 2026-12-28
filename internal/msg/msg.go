@@ -104,6 +104,8 @@ type Message struct {
 	PersonBy        string `json:"-"`
 	PersonOver      bool   `json:"-"`
 	PersonUnchecked bool   `json:"-"`
+	// PersonAt is when a valid fingerprint mark was made, which the signature covers. Local, like those above.
+	PersonAt time.Time `json:"-"`
 
 	// Inherited is, on a message in a session's inbox that was written to another session (the one it
 	// replaces), that session's identity: set by the client that read it (never a field of the wire

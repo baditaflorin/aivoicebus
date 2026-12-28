@@ -188,7 +188,7 @@ func ValidOnly(o string) bool {
 
 // Filter says which arriving messages end a wait. With Progress set, a claim (someone took the
 // task) does not end it: it is reported through Progress and marked read, and the wait goes on
-// for the answer itself.
+// for the answer itself. A note that the one machine asked already has it is the answer (finishes).
 //
 // With Person set, a message meant for the person (msg.PersonOnly) never ends the wait as a
 // message: it goes to Person, which says whether it is news to tell the person about (then the
@@ -202,8 +202,17 @@ type Filter struct {
 	Person       func(msg.Message) bool
 	// Stop, when set, picks claims and progress messages that end the wait like an answer instead
 	// of going to Progress (a wait for a conversation state stops on a state message).
-	Stop  func(msg.Message) bool
-	names []string // what names the waiting session, its machine and repository: set by Wait
+	Stop func(msg.Message) bool
+	// A notice (Notice) does not end a wait that names no thread and no sender: it stays unread. Notices
+	// lets it end one all the same; Passed, when set, is told of each one that did not, once.
+	Notices bool
+	Passed  func(msg.Message)
+	names   []string // what names the waiting session, its machine and repository: set by Wait
+}
+
+// passes reports whether m is let by: a notice, in a wait that asked for nothing in particular.
+func (f Filter) passes(m msg.Message) bool {
+	return !f.Notices && f.Thread == "" && f.From == "" && Notice(m)
 }
 
 // Match reports whether m is what the wait is for.
@@ -243,6 +252,7 @@ func Wait(ctx context.Context, c *client.Client, me string, f Filter, d, every t
 	peek = peek && person && !msg.IsHuman(me)
 	var gen uint64
 	hasGen := false
+	passed := map[string]bool{} // the notices let by, so that each is told once
 	for {
 		var ms []msg.Message
 		var err error
@@ -271,8 +281,16 @@ func Wait(ctx context.Context, c *client.Client, me string, f Filter, d, every t
 		}
 		var got []msg.Message
 		tell := false
+		ms = Open(c, me, ms) // neither a record of what machines should have nor a task already done here wakes anyone
 		for _, m := range ms {
 			if !f.Match(m) {
+				continue
+			}
+			if f.passes(m) {
+				if f.Passed != nil && !passed[m.ID] {
+					passed[m.ID] = true
+					f.Passed(m)
+				}
 				continue
 			}
 			if person && msg.PersonOnly(m) {
@@ -286,7 +304,7 @@ func Wait(ctx context.Context, c *client.Client, me string, f Filter, d, every t
 				_ = c.AckVia(m.ID, me, msg.ViaCLI, 0) // a task was taken: `status` says so, and nobody is woken for it
 				continue
 			}
-			if (m.Kind == msg.KindClaim || m.Kind == msg.KindProgress) && f.Progress != nil && (f.Stop == nil || !f.Stop(m)) {
+			if (m.Kind == msg.KindClaim || m.Kind == msg.KindProgress) && f.Progress != nil && (f.Stop == nil || !f.Stop(m)) && !finishes(c, m) {
 				f.Progress(m)
 				_ = c.AckVia(m.ID, me, msg.ViaCLI, 0)
 				continue

@@ -66,7 +66,7 @@ cd "$T" # a non-git directory: the labels in the transcript must not depend on w
 norm() {
   sed -E -e "s#$BIN#<BIN>#g" -e "s#$T#<TMP>#g" -e 's/127\.0\.0\.1:[0-9]+/127.0.0.1:<PORT>/g' \
     -e 's/[0-9a-f]{10}/<ID>/g' \
-    -e 's/^<ID>  ([^ ]+)  (now|[0-9]+[mhd] ago)  -> /<ID>  \1  <AGE>  -> /' \
+    -e 's/^(- )?<ID>  ([^ ]+)  (now|[0-9]+[mhd] ago)  -> /\1<ID>  \2  <AGE>  -> /' \
     -e 's/[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}/<TIME>/g' \
     -e 's/ at [0-9]{2}:[0-9]{2} UTC/ at <TIME> UTC/g' \
     -e 's/(^|[^0-9:<])[0-9]{2}:[0-9]{2}(:[0-9]{2})?([^0-9]|$)/\1<TIME>\3/g' \
@@ -137,6 +137,7 @@ as other/agent
 step send --to imac "to the whole host"
 as imac/claude
 step inbox
+step news --repo
 step ack "$ID"
 step who | sed -E 's/ +/ /g'
 
@@ -486,4 +487,32 @@ step hook --tool claude
 step claim "$OT" --settle 0s
 as imac/claude.of
 stepo status "$OT"
+echo "# a task for an install carries its own check: a machine that has it closes it, shown to no session; one list of what machines should have is compared by each, one line, nothing installed"
+as imac/claude.of
+out=$("$BIN" task des --install aivoicebus 0.1.0 2>&1); echo "\$ aivoicebus task des --install aivoicebus 0.1.0"; echo "$out" | norm
+DT=$(echo "$out" | awk '$1=="sent"{print $2}')
+step task des "upgrade gh to 2.50.0" --dry-run
+step desired set aivoicebus 999.0.0 --why "the next one"
+step desired set hook:claude-question
+step desired set 'file:~/no such'
+as des/claude.d1
+step queue
+step hook --tool claude
+as des/claude.d2
+step hook --tool claude # the same day: what is missing was said
+step inbox
+step desired
+as imac/claude.of
+step thread "$DT"
+echo "# asking a group what the bus knows: a held lease answers a question about its key and nothing is sent; a notice (an fyi to a group) does not end a wait"
+as hold/zed.h1
+"$BIN" inbox --ack >/dev/null 2>&1 # declares the session, and clears the earlier broadcasts
+step lease take deploy:smoke:api --note "shipping" --settle 0s
+as ask/claude.q9
+step send --to '*/zed' --kind question --about deploy:smoke:api "is anyone deploying?"
+step send --to '*/zed' --kind question --about migrate:smoke --dry-run "is anyone migrating?"
+step send --to '*/zed' --prio fyi "the new build host is ready"
+as hold/zed.h1
+step wait --for 1500ms --every 1s
+step wait --notices --for 5s
 kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true; PID="" # the node is stopped before the EXIT trap removes its data: one still flushing on SIGTERM made that rm fail ("Directory not empty") and the script exit 1

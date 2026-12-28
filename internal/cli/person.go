@@ -8,6 +8,7 @@ import (
 	"io"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/baditaflorin/aivoicebus/internal/client"
 	"github.com/baditaflorin/aivoicebus/internal/config"
@@ -28,7 +29,15 @@ const personUsage = `usage:
 
   aivoicebus person passkey trust NAME PUBLIC-KEY PAGE   believe answers and messages signed with a passkey on that web page
   aivoicebus person passkey list | untrust NAME
+  aivoicebus person passkey enrol-on HOST...   enrol this machine's passkey on other Macs over ssh, from here
   aivoicebus person questions [take [ID]]       the questions kept for that page; take: ask them in the app instead
+
+  Destructive questions (delete, spend, release, publish), answered away from the computer that asks. Off until you
+  turn it on, on that computer:
+  aivoicebus person passkey allow-destructive NAME     a touch per answer on the web page (its dialog shows no words)
+  aivoicebus person allow-destructive NAME [--host H]  or with another Mac's fingerprint key (its dialog shows them)
+  aivoicebus person [passkey] disallow-destructive NAME
+  aivoicebus person answer [ID]                 on that other Mac: read the waiting ones and sign one with your finger
 
   aivoicebus say --to TARGET "text"             send as yourself: you touch the sensor, readers see [FROM THE PERSON]
 
@@ -65,8 +74,17 @@ func personCmd(args []string, s Streams) error {
 		return personPasskey(args[1:], s)
 	case "questions":
 		return personQuestions(args[1:], s)
+	case "answer":
+		return personAnswer(args[1:], s)
+	case "allow-destructive":
+		return personAllowKey(args[1:], s)
+	case "disallow-destructive":
+		if len(args) != 2 {
+			return outbox.Usagef("usage: person disallow-destructive NAME")
+		}
+		return disallowDestroyer(person.TouchKey, args[1], s)
 	}
-	return outbox.Usagef("unknown person command %q (init, show, list, trust, untrust, test, passkey or questions): `aivoicebus person -h` lists them", args[0])
+	return outbox.Usagef("unknown person command %q (init, show, list, trust, untrust, test, passkey, questions, answer, allow-destructive or disallow-destructive): `aivoicebus person -h` lists them", args[0])
 }
 
 func defaultPersonName() string {
@@ -328,6 +346,42 @@ func personTest(args []string, s Streams) error {
 	return nil
 }
 
+// ruleShown refuses a rule the fingerprint dialog would not show whole (msg.ShownWhole), and says how
+// much of it is left for the words after the line that names the rule.
+func ruleShown(body string) (string, error) {
+	if msg.ShownWhole(body) {
+		return body, nil
+	}
+	head, _, _ := strings.Cut(body, "\n")
+	return "", outbox.Usagef("the fingerprint dialog shows %d characters of what you sign, which leaves %d for the words of this rule: say it shorter",
+		msg.DialogRunes, msg.DialogRunes-utf8.RuneCountInString(head)-1)
+}
+
+// ruleBody checks what say --rule was given and returns the signed text of the rule (msg.RuleBody).
+func ruleBody(name, text string, to, ttl *string, off, other bool) (string, error) {
+	scope := strings.ToLower(strings.TrimSpace(*to))
+	switch {
+	case !msg.ValidWantKey(name):
+		return "", outbox.Usagef("--rule NAME is letters, digits and . _ : @ - only, at most 64 characters")
+	case !msg.RuleScope(scope):
+		return "", outbox.Usagef("a standing rule goes to --to all or --to @repo=NAME, the sessions it applies to")
+	case other:
+		return "", outbox.Usagef("--rule does not combine with --re, --thread, --kind, --prio or --private: run it again without them")
+	case off:
+		if *ttl == "" {
+			*ttl = "30d"
+		}
+		return ruleShown(msg.RuleBody(name, text, time.Time{}, true))
+	case strings.TrimSpace(text) == "":
+		return "", outbox.Usagef(`say --rule NAME --to all --ttl 14d "the rule"`)
+	}
+	d, err := msg.ParseTTL(*ttl)
+	if err != nil {
+		return "", outbox.Usagef("a standing rule ends: give --ttl (e.g. 14d, at most 30d): %v", err)
+	}
+	return ruleShown(msg.RuleBody(name, text, time.Now().Add(d), false))
+}
+
 // sayCmd is `aivoicebus say`: a message from the person, with their fingerprint's mark on it.
 func sayCmd(args []string, s Streams) error {
 	fs := newFlagSet("say")
@@ -341,6 +395,8 @@ func sayCmd(args []string, s Streams) error {
 	force := fs.Bool("force", false, "send despite the guardrails")
 	private := fs.Bool("private", false, "seal the text to the recipient machine's key (one machine or session)")
 	dry := fs.Bool("dry-run", false, "check the message and say who it would reach, without asking for your finger or sending")
+	rule := fs.String("rule", "", "make it a standing rule of this name, shown to every new session it applies to: with --to all or --to @repo=NAME and --ttl (at most 30d); the same name and --to replaces it")
+	off := fs.Bool("off", false, "with --rule: end that rule")
 	if err := parseFlags(fs, args, s); err != nil {
 		return err
 	}
@@ -349,9 +405,17 @@ func sayCmd(args []string, s Streams) error {
 		return err
 	}
 	body := strings.Join(words, " ")
-	if body == "" || body == "-" {
+	if body == "-" || body == "" && !*off {
 		b, _ := io.ReadAll(s.In)
 		body = strings.TrimSpace(string(b))
+	}
+	switch {
+	case *off && *rule == "":
+		return outbox.Usagef("--off goes with --rule NAME")
+	case *rule != "":
+		if body, err = ruleBody(*rule, body, to, ttl, *off, *private || *re != "" || *thread != "" || *kind != "" || *prio != ""); err != nil {
+			return err
+		}
 	}
 	var (
 		sg   person.Signer
@@ -370,8 +434,9 @@ func sayCmd(args []string, s Streams) error {
 	if err := ownerTarget(c, to, kind, &body, *prio, false, s); err != nil {
 		return err
 	}
+	// A rule is for sessions that do not exist yet, so the checks for a target nobody reads are not for it.
 	plan, err := outbox.Prepare(c, outbox.Request{To: *to, Body: body, Re: *re, Thread: *thread, Prio: *prio, TTL: *ttl, Kind: *kind,
-		Queue: *queue, Force: *force, Authored: true, ReadWithin: outbox.ReadWithin}, s.Err)
+		Queue: *queue || *rule != "", Force: *force, Authored: *rule == "", ReadWithin: outbox.ReadWithin}, s.Err)
 	if err != nil {
 		return err
 	}
@@ -422,6 +487,13 @@ func sayCmd(args []string, s Streams) error {
 	}
 	config.Audit(identity.Me(), "say", "to "+m.To+" as "+name+", message "+out.ID)
 	fmt.Fprintln(s.Out, "sent", out.ID, "thread", out.Thread)
-	fmt.Fprintf(s.Err, "  signed with your fingerprint (%s, %s)\nundo: aivoicebus retract %s\n", name, person.Fingerprint(pub), out.ID)
+	undo := "undo: aivoicebus retract " + out.ID
+	switch {
+	case *off:
+		undo = "the rule is ended: it stands again only if you say it again"
+	case *rule != "":
+		undo = "end it: aivoicebus say --rule " + *rule + " --to " + *to + " --off (retract " + out.ID + " ends it too; neither brings an older rule back)"
+	}
+	fmt.Fprintf(s.Err, "  signed with your fingerprint (%s, %s)\n%s\n", name, person.Fingerprint(pub), undo)
 	return nil
 }

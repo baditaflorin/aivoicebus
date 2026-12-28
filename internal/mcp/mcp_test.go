@@ -1005,3 +1005,35 @@ func TestTheInstructionsTellAQuestionFromARequest(t *testing.T) {
 		}
 	}
 }
+
+// install writes the sentence and the done-when; an upgrade asked in words alone gets a hint.
+func TestTaskInstallAndItsHint(t *testing.T) {
+	s, st := start(t)
+	st.InboxFor("lap/codex.b2", false, nil)
+	text, isErr := s.call("aivoicebus_task", map[string]any{"to": "lap", "install": "gh 2.50.0"})
+	if isErr || strings.Contains(text, "hint:") || strings.Contains(text, "note:") {
+		t.Fatalf("task: %v %q", isErr, text)
+	}
+	ms := st.Thread(strings.Fields(text)[1])
+	if len(ms) != 1 || ms[0].Body != "Install or update gh to 2.50.0 or newer.\n[done-when: tool:gh>=2.50.0]\n[key: install:gh]" {
+		t.Errorf("body: %+v", ms)
+	}
+	// more to do than the install: a version check must not close it unread
+	text, isErr = s.call("aivoicebus_task", map[string]any{"to": "lap", "body": "then send me the log", "install": "gh 2.50.0"})
+	if isErr || !strings.Contains(text, "no done_when") {
+		t.Fatalf("task: %v %q", isErr, text)
+	}
+	ms = st.Thread(strings.Fields(text)[1])
+	if len(ms) != 1 || ms[0].Body != "Install or update gh to 2.50.0 or newer.\nthen send me the log" {
+		t.Errorf("body with words: %+v", ms)
+	}
+	if text, isErr := s.call("aivoicebus_task", map[string]any{"to": "lap"}); !isErr {
+		t.Errorf("nothing to do: %q", text)
+	}
+	if text, isErr := s.call("aivoicebus_task", map[string]any{"to": "lap", "body": "upgrade node to 22.1.0"}); isErr || !strings.Contains(text, "hint:") {
+		t.Errorf("no hint: %v %q", isErr, text)
+	}
+	if text, isErr := s.call("aivoicebus_task", map[string]any{"to": "lap", "body": "x", "install": "gh"}); !isErr {
+		t.Errorf("a version is needed: %q", text)
+	}
+}

@@ -157,6 +157,9 @@ func workerInstall(args []string, s Streams) error {
 	runCmds := fs.Bool("run", false, "also take [run] tasks: the named commands in run.d (see `worker --run`); with no --agent and no --exec, only those")
 	testLane := fs.Bool("test-lane", false, "opt the worker in to the test lane (see `worker --test-lane`): `aivoicebus selftest --worker` can then check it from another machine")
 	dry := fs.Bool("dry-run", false, "print the service file and change nothing")
+	readOnly := fs.Bool("read-only", false, readOnlyUsage)
+	var readDirs dirList
+	fs.Var(&readDirs, "read-dir", readDirUsage)
 	if err := parseFlags(fs, args, s); err != nil {
 		return err
 	}
@@ -170,6 +173,10 @@ func workerInstall(args []string, s Streams) error {
 		if _, err := worker.LoadRunSet(worker.RunDir()); err != nil {
 			return err
 		}
+	}
+	roDirs, err := readOnlyMode("worker install", *readOnly, readDirs, *agent, *execT, *write, *allowUnsigned, *sandbox)
+	if err != nil {
+		return err
 	}
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		return errors.New("worker install knows launchd (macOS) and systemd (Linux) only: run `aivoicebus worker` in a terminal instead")
@@ -211,6 +218,15 @@ func workerInstall(args []string, s Streams) error {
 	}
 	if err != nil {
 		return fmt.Errorf("%s is not on PATH: ask the user to install it, or run it again with its full path in --exec", cmd0)
+	}
+	if roDirs != nil {
+		if err := readOnlyAgent(found); err != nil {
+			return err
+		}
+		argv = append(argv, "--read-only")
+		for _, d := range roDirs {
+			argv = append(argv, "--read-dir", d)
+		}
 	}
 	if *runCmds {
 		argv = append(argv, "--run")
@@ -328,6 +344,33 @@ func svcStart(file string) error {
 	return nil
 }
 
+// lastExitConfig marks, in svcRunning's words, a launchd job that could not be started (EX_CONFIG).
+const lastExitConfig = "last exit 78"
+
+// launchdState reads `launchctl print`'s account of the service.
+func launchdState(out string) (bool, string) {
+	state, pid, exit := "", "", ""
+	for _, line := range strings.Split(out, "\n") {
+		t := strings.TrimSpace(line)
+		if v, ok := strings.CutPrefix(t, "state = "); ok && state == "" {
+			state = v
+		}
+		if v, ok := strings.CutPrefix(t, "pid = "); ok && pid == "" {
+			pid = v
+		}
+		if v, ok := strings.CutPrefix(t, "last exit code = "); ok && exit == "" {
+			exit, _, _ = strings.Cut(v, ":")
+		}
+	}
+	if state == "running" {
+		return true, "pid " + pid
+	}
+	if exit == "78" {
+		return false, "state " + state + ", " + lastExitConfig
+	}
+	return false, "state " + state
+}
+
 // svcRunning reports whether the service runs now, with launchd's or systemd's word for it.
 func svcRunning() (bool, string) {
 	if runtime.GOOS == "darwin" {
@@ -335,20 +378,7 @@ func svcRunning() (bool, string) {
 		if err != nil {
 			return false, "not loaded"
 		}
-		state, pid := "", ""
-		for _, line := range strings.Split(string(out), "\n") {
-			t := strings.TrimSpace(line)
-			if v, ok := strings.CutPrefix(t, "state = "); ok && state == "" {
-				state = v
-			}
-			if v, ok := strings.CutPrefix(t, "pid = "); ok && pid == "" {
-				pid = v
-			}
-		}
-		if state == "running" {
-			return true, "pid " + pid
-		}
-		return false, "state " + state
+		return launchdState(string(out))
 	}
 	out, _ := exec.Command("systemctl", "--user", "is-active", svcUnit).Output()
 	st := strings.TrimSpace(string(out))
@@ -395,6 +425,9 @@ func workerStatus(s Streams) error {
 			state = "running"
 		}
 		fmt.Fprintf(s.Out, "service:  %s (%s), %s\n", state, detail, file)
+		if !up && strings.Contains(detail, lastExitConfig) {
+			fmt.Fprintln(s.Out, "          launchd could not start it, which an update that replaced the binary can cause: the person runs `aivoicebus worker install` again, with the same flags, to reload it")
+		}
 	}
 	if allow, err := worker.LoadAllow(); err != nil {
 		fmt.Fprintf(s.Out, "allowed:  %v\n", err)

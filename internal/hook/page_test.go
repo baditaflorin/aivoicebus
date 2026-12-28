@@ -44,6 +44,24 @@ func TestAPageThatKeepsNoQuestionsIsNotAsked(t *testing.T) {
 	silent(t, l.c, "with no hold:")
 }
 
+func TestAQuestionKeptInTheAppIsShownWhereItWaits(t *testing.T) {
+	l := newQuestionLab(t)
+	pageSays(t, l.c, time.Now().Add(time.Hour).Unix(), false)
+	in := call(`[{"question":"Delete the old table?","header":"Table","options":[{"label":"Delete"},{"label":"Keep"}]}]`)
+	if out := hookOn(t, in); out != "" {
+		t.Fatal("the app must ask:", out)
+	}
+	m := l.next(t, person.WireAsk)
+	var q person.Question
+	if err := person.Unwire(m.Body, &q); err != nil {
+		t.Fatal(err)
+	}
+	if q.AppOnly != "delete" || q.Machine != "air" || q.Asked != `[{"question":"Delete the old table?","header":"Table"}]` {
+		t.Fatalf("%+v", q)
+	}
+	silent(t, l.c, "after the one notice:")
+}
+
 func TestAHoldIsAskedForOnce(t *testing.T) {
 	l := newQuestionLab(t)
 	b := l.key.HoldFor(t, -time.Minute, time.Hour, nil).SignIn
