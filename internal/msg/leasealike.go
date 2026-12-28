@@ -31,7 +31,7 @@ func leaseKeyWords(key string) []string {
 // (register-users, load:prod/db/register-users, register-users-2). The words in common must name
 // something: two of them that are not all generic, or a single long one that ends the longer key.
 func SameLeaseThing(a, b string) bool {
-	if a == b || IsLineKey(a) || IsLineKey(b) || strings.HasPrefix(a, OwnerPrefix) || strings.HasPrefix(b, OwnerPrefix) {
+	if a == b || IsLineKey(a) || IsLineKey(b) || IsRecordKey(a) || IsRecordKey(b) {
 		return false
 	}
 	short, long := leaseKeyWords(a), leaseKeyWords(b)

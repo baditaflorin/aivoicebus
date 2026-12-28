@@ -28,18 +28,18 @@ func IsStuck(body string) bool { return strings.HasPrefix(body, StuckPrefix) }
 // A stuck notice ends by naming the message its sender is stuck on and that message's thread, so
 // that a node can tell when the sender has moved on there. The words are those every release with
 // `stuck` has written, so notices already on the board are read too.
-var stuckWhere = regexp.MustCompile(` \(on [a-z]+(?: [a-z]+)* [0-9a-f]{10}, thread ([0-9a-f]{10})\)$`)
+var stuckWhere = regexp.MustCompile(` \(on [a-z]+(?: [a-z]+)* ([0-9a-f]{10}), thread ([0-9a-f]{10})\)$`)
 
 // StuckWhere is that ending: the message's kind in words, its id and its thread.
 func StuckWhere(kind, id, thread string) string {
 	return fmt.Sprintf(" (on %s %s, thread %s)", kind, id, thread)
 }
 
-// StuckThread is the thread the stuck notice body says its sender was stuck in; ok is false for a
-// body that is not a stuck message or names none.
-func StuckThread(body string) (thread string, ok bool) {
+// StuckOn is the message the stuck notice body says its sender was stuck on, and its thread; ok is false for
+// a body that is not a stuck message or names none.
+func StuckOn(body string) (id, thread string, ok bool) {
 	if m := stuckWhere.FindStringSubmatch(body); m != nil && IsStuck(body) {
-		return m[1], true
+		return m[1], m[2], true
 	}
-	return "", false
+	return "", "", false
 }

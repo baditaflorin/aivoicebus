@@ -3,6 +3,8 @@ package identity
 import (
 	"strings"
 	"testing"
+
+	"github.com/baditaflorin/aivoicebus/internal/msg"
 )
 
 // fakeGit makes the checkout containing every directory look like repo on branch
@@ -152,5 +154,16 @@ func TestAGPUIsAddedToTheCapsAndKeepsWhatWasDeclared(t *testing.T) {
 	}
 	if got := labelsFor(t, "")["caps"]; got != "" {
 		t.Errorf("an overridden identity says nothing about this machine's GPU: %q", got)
+	}
+}
+
+func TestOffersAllIsDeclaredSoABusySessionIsStillOfferedTasks(t *testing.T) {
+	t.Setenv("AIVOICEBUS_OFFERS", "all")
+	if l := Labels(t.TempDir()); l[msg.OffersLabel] != msg.OffersAll {
+		t.Errorf("AIVOICEBUS_OFFERS=all declares %q", l[msg.OffersLabel])
+	}
+	t.Setenv("AIVOICEBUS_OFFERS", "")
+	if l := Labels(t.TempDir()); l[msg.OffersLabel] != "" {
+		t.Errorf("with nothing set the session declares %q", l[msg.OffersLabel])
 	}
 }

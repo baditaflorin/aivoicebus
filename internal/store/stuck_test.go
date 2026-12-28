@@ -47,6 +47,11 @@ func (b *stuckBoard) send(m msg.Message) msg.Message {
 	return out
 }
 
+// replacementOf sends a task from the sender with a key or supersedes line.
+func (b *stuckBoard) replacementOf(body string, w msg.Wants) msg.Message {
+	return b.send(msg.Message{From: stuckSender, To: "air", Kind: msg.KindTask, Body: msg.AppendWants(body, w)})
+}
+
 // say is a message in the task's thread.
 func (b *stuckBoard) say(from, kind, body string) msg.Message {
 	return b.send(msg.Message{From: from, To: stuckSender, Re: b.task.ID, Thread: b.task.Thread, Kind: kind, Body: body})
@@ -100,7 +105,7 @@ func TestWhatDoesNotClearAStuckNotice(t *testing.T) {
 	for name, after := range map[string]func(b *stuckBoard){
 		"progress":      func(b *stuckBoard) { b.say(stuckAgent, msg.KindProgress, "still waiting for the key") },
 		"another stuck": func(b *stuckBoard) { b.say(stuckAgent, msg.KindProgress, msg.StuckPrefix+"now the disk is full") },
-		"a done state":  func(b *stuckBoard) { b.say(stuckAgent, msg.KindProgress, msg.StateBody(msg.StateDone, "")) },
+		"a ready state": func(b *stuckBoard) { b.say(stuckAgent, msg.KindProgress, msg.StateBody(msg.StateReady, "")) },
 		"a plain reply": func(b *stuckBoard) { b.say(stuckAgent, "", "I will try again in the morning") },
 		"an answer that says stuck": func(b *stuckBoard) {
 			b.say(stuckAgent, msg.KindAnswer, msg.StuckPrefix+"I cannot finish this")

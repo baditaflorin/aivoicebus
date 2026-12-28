@@ -127,7 +127,7 @@ var declineTool = tool{
 	description: "Not this session: pass on a task the nodes offer to this session alone (a task sent to a whole machine goes to one session at a time). " +
 		"The next session is offered it at once, the sender is told why, and the person is told when nobody else is left. " +
 		"With session true and no id it says so for every task: a session with a job of its own is offered none from then on. " +
-		"Use it when this session cannot take the task now (another job, the wrong repo); it is not the conversation state declined, which says the work will not be done at all.",
+		"Doing nothing passes it on too, after 10 minutes and at no cost: use this when the task cannot wait that long (another job, the wrong repo); it is not the conversation state declined, which says the work will not be done at all.",
 	schema: obj(nil, map[string]any{
 		"id":      str("the task's full 10-character id"),
 		"reason":  str("why not this session, shown to the sender (optional)"),

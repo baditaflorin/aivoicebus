@@ -167,6 +167,7 @@ type Store struct {
 	// shares say the rest), and the declines the log carries, by the task they decline.
 	offered  map[string][]offerRec
 	declined map[string][]declineRef
+	claimed  map[string][]int // the latest claims of each session, for who is busy (busy.go)
 
 	// sentTasks and hostTasks are the tasks by the session that sent each, and by the machine whose
 	// person it would be told about (lapse.go).
@@ -356,7 +357,7 @@ func Open(dir, node string, opts ...Option) (*Store, error) {
 		acks: map[string]map[string]bool{}, ackAt: map[string]map[string]msg.Receipt{}, changed: make(chan struct{}), retr: map[string]*claims{}, due: map[string]*dueList{}, countOnly: map[string]map[string]bool{}, forged: map[string]bool{}, noticeIDs: map[string]bool{}, arrived: map[string]time.Time{}, seen: map[string]seenInfo{}, held: map[string]map[uint64]heldRead{}, now: time.Now,
 		sends: map[string][]time.Time{}, refusedBy: map[string]int64{}, hostSends: map[string][]time.Time{}, pairSends: map[string][]time.Time{}, recent: map[[32]byte]recentSend{}, sendLimit: defaultSendLimit, machineLimit: machineLimit,
 		retracts: map[string][]time.Time{}, retractLimit: defaultRetractLimit, amendClaims: map[string][]amendClaim{}, amendsOf: map[string][]string{}, settles: map[string]map[string]time.Time{}, supers: map[string][]string{}, keyed: map[string][]string{}, keyOf: map[string]string{}, purgedRefs: map[testRef]bool{},
-		offered: map[string][]offerRec{}, declined: map[string][]declineRef{}, sentTasks: map[string][]int{}, hostTasks: map[string][]int{}, sentAsks: map[string][]int{}}
+		offered: map[string][]offerRec{}, declined: map[string][]declineRef{}, claimed: map[string][]int{}, sentTasks: map[string][]int{}, hostTasks: map[string][]int{}, sentAsks: map[string][]int{}}
 	for _, o := range opts {
 		o(s)
 	}
@@ -728,6 +729,7 @@ func (s *Store) addMsgLocked(m msg.Message) {
 		s.declined[m.Re] = append(s.declined[m.Re], declineRef{id: m.ID, from: m.From, at: m.At, note: msg.DeclineNote(m)})
 	}
 	s.indexLapseLocked(i, m)
+	s.indexClaimLocked(i, m)
 	s.indexAskLocked(i, m)
 	if m.At.After(s.lastSent[m.From]) {
 		s.lastSent[m.From] = m.At
