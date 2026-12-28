@@ -84,6 +84,7 @@ Usage of send:
     	after sending, wait until the conversation gets to this state or past it (offered|taken|ready|doing|done|stuck|declined), e.g. --wait-state ready 10m; it also ends when the other side writes, or it becomes stuck or final (exit 1)
   -why string
     	with --to all: why every session needs this; without it a message to all is refused, with the narrower targets there are now (an fyi, only counted at session start, needs none)
+send takes: --budget-chars --deadline --detach --done-when --dry-run --escalate --escalate-wait --file --force --json --keep --key --kind --max-turns --meta --need-by --open-link --or-successor --prio --private --queue --quiet-after --re --read-within --reply-by --supersedes --tail --test --thread --to --trust-role --ttl --until --via --wait --wait-reply --wait-state --why  (`aivoicebus send -h` says what each flag does)
 [exit 2]
 $ aivoicebus send -h
 Usage of send:
