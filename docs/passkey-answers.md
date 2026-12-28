@@ -51,6 +51,10 @@ ordinary answer to its question, so this is not enforced by the signature. Two t
 
 The agent's own permission prompts are untouched: no answer from here approves one.
 
+A question may also carry a part that nobody is shown and nobody signs, such as an option's preview or a field the tool gets later. Only
+`question`, `header`, `multiSelect`, `options` with `label` and `description`, and the call's `metadata` are known. With anything else the
+question is kept as below, with that part's name for the word.
+
 ## Where a kept question waits
 
 The page says where to answer it, instead of offering an answer of its own:
@@ -128,11 +132,14 @@ somebody is there to see it. Nobody waits for it, so the page keeps it apart fro
 never the answer:
 
 1. The machine checks the signed answer exactly as above, for this session and these words, and keeps it.
-2. The session's `Stop` hook wakes it with a text that says it is a hook, approves nothing and carries no answer, and asks it to put the same
-   question again with `AskUserQuestion`. That tool's hook then gives the kept answer as the tool's result, once.
+2. The session's `Stop` hook wakes it with a text that says it is a hook, approves nothing and carries no answer, and gives it the input to call
+   `AskUserQuestion` with. That tool's hook then gives the kept answer as the tool's result, once.
 
-The question must come back in the same words and still offer every choice the person had. If not, or if it now sounds like something the page
-may not decide, the kept answer is thrown away, the page says so, and the question is a new one. A woken session has 5 minutes to ask.
+That input is what the person saw: the question in the same words and the choices they had, each choice's description repeating its label. Where
+there were fewer than two choices, two fixed ones make up the number the tool wants (`Let me type my answer`, `Not now`), under the header
+`Question`. A description, header, choice or field of the session's own was read by nobody, so with one, or with other words, or if the question
+now sounds like something the page may not decide, the kept answer is thrown away, the page says so, and the question is a new one, shown whole
+to whoever answers it. A woken session has 5 minutes to ask.
 
 What the page is told: `kept` (checked, the session is paused), `waking`, then `delivered` only once the question tool has the answer, or
 `refused` with the reason. `closed` means the session went on by itself.
