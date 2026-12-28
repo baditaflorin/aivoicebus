@@ -58,7 +58,9 @@ The page says where to answer it, instead of offering an answer of its own:
 - **A question an agent waits with** (`AskUserQuestion`): while questions are kept for the page, the hook tells it once that one waits on
   this machine, with the word that keeps it (`app_only` in `person.Question`). The question and its header go, the choices do not.
   Nothing listens for an answer, and the relay refuses one. A relay that does not know the field refuses the whole notice. The page drops it
-  when the session brings another question or is seen at work again. With no hold, nothing is sent: these words stay on the machine.
+  once the app's question is answered, refused or broken off: the machine's listener reads that in the session's transcript, and the
+  `Stop` and `SessionStart` hooks close what is left (on Windows, which has no listener, only they do). It takes no hook beyond the three below. It is also dropped when the session brings
+  another question. With no hold, nothing is sent: these words stay on the machine.
 - **A question a turn ended with**: the page has its text already from the activity log, and asks the relay which of those it may not decide
   (`POST /check`, the same list).
 

@@ -182,10 +182,11 @@ func auditKept(session, word string) {
 }
 
 // sayWhereItWaits tells the page, only while it keeps the person's questions, that one waits in the app on this machine.
-// The questions go without their choices: nothing there answers them.
-func sayWhereItWaits(c *client.Client, page, session, agent, title string, asks []person.Ask, word string) {
+// The questions go without their choices: nothing there answers them. It returns what the page was told, and whether
+// it was.
+func sayWhereItWaits(c *client.Client, page, session, agent, title string, asks []person.Ask, word string) (person.Question, bool) {
 	if said, ok := readPage(c, page); !ok || said.hold.IsZero() {
-		return
+		return person.Question{}, false
 	}
 	bare := make([]person.Ask, len(asks))
 	for i, a := range asks {
@@ -193,10 +194,11 @@ func sayWhereItWaits(c *client.Client, page, session, agent, title string, asks 
 	}
 	q, err := NewQuestion(session, agent, title, bare)
 	if err != nil || len(q.Asked) > msg.MaxBody/2 {
-		return
+		return person.Question{}, false
 	}
 	q.AppOnly = word
 	soon(func() { _ = newMailbox(c, page, q.Machine, q.ID).tell("", person.WireAsk, q) })
+	return q, true
 }
 
 // hold is until when m asks this machine to keep its questions, and the page it was signed on. The sign-in is kept,
@@ -531,9 +533,11 @@ func RunQuestion(ctx context.Context, args []string, stdin io.Reader, out io.Wri
 		Event string          `json:"hook_event_name"`
 		Tool  string          `json:"tool_name"`
 		Input json.RawMessage `json:"tool_input"`
+		Call  string          `json:"tool_use_id"`
 	}
 	b, err := io.ReadAll(io.LimitReader(stdin, 4<<20))
 	if err == nil && json.Unmarshal(b, &in) == nil && (in.Event == "Stop" || in.Event == "SessionStart") {
+		closeShown(in.SessionID)
 		RunEnded(args, b)
 		return
 	}
@@ -593,7 +597,9 @@ func RunQuestion(ctx context.Context, args []string, stdin io.Reader, out io.Wri
 		if word != "" {
 			auditKept(in.SessionID, word)
 			if len(ways) == 0 {
-				sayWhereItWaits(c, page, in.SessionID, toolArg(args), sessionTitle(in.hookInput, identity.Me(), 1<<20), asks, word)
+				if q, ok := sayWhereItWaits(c, page, in.SessionID, toolArg(args), sessionTitle(in.hookInput, identity.Me(), 1<<20), asks, word); ok {
+					watchShown(q, in.hookInput, in.Call)
+				}
 				return
 			}
 		}

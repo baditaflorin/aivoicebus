@@ -24,6 +24,12 @@ func TestTheWordThatKeepsAQuestionIsNamed(t *testing.T) {
 		"Raise the budget?":                            "budget",
 		"Apply the sshd drop-in?":                      "drop",
 		"Keep the dropdown_table?":                     "dropdown",
+		// words of design and maps that also name who may do what
+		"Turn on Accessibility for Terminal in System Settings?": "accessibility",
+		"Pornesc Accesibilitatea pentru Terminal?":               "accesibilitatea",
+		"Give the bot a higher administrative level?":            "administrative",
+		"Open the administrative area to everyone?":              "administrative",
+		"Add the bot to the administrative unit?":                "administrative",
 	} {
 		if got := person.KeptBy(text); got != want {
 			t.Errorf("%q: kept by %q, want %q", text, got, want)
@@ -39,13 +45,15 @@ func TestWordsOfDesignKeepNothing(t *testing.T) {
 		"Use it as a drop-in replacement?",
 		"Plot the drop-off rate?",
 		"Send the payload as JSON or as a form?",
-		"Fix accessibility first?",
-		"Îmbunătățim accesibilitatea?",
+		"Run the accessibility audit first?",
+		"Are the accessibility labels right?",
+		"Use administrative level 8 boundaries?",
+		"Shade the administrative areas layer?",
 		"Which design tokens for the header?",
 		"Use a tokenizer for this?",
 		"Raise the bundle budget baseline, or split the chunk?",
 		"Within the error budget: go on?",
-		"Map administrative units or postcodes?",
+		"Map administrative divisions or postcodes?",
 		"Email the secretariat?",
 	} {
 		if w := person.KeptBy(text); w != "" {
