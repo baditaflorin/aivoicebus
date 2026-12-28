@@ -9,7 +9,7 @@ $ aivoicebus send --bogus
 flag provided but not defined: -bogus
 Usage of send:
   -about string
-    	what a question to a group is about: a lease key or owner subject (deploy:prod, service:gateway, deploy:*). When a lease held by one of them, or an owner record, already answers it, nothing is sent and you are told who
+    	what a question to a group is about: a lease key or glob (deploy:prod, deploy:*), or owner:SUBJECT to ask who owns it. When a lease held by one of them already answers it, or for owner:SUBJECT an owner record, nothing is sent and you are told who
   -budget-chars int
     	start a conversation that holds at most this many characters of messages in all: the nodes refuse a message that would pass it, an [end] always goes; bounds what it costs
   -deadline duration
@@ -90,7 +90,7 @@ Usage of send:
 $ aivoicebus send -h
 Usage of send:
   -about string
-    	what a question to a group is about: a lease key or owner subject (deploy:prod, service:gateway, deploy:*). When a lease held by one of them, or an owner record, already answers it, nothing is sent and you are told who
+    	what a question to a group is about: a lease key or glob (deploy:prod, deploy:*), or owner:SUBJECT to ask who owns it. When a lease held by one of them already answers it, or for owner:SUBJECT an owner record, nothing is sent and you are told who
   -budget-chars int
     	start a conversation that holds at most this many characters of messages in all: the nodes refuse a message that would pass it, an [end] always goes; bounds what it costs
   -deadline duration

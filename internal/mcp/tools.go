@@ -145,7 +145,7 @@ var sendTool = tool{
 		"kind":         map[string]any{"type": "string", "enum": msg.KindNames(), "description": "question: stops being delivered to other sessions once someone answers; answer needs re"},
 		"key":          str("optional: a later message with the same key to the same target from this machine replaces this one"),
 		"why":          str("with to all: why every session needs it"),
-		"about":        str("with kind question to a group: what it asks about, a lease key or owner subject (deploy:prod, service:gateway, deploy:*). When a lease held by one of them, or an owner record, already answers it, nothing is sent and you are told who"),
+		"about":        str("with kind question to a group: what it asks about, a lease key or glob (deploy:prod, deploy:*), or owner:SUBJECT to ask who owns it. When a lease held by one of them already answers it, or for owner:SUBJECT an owner record, nothing is sent and you are told who"),
 		"supersedes":   str("optional: id of an earlier message of yours that this one replaces"),
 		"done_when":    str("optional: a condition the receiving machine checks itself; when true the message settles there: release>=X.Y.Z, has:FACT, file:~/PATH or service:LABEL"),
 		"queue":        flag("send anyway when none of the sessions a selector matches was seen in the last 30m, or the one session named was not (it waits for that session); a session named without its machine (claude.f324) is then kept for the one session of that name"),

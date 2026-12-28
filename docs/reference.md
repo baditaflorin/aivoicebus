@@ -208,12 +208,15 @@ not used and why, and where a message would go now.
 
 **Asking a group what the bus already knows.** "Is anyone deploying?", "is staging held?" and "who owns the
 gateway?" wake every session asked, though a lease or an owner record often says it. `send --kind question
---about SUBJECT` (MCP: `about`) looks first. SUBJECT is one lease key, an owner subject, or a glob of lease keys
-(`deploy:*`); you name it, nothing is guessed from the text.
+--about SUBJECT` (MCP: `about`) looks first. SUBJECT is one lease key, a glob of lease keys (`deploy:*`), or
+`owner:SUBJECT` to ask who owns one; you name it, nothing is guessed from the text.
 
 - A held lease on it answers when its holder is one of the sessions the target reaches and was seen in the last
-  30 minutes (or is listening). An owner record answers when a message to `owner:SUBJECT` would reach a live
-  session, narrower than the target.
+  30 minutes (or is listening). A lease that only holds a record (an owner, an SSH public key) is not somebody
+  being on it, and a glob does not match one.
+- An owner record says who owns a thing, not what is happening to it, so it answers only `--about owner:SUBJECT`,
+  when a message to `owner:SUBJECT` would reach a live session, narrower than the target. Asked about `SUBJECT`
+  alone, the question is sent and the owner is named beside it.
 - Then nothing is sent and `send` exits 1, naming the holder or the owner, the command that asks only them, and
   how to ask everyone anyway: run it again without `--about`.
 - Anything less certain is said on stderr and the question goes: a holder outside the target or not seen lately,

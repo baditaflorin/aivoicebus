@@ -3,6 +3,9 @@ package cli
 import (
 	"strings"
 	"testing"
+
+	"github.com/baditaflorin/aivoicebus/internal/client"
+	"github.com/baditaflorin/aivoicebus/internal/msg"
 )
 
 // readingAs makes a session live on the roster with its labels, as reading its inbox does.
@@ -92,12 +95,13 @@ func TestAboutDeliversWhatItIsNotSureOf(t *testing.T) {
 	}
 }
 
-// A question to a group about a subject somebody owns is not broadcast: the sender is pointed at owner:SUBJECT.
-// With no session there that can be asked it goes to the group, and a target that is the owner already is left alone.
-func TestAQuestionAboutAnOwnedSubjectIsPointedAtTheOwner(t *testing.T) {
+// Asking who owns a subject (--about owner:SUBJECT) is answered by its record: the question is not broadcast, the
+// sender is pointed at owner:SUBJECT. With no session there that can be asked it goes to the group, and a target
+// that is the owner already is left alone.
+func TestAQuestionAboutWhoOwnsASubjectIsPointedAtTheOwner(t *testing.T) {
 	ownerMesh(t)
 	session(t, "boss/claude.a", "")
-	code, out, e := run(t, "", "send", "--to", "*/claude", "--kind", "question", "--about", ownerSubject, "who tunes the pool?")
+	code, out, e := run(t, "", "send", "--to", "*/claude", "--kind", "question", "--about", "owner:"+ownerSubject, "who tunes the pool?")
 	if code != exitFailure || out != "" {
 		t.Fatalf("send: %d %q %q", code, out, e)
 	}
@@ -110,7 +114,7 @@ func TestAQuestionAboutAnOwnedSubjectIsPointedAtTheOwner(t *testing.T) {
 		t.Fatal("broadcast although the subject has an owner")
 	}
 	session(t, "boss/claude.a", "")
-	if code, out, e = run(t, "", "send", "--to", "owner:"+ownerSubject, "--kind", "question", "--about", ownerSubject, "to the owner"); code != 0 || !strings.HasPrefix(out, "sent ") {
+	if code, out, e = run(t, "", "send", "--to", "owner:"+ownerSubject, "--kind", "question", "--about", "owner:"+ownerSubject, "to the owner"); code != 0 || !strings.HasPrefix(out, "sent ") {
 		t.Errorf("an owner target is sent: %d %q %q", code, out, e)
 	}
 
@@ -120,9 +124,65 @@ func TestAQuestionAboutAnOwnedSubjectIsPointedAtTheOwner(t *testing.T) {
 		t.Fatalf("owner set: %d %q", code, e)
 	}
 	session(t, "boss/claude.a", "")
-	code, out, e = run(t, "", "send", "--to", "*/claude", "--kind", "question", "--about", "service:gateway", "which pool?")
+	code, out, e = run(t, "", "send", "--to", "*/claude", "--kind", "question", "--about", "owner:service:gateway", "which pool?")
 	if code != 0 || !strings.HasPrefix(out, "sent ") || !strings.Contains(e, "no session there can be asked now") {
 		t.Errorf("nobody to ask: %d %q %q", code, out, e)
+	}
+}
+
+// An owner record says who answers for a subject, not what is happening to it: a question about the subject itself
+// goes to the group, with the owner named beside it.
+func TestAnOwnerRecordAloneDoesNotAnswerAQuestionAboutItsSubject(t *testing.T) {
+	ownerMesh(t)
+	session(t, "boss/claude.a", "")
+	code, out, e := run(t, "", "send", "--to", "*/claude", "--kind", "question", "--about", ownerSubject, "is anyone resizing it?")
+	if code != 0 || !strings.HasPrefix(out, "sent ") {
+		t.Fatalf("send: %d %q %q", code, out, e)
+	}
+	for _, want := range []string{"owner:" + ownerSubject + " -> imac", "about owner:" + ownerSubject} {
+		if !strings.Contains(e, want) {
+			t.Errorf("the note beside the send lacks %q:\n%s", want, e)
+		}
+	}
+	if !hasMail(t, "imac/claude.b5c9", "tool=claude", "is anyone resizing it?") {
+		t.Error("the question was not delivered")
+	}
+
+	// a held lease still answers, and the note about the owner does not claim the question went out
+	session(t, "imac/claude.pve1", "role=pve,tool=claude")
+	if code, _, e := run(t, "", "lease", "take", ownerSubject, "--settle", "0s"); code != 0 {
+		t.Fatalf("lease take: %d %q", code, e)
+	}
+	session(t, "boss/claude.a", "")
+	code, out, e = run(t, "", "send", "--to", "*/claude", "--kind", "question", "--about", ownerSubject, "anyone?")
+	if code != exitFailure || out != "" || !strings.Contains(e, "is held by imac/claude.pve1") || !strings.Contains(e, "owner:"+ownerSubject+" -> imac") {
+		t.Fatalf("held: %d %q %q", code, out, e)
+	}
+	if strings.Contains(e, "it is sent") {
+		t.Errorf("nothing was sent, yet a note says it was:\n%s", e)
+	}
+}
+
+// A public SSH key record is a lease nobody is working under: a wildcard does not make it an answer.
+func TestAWildcardAboutDoesNotTakeAnSSHKeyRecordForWork(t *testing.T) {
+	mesh(t)
+	t.Chdir(t.TempDir())
+	const holder = "air/claude.k2"
+	readingAs(t, holder, "repo=shop,tool=claude")
+	c, err := client.FromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := msg.NewID()
+	if _, err := c.Send(msg.Message{ID: id, From: holder, To: holder, Thread: id, Kind: msg.KindLease, Body: msg.LeaseBody("sshpub:host:box", "{}"), TTL: 3600}); err != nil {
+		t.Fatal(err)
+	}
+	session(t, "boss/claude.a", "")
+	for _, about := range []string{"s*", "*", "sshpub:*", "sshpub:host:box"} {
+		code, out, e := run(t, "", "send", "--to", "@repo=shop", "--kind", "question", "--about", about, "is anyone on "+about)
+		if code != 0 || !strings.HasPrefix(out, "sent ") {
+			t.Errorf("--about %s: %d %q %q", about, code, out, e)
+		}
 	}
 }
 

@@ -15,17 +15,18 @@ import (
 )
 
 // What a question to a group asks about (send --about, aivoicebus_send about), answered from what the bus already
-// records, so that no session is woken to say it: a live lease on the key (who is on it) and the owner record of
-// the subject (who answers for it). The subject is the sender's own word; nothing is guessed from the text. Only
-// what is certain holds a question back: a holder the target reaches who is there now, or an owner a message
-// would reach. Anything less is said beside the send, and the question goes.
+// records, so that no session is woken to say it: a live lease on the key (who is on it) and, for a question
+// about who owns it (owner:SUBJECT), the owner record (who answers for it). The subject is the sender's own word;
+// nothing is guessed from the text. Only what is certain holds a question back: a holder the target reaches who
+// is there now, or the owner asked for, whom a message would reach. Anything less is said beside the send, and
+// the question goes.
 
 const (
 	maxAnswers   = 5   // holders named; the rest are counted
 	maxAboutNote = 120 // runes of a lease's note
 )
 
-// aboutSubject is a lease key or a glob of them (msg.ValidLeaseKey plus * and ?).
+// aboutSubject (after owner:, when written) is a lease key or a glob of them (msg.ValidLeaseKey plus * and ?).
 var aboutSubject = regexp.MustCompile(`^[A-Za-z0-9._:/@+*?-]{1,120}$`)
 
 // Recorded is what About found.
@@ -41,12 +42,13 @@ type Recorded struct {
 // the message goes.
 func About(c *client.Client, me, subject, to, kind, prio string, now time.Time) (Recorded, error) {
 	subject = strings.TrimSpace(subject)
-	if len(subject) >= len(msg.OwnerPrefix) && strings.EqualFold(subject[:len(msg.OwnerPrefix)], msg.OwnerPrefix) {
+	_, whoOwns := msg.OwnerSubjectOf(subject) // the sender asks who owns it, not what is going on with it
+	if whoOwns {
 		subject = subject[len(msg.OwnerPrefix):]
 	}
 	r := Recorded{Subject: subject}
 	if !aboutSubject.MatchString(subject) {
-		return r, outbox.Usagef("about takes one lease key or owner subject (deploy:prod, service:gateway) or a glob of lease keys (deploy:*): run it again with one")
+		return r, outbox.Usagef("about takes one lease key (deploy:prod), a glob of lease keys (deploy:*) or owner:SUBJECT (owner:service:gateway): run it again with one")
 	}
 	to, err := outbox.ExpandTarget(to)
 	if err != nil || !askedGroup(to) { // a target that does not expand is refused by the send itself
@@ -57,7 +59,7 @@ func About(c *client.Client, me, subject, to, kind, prio string, now time.Time) 
 		return r, nil
 	}
 	read := r.leases(c, me, to, now)
-	r.owner(c, me, to, prio, now)
+	r.owner(c, me, to, prio, whoOwns, now)
 	if read && len(r.Answers) == 0 && len(r.Notes) == 0 {
 		r.Notes = append(r.Notes, fmt.Sprintf("no held lease or owner record answers for %s, so it is sent", subject))
 	}
@@ -85,7 +87,7 @@ func (r *Recorded) leases(c *client.Client, me, to string, now time.Time) bool {
 	}
 	var held []msg.Lease
 	for _, h := range msg.Holders(live) {
-		if h.By != me && !msg.IsOwnerKey(h.Key) && msg.MatchKey(r.Subject, h.Key) {
+		if h.By != me && !msg.IsRecordKey(h.Key) && msg.MatchKey(r.Subject, h.Key) {
 			held = append(held, h)
 		}
 	}
@@ -149,21 +151,30 @@ func notAsked(roster []msg.RosterEntry, by, to string, now time.Time) string {
 	return "its holder is not on the roster"
 }
 
-// owner adds the recorded owner of the subject, when a message to owner:SUBJECT would reach a narrower target
-// than to. A glob or a key an owner record cannot have has no owner.
-func (r *Recorded) owner(c *client.Client, me, to, prio string, now time.Time) {
+// owner looks up who owns the subject, when a message to owner:SUBJECT would reach a narrower target than to.
+// A record says who answers for a thing, not what is happening to it, so it holds the question back only when the
+// sender asked who owns it (whoOwns); otherwise the owner is named beside the send. A glob or a key an owner
+// record cannot have has no owner. It comes after the leases, so that a note does not say "sent" of a question
+// a lease holds back.
+func (r *Recorded) owner(c *client.Client, me, to, prio string, whoOwns bool, now time.Time) {
 	subject := strings.ToLower(r.Subject)
 	if msg.ValidOwnerLookup(subject) != nil {
 		return
+	}
+	sent := ", so it is sent"
+	if len(r.Answers) > 0 {
+		sent = ""
 	}
 	route, err := RouteOwner(c, subject, me, OwnerRouteOpts{Urgent: strings.EqualFold(prio, msg.PrioUrgent)})
 	switch {
 	case errors.Is(err, msg.ErrNoOwner):
 	case err != nil:
-		r.Notes = append(r.Notes, fmt.Sprintf("the owner record did not hold it back (%v), so it is sent", err))
+		r.Notes = append(r.Notes, fmt.Sprintf("the owner record did not hold it back (%v)%s", err, sent))
 	case route.Person:
-		r.Notes = append(r.Notes, fmt.Sprintf("an owner of %s is recorded on %s, but no session there can be asked now, so it is sent (`aivoicebus owner get %s`)", subject, view.Name(route.Machine, msg.MaxIdentity), subject))
+		r.Notes = append(r.Notes, fmt.Sprintf("an owner of %s is recorded on %s, but no session there can be asked now%s (`aivoicebus owner get %s`)", subject, view.Name(route.Machine, msg.MaxIdentity), sent, subject))
 	case route.To == to: // the group asked is the owner already
+	case !whoOwns:
+		r.Notes = append(r.Notes, fmt.Sprintf("%s. That says who owns it, not what is going on with it%s: to ask only the owner, send to owner:%s (about owner:%s holds back a question of who that is)", route.Res.Line(now), sent, subject, subject))
 	default:
 		r.Answers = append(r.Answers, route.Res.Line(now))
 		r.Ask = append(r.Ask, msg.OwnerPrefix+subject)

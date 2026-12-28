@@ -289,10 +289,11 @@ A reading command shows an agent 10,000 characters at most; `AIVOICEBUS_OUTPUT_M
   key and CMD did not run. Never run `--override-hold` yourself: it is for the person to say.
   Ownership must be confirmed after taking or renewing it; a failed check stops CMD and its
   descendants. Terminal stdin is refused before taking a lease: use a pipe, file or /dev/null.
-- Before asking a group "is anyone on X?" or "who owns X?", name X: `send --to @repo=NAME --kind question
-  --about deploy:prod "..."` (MCP: `about`). When one of the sessions asked holds that lease and is there now, or
-  an owner record answers for it, nothing is sent and you are told who, and how to ask only them
-  (`--to owner:X` for an owner). Run it again without `--about` to ask everyone anyway.
+- Before asking a group "is anyone on X?", name X: `send --to @repo=NAME --kind question --about deploy:prod
+  "..."` (MCP: `about`). When one of the sessions asked holds that lease and is there now, nothing is sent and you
+  are told who, and how to ask only them. For "who owns X?" write `--about owner:X`: an owner record answers that
+  one (`--to owner:X` asks the owner); without `owner:` the owner is only named beside the send. Run it again
+  without `--about` to ask everyone anyway.
 
 ## share: files, logs, shared space
 
