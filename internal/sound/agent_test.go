@@ -446,3 +446,121 @@ func TestParseMoment(t *testing.T) {
 		t.Error("stop is a tool's name for it, not a moment")
 	}
 }
+
+// ---- the keyboard light is an output of the same taps ----
+
+// With the trackpad off and the keyboard light on, an agent that needs the person still reaches them: `tap` and the
+// hooks asked only whether the trackpad was on, so a Mac with just the light did nothing at all.
+func TestTapReachesTheKeyboardLightWhenOnlyTheLightIsOn(t *testing.T) {
+	f, clock := lightSetup(t)
+	if r := Tap(Approval, Options{}); r.Tapped || len(f.started) != 0 || !strings.Contains(r.Why, "keyboard light") || !strings.Contains(r.Why, "aivoicebus light on") {
+		t.Fatalf("both off: no tap, and the reason names the light too: %+v %v", r, f.started)
+	}
+	lightOn(t)
+	*clock = clock.Add(time.Minute)
+	r := Tap(Approval, Options{})
+	if !r.Tapped || r.Err != nil {
+		t.Fatalf("the light alone is an output: %+v", r)
+	}
+	if got := flashes(f); len(f.started) != 1 || len(got) != 1 || got[0] != lightArgs("breathe") {
+		t.Fatalf("one flash of the event's own pattern, no trackpad: %v", f.started)
+	}
+
+	// what needs nobody has no flash by default: the person is told why, and the tap of it is the trackpad's alone
+	f.started = nil
+	*clock = clock.Add(time.Minute)
+	r = Tap(Done, Options{})
+	if r.Tapped || len(f.started) != 0 || !strings.Contains(r.Why, "sounds are off") || !strings.Contains(r.Why, "no pattern for done") || !strings.Contains(r.Why, "aivoicebus light set done") {
+		t.Fatalf("done does not flash unless asked: %+v %v", r, f.started)
+	}
+	if err := LightUpdate(func(s *LightSettings) error { s.Patterns = map[Event]string{Done: "blink"}; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	*clock = clock.Add(time.Minute)
+	if r = Tap(Done, Options{}); !r.Tapped || len(flashes(f)) != 1 || flashes(f)[0] != lightArgs("blink") {
+		t.Fatalf("done flashes once the person gives it a pattern: %+v %v", r, f.started)
+	}
+
+	// the light's own gap (several seconds, kept across processes) is longer than the tap's two: said, not guessed
+	f.started = nil
+	*clock = clock.Add(3 * time.Second) // past the 2 s of Tap, inside the 5 s of the light
+	r = Tap(Done, Options{})
+	if r.Tapped || len(f.started) != 0 || !strings.Contains(r.Why, "flashed for done less than 5s ago") {
+		t.Fatalf("a flash 3 s after the last one is the same flash: %+v %v", r, f.started)
+	}
+}
+
+// With both on, one tap is the flash and the tap, as every other event is.
+func TestTapMakesBothOutputsWhenBothAreOn(t *testing.T) {
+	f, _ := lightSetup(t)
+	haveAfplay = func() bool { return false }
+	if err := Update(func(s *Settings) error { s.On, s.Output = true, OutputTrackpad; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	lightOn(t)
+	if r := Tap(Approval, Options{}); !r.Tapped || len(f.started) != 2 || len(flashes(f)) != 1 || !strings.HasSuffix(f.started[1], patternOf(t, Approval)) {
+		t.Fatalf("the flash, then the tap: %+v %v", r, f.started)
+	}
+}
+
+// Quiet hours and a Focus hold the light back as they do the trackpad, and the reason is theirs, not the light's.
+func TestTapKeepsTheLightDarkInQuietHoursAndSaysSo(t *testing.T) {
+	f, clock := lightSetup(t)
+	lightOn(t)
+	if err := config.SaveQuiet(config.Quiet{Until: clock.Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if r := Tap(Approval, Options{}); r.Tapped || len(f.started) != 0 || !strings.Contains(r.Why, "quiet hours") {
+		t.Fatalf("quiet hours: %+v %v", r, f.started)
+	}
+	*clock = clock.Add(time.Minute)
+	if r := Tap(Approval, Options{Urgent: true}); !r.Tapped || len(flashes(f)) != 1 {
+		t.Fatalf("urgent gets through: %+v %v", r, f.started)
+	}
+}
+
+// A light that cannot flash (not a Mac, no helper) is a reason, never an error of the caller's.
+func TestTapSaysWhyTheLightCannotFlash(t *testing.T) {
+	f, _ := lightSetup(t)
+	lightOn(t)
+	goos = "linux"
+	r := Tap(Approval, Options{})
+	if r.Tapped || r.Err != nil || len(f.started) != 0 || !strings.Contains(r.Why, "macOS only") {
+		t.Fatalf("not a Mac: %+v %v", r, f.started)
+	}
+}
+
+// The hooks follow: a long turn that ends while only the light is on flashes what the person chose for it, an
+// approval flashes by default, and a prompt still notes the start.
+func TestTheHooksWorkWithOnlyTheKeyboardLightOn(t *testing.T) {
+	f, clock := lightSetup(t)
+	lightOn(t)
+	if r := AgentHook("claude", NeedsYou, hookJSON("s1", `"notification_type":"permission_prompt"`)); !r.Tapped || len(flashes(f)) != 1 || flashes(f)[0] != lightArgs("breathe") {
+		t.Fatalf("a permission prompt flashes the light: %+v %v", r, f.started)
+	}
+	if err := LightUpdate(func(s *LightSettings) error { s.Patterns = map[Event]string{Done: "twice"}; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	f.started = nil
+	AgentHook("claude", TurnStarts, hookJSON("s1"))
+	*clock = clock.Add(40 * time.Second)
+	if r := AgentHook("claude", TurnEnds, hookJSON("s1")); !r.Tapped || len(flashes(f)) != 1 || flashes(f)[0] != lightArgs("twice") {
+		t.Fatalf("the end of a 40 s turn flashes what the person chose for done: %+v %v", r, f.started)
+	}
+	f.started = nil
+	AgentHook("claude", TurnStarts, hookJSON("s1"))
+	*clock = clock.Add(5 * time.Second)
+	if r := AgentHook("claude", TurnEnds, hookJSON("s1")); r.Tapped || len(f.started) != 0 {
+		t.Fatalf("a short turn still does not: %+v %v", r, f.started)
+	}
+	// and with neither output on, nothing is written or started (as before)
+	if err := LightUpdate(func(s *LightSettings) error { s.On = false; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if r := AgentHook("claude", TurnStarts, hookJSON("s2")); r.Tapped {
+		t.Fatalf("%+v", r)
+	}
+	if _, ok := config.TakeTurnStart("claude\x00s2"); ok {
+		t.Fatal("with every output off a prompt writes nothing")
+	}
+}

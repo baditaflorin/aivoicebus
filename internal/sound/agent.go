@@ -2,6 +2,7 @@ package sound
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os/exec"
@@ -64,8 +65,9 @@ func (r TapResult) String() string {
 	return "no tap: " + r.Why
 }
 
-// somethingOn says whether any output wants taps at all; a tap is not even prepared otherwise.
-var somethingOn = Enabled
+// somethingOn says whether any output wants taps at all, the trackpad (or the speakers) or the keyboard light; a tap
+// is not even prepared otherwise.
+var somethingOn = Active
 
 var tapMu sync.Mutex
 
@@ -75,7 +77,7 @@ var tapMu sync.Mutex
 // another one of this machine, is one tap.
 func Tap(e Event, o Options) TapResult {
 	if !somethingOn() {
-		return TapResult{Why: "sounds are off (`aivoicebus sound on` turns them on)"}
+		return TapResult{Why: "sounds are off (`aivoicebus sound on` turns them on), and so is the keyboard light (`aivoicebus light on`)"}
 	}
 	if !config.ClaimGap("agent-"+string(e), agentGap, now()) {
 		return TapResult{Why: "another session tapped " + string(e) + " less than 2 seconds ago, which counts as the same tap"}
@@ -105,27 +107,48 @@ func Tap(e Event, o Options) TapResult {
 	return TapResult{Tapped: true}
 }
 
-// whyNothing is the first reason Play started nothing, in the order Play looks: the event's pattern, quiet hours,
-// a Focus, the output. It is read only for --verbose and only after Play has done nothing, so a reason out of
-// step with Play can only make the explanation wrong, never a tap (agent_test.go keeps the two in step).
+// whyNothing is every reason Play started nothing, in the order Play looks: quiet hours and a Focus (they hold
+// back every output), then what each output that is on has against this event. It is read only for --verbose and
+// only after Play has done nothing, so a reason out of step with Play can only make the explanation wrong, never a
+// tap (agent_test.go keeps the two in step).
 func whyNothing(e Event, o Options) string {
-	s := Load()
-	if _, err := Resolve(s.Name(e), e); err != nil {
-		return fmt.Sprintf("the pattern of %s is %q (`aivoicebus sound set %s default`): %v", e, s.Name(e), e, err)
-	}
 	if !o.Urgent && config.LoadQuiet().Active(now()) {
 		return "quiet hours are active (`aivoicebus quiet`): only an urgent tap gets through"
 	}
+	s := Load()
 	if !s.IgnoreFocus {
 		if modes, _ := ActiveFocus(); len(modes) > 0 {
 			return strings.Join(modes, ", ") + " is on, and taps wait for a Focus to end (`aivoicebus sound focus ignore`)"
 		}
 	}
-	p, _ := Resolve(s.Name(e), e)
-	if _, err := commands(s, p); err != nil {
-		return err.Error()
+	var why []string
+	if Enabled() {
+		if p, err := Resolve(s.Name(e), e); err != nil {
+			why = append(why, fmt.Sprintf("the pattern of %s is %q (`aivoicebus sound set %s default`): %v", e, s.Name(e), e, err))
+		} else if _, err := commands(s, p); err != nil {
+			why = append(why, err.Error())
+		}
+	} else {
+		why = append(why, "sounds are off")
 	}
-	return "no output is on for this event"
+	if LightEnabled() {
+		switch p, err := ResolveLight(LightLoad().Name(e), e); {
+		case errors.Is(err, errSilent):
+			why = append(why, fmt.Sprintf("the keyboard light has no pattern for %s (`aivoicebus light set %s breathe` gives it one)", e, e))
+		case err != nil:
+			why = append(why, err.Error())
+		default:
+			if _, err := lightCommand(p); err != nil {
+				why = append(why, err.Error())
+			} else {
+				why = append(why, fmt.Sprintf("the keyboard light flashed for %s less than %s ago, which counts as the same flash", e, LightGap))
+			}
+		}
+	}
+	if len(why) == 0 {
+		return "no output is on for this event"
+	}
+	return strings.Join(why, "; ")
 }
 
 // ---- the hooks of agent tools ----
