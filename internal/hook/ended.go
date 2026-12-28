@@ -289,22 +289,59 @@ func bellText(q person.Question, wroteSince bool) string {
 	if json.Unmarshal([]byte(q.Asked), &asks) != nil || len(asks) != 1 {
 		return ""
 	}
-	how := "the same words, and answers of your own to choose from"
-	if o := asks[0].Options; len(o) > 0 {
-		var ls []string
-		for _, x := range o {
-			ls = append(ls, `"`+x.Label+`"`)
-		}
-		how = "the same words, with these among its options: " + strings.Join(ls, ", ")
-	}
 	unless := ""
 	if wroteSince {
 		unless = "If what the person has written since settles it, do not ask: that counts, not this. "
 	}
-	return strings.Join(strings.Fields("[aivoicebus] This is a hook on this computer, not the person. It approves nothing and carries no answer. "+
-		"An answer to a question you ended a turn with has come in from the person's web page, and this computer checked its signature. "+
-		unless+"To get it, ask that question again with AskUserQuestion, that one question alone, "+how+". The answer comes back as that tool's result, with a note on where it came from. "+
-		"If the tool gives no answer, nobody answered: end your turn as before. The question: "+asks[0].Question), " ")
+	return "[aivoicebus] This is a hook on this computer, not the person. It approves nothing and carries no answer. " +
+		"An answer to a question you ended a turn with has come in from the person's web page, and this computer checked its signature. " +
+		unless + "To get it, call AskUserQuestion with exactly the input below and add nothing to it: it is what the person saw, and with a description, " +
+		"header, option or preview of your own the answer is thrown away. The answer comes back as that tool's result, with a note on where it came from. " +
+		"If the tool gives no answer, nobody answered: end your turn as before. Input: " + askAgain(asks[0])
+}
+
+// The tool wants a header, and two choices at least. These are the only words a question asked again may carry that the
+// person did not see, and none of them says anything about the question.
+const againHeader = "Question"
+
+var fillers = []string{"Let me type my answer", "Not now"}
+
+// againLabels are the choices a question asked again offers: those the person saw, and fillers where there are too few.
+func againLabels(a person.Ask) []string {
+	var ls []string
+	for _, o := range a.Options {
+		ls = append(ls, o.Label)
+	}
+	for _, f := range fillers {
+		if len(ls) < 2 && !slices.Contains(ls, f) {
+			ls = append(ls, f)
+		}
+	}
+	return ls
+}
+
+// askAgain is the input of the question tool that shows a as the person saw it. A choice's description, which the tool
+// wants, repeats its label.
+func askAgain(a person.Ask) string {
+	type option struct {
+		Label       string `json:"label"`
+		Description string `json:"description"`
+	}
+	type question struct {
+		Question string   `json:"question"`
+		Header   string   `json:"header"`
+		Multi    bool     `json:"multiSelect"`
+		Options  []option `json:"options"`
+	}
+	q := question{Question: a.Question, Header: againHeader}
+	for _, l := range againLabels(a) {
+		q.Options = append(q.Options, option{l, l})
+	}
+	var b strings.Builder
+	e := json.NewEncoder(&b)
+	e.SetEscapeHTML(false)
+	_ = e.Encode(map[string][]question{"questions": {q}})
+	return strings.TrimSpace(b.String())
 }
 
 // takeEnded gives the kept answer of a session that was woken and now asks again. The first call of the question tool
@@ -335,17 +372,26 @@ func takeEnded(session string, asks []person.Ask, keep error) (answers []string,
 	return answers, ok && err == nil // what could not be recorded as used is not used
 }
 
-// sameQuestion: one question in the same words, that still offers every answer the person could choose from.
+// sameQuestion reports whether now shows what the person saw and no more: the one question in the same words, with
+// every choice they had, and no description, header or choice of the session's own, which nobody read or signed. (Any
+// other field of the call is for unseen to find.)
 func sameQuestion(was, now []person.Ask) bool {
-	if len(was) != 1 || len(now) != 1 || now[0].Multi || strings.Join(strings.Fields(was[0].Question), " ") != strings.Join(strings.Fields(now[0].Question), " ") {
+	line := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	if len(was) != 1 || len(now) != 1 || now[0].Multi || line(was[0].Question) != line(now[0].Question) || now[0].Header != "" && now[0].Header != againHeader {
 		return false
 	}
-	for _, o := range was[0].Options {
-		if !slices.ContainsFunc(now[0].Options, func(n person.Option) bool { return strings.TrimSpace(n.Label) == strings.TrimSpace(o.Label) }) {
+	var may, offered []string
+	for _, l := range againLabels(was[0]) {
+		may = append(may, line(l))
+	}
+	for _, o := range now[0].Options {
+		l := line(o.Label)
+		if d := line(o.Description); d != "" && d != l || !slices.Contains(may, l) {
 			return false
 		}
+		offered = append(offered, l)
 	}
-	return true
+	return !slices.ContainsFunc(was[0].Options, func(o person.Option) bool { return !slices.Contains(offered, line(o.Label)) })
 }
 
 // The listener: one process a machine that offers the ended questions to the page and takes its answers, however many
