@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -102,6 +103,12 @@ func (l *questionLab) outcome(t *testing.T) person.Outcome {
 	return o
 }
 
+// sameJSON: the hook writes the questions anew, so the order of their fields is its own.
+func sameJSON(a json.RawMessage, b string) bool {
+	var x, y any
+	return json.Unmarshal(a, &x) == nil && json.Unmarshal([]byte(b), &y) == nil && reflect.DeepEqual(x, y)
+}
+
 func TestAnAnswerFromThePageAnswersTheQuestion(t *testing.T) {
 	l := newQuestionLab(t)
 	done := l.ask(t, t.Context(), colours)
@@ -123,7 +130,7 @@ func TestAnAnswerFromThePageAnswersTheQuestion(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &got); err != nil {
 		t.Fatal(err, out)
 	}
-	if h := got.H; h.Event != "PreToolUse" || h.Decision != "allow" || h.Input.Answers["Blue or green?"] != "Green" || string(h.Input.Questions) != colours {
+	if h := got.H; h.Event != "PreToolUse" || h.Decision != "allow" || h.Input.Answers["Blue or green?"] != "Green" || !sameJSON(h.Input.Questions, colours) {
 		t.Fatal(out)
 	}
 	if !strings.Contains(got.H.Context, "not given in this app") || !strings.Contains(got.H.Context, "no approval to delete, overwrite or replace data") || !strings.Contains(got.H.Context, "may approve a merge, a deploy or a load of data") {

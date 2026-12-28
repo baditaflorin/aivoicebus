@@ -23,7 +23,8 @@ fi
 bad=$(gofmt -l .)
 [ -z "$bad" ] || { echo "gofmt needed on:"; echo "$bad"; exit 1; }
 go vet ./...
-go test -race -count=1 ./...
+# internal/cli alone runs close to go's default limit of 10 minutes a package under -race.
+go test -race -count=1 -timeout 30m ./...
 
 scripts/test-mesh-watch.sh
 
